@@ -64,3 +64,9 @@ vendor/cube-windows/
 # Local dev server logs
 /backend.log
 /web.log
+
+# Production deploy: host-specific, secrets and PHI-bearing artifacts
+deploy/prod/certs/
+deploy/prod/backups/
+deploy/prod/acme/
+deploy/prod/web/

@@ -63,7 +63,13 @@ In `.env`: `TLS_DIR=/etc/letsencrypt`, `TLS_CERT_FILE=live/app.example.eu/fullch
 
 Verify after deploy: `curl -sI https://app.example.eu | grep -i strict` and an external TLS test (SSL Labs or testssl.sh).
 
-Content-Security-Policy for the Flutter web app is shipped as **Report-Only** because the allowed origins depend on your web build (CanvasKit and fonts CDNs). Load the app, check the browser console for violations, adjust `deploy/prod/nginx/templates/default.conf.template`, then rename the header to `Content-Security-Policy`.
+**Content-Security-Policy.** The web app gets a `Content-Security-Policy-Report-Only` header (no script `'unsafe-inline'`; `'wasm-unsafe-eval'` and gstatic are needed by Flutter web/CanvasKit) with `report-uri` = `CSP_REPORT_URI` (a GlitchTip security endpoint of a "web" project; `/api/<id>/security/` is part of the public ingest). It is Report-Only because enforcing could not be verified against a real browser session in this environment; promote it by renaming the header in `deploy/prod/nginx/templates/default.conf.template` after a clean report period with the built web app. Other hardening already in the config: TLS 1.2 ciphers restricted to ECDHE AEAD suites (no OCSP stapling: public CAs such as Let's Encrypt no longer publish OCSP URLs), unknown SNI rejected on 443, port 80 redirects to the configured domain (never the Host header), upstreams resolved at request time (nginx stays up if GlitchTip or the backend is down or recreated), nginx `error_log` at level `error` (those lines include the request line with query string: treat the error log as sensitive; the API uses POST bodies, not query strings).
+
+**Rate limits and CGNAT.** The auth endpoints (login, registration, password reset, verification) allow 5 requests per minute per client IP with a burst of 5. Many mobile users share one carrier-grade NAT address, so legitimate users can be throttled. Watch 429s on those endpoints after launch (`docker compose logs nginx | grep ' 429 '`) and raise `rate`/`burst` in `deploy/prod/nginx/templates/default.conf.template` if needed. The backend also throttles per IP.
+
+**Client IP.** The compose file sets `TRUST_PROXY: "1"` for the backend so rate limiting sees the real client address (one trusted hop: nginx). This depends on the validated `TRUST_PROXY` setting added in PR #45; until it is merged the variable is ignored and the backend sees the nginx address. GlitchTip sits on a separate network and cannot reach the backend, so it cannot forge `X-Forwarded-For`.
+
+**IPv6.** If you publish AAAA records, Docker's userland proxy hands IPv6 connections to nginx from the bridge gateway, so all IPv6 clients would share one rate-limit bucket and the logs would show the gateway. Either enable IPv6 on the Docker network/daemon (`ip6tables`, a routed `fixed-cidr-v6`) or publish A records only. **Go-live check:** from two different external clients (one IPv4, one IPv6 if you publish AAAA) request `/health` and confirm `docker compose logs nginx` shows each real client address (not the 172.x gateway). If it shows the gateway, rate limits and the `TRUST_PROXY` client IP are not working.
 
 ## 5. First deploy
 
@@ -96,7 +102,7 @@ Notes:
 ```bash
 cd homedx && git fetch && git checkout <tag-or-commit>
 cd deploy/prod
-# set HOMEDX_VERSION=<tag> in .env (also reported as the error-tracking release)
+# set HOMEDX_VERSION=<tag> in .env (required, no default; also reported as the error-tracking release)
 ./backup/backup.sh                              # always back up first
 docker compose build backend && docker compose up -d
 docker compose logs -f backend                  # watch migrations, then /health/ready
@@ -125,26 +131,43 @@ Schedule (cron, daily 02:15 and weekly restore test; mail or alert on non-zero e
 15 2 * * *  cd /srv/homedx/deploy/prod && ./backup/backup.sh >> /var/log/homedx-backup.log 2>&1
 ```
 
-The restore test needs the identity file; run it from an admin workstation against a copied backup, or from the host with the key mounted temporarily. Off-host copy: set `BACKUP_UPLOAD_HOOK=/path/to/script` (called with the encrypted file path; e.g. `rclone copyto "$1" eu-store:homedx-backups/`); the run fails if the hook fails. Set `BACKUP_INCLUDE_UPLOADS=true` to also archive the uploaded media volume (PHI, can be large). Keep backups in the EU, apply the same DPA rules, and define a retention period with the DPO (GDPR storage limitation).
+Run the restore test from an **admin workstation only**: copy the encrypted backup there; the private age identity must never be placed on the production host. Off-host copy: set `BACKUP_UPLOAD_HOOK=/path/to/script` (called with the encrypted file path; e.g. `rclone copyto "$1" eu-store:homedx-backups/`); the run fails if the hook fails. **Retention and erasure:** local pruning follows `BACKUP_RETENTION_DAYS` (default 14); off-host copies are not pruned by the scripts, so set an equivalent lifecycle rule on the remote store (operator duty). Backups contain data erased later (Art. 17); after a restore, re-apply erasures made since the backup date (RUNBOOK section 5). `UPLOADS_SHARED=true` is set for the backend (uploads on one shared volume; used by the file deletion queue of PR #46). The hook runs once for the database dump and once for the uploads archive. A lock prevents overlapping runs. Set `BACKUP_INCLUDE_UPLOADS=true` to also archive the uploaded media volume (PHI, can be large). Keep backups in the EU, apply the same DPA rules, and define a retention period with the DPO (GDPR storage limitation).
 
 ## 9. Error tracking: GlitchTip
 
-1. `docker compose up -d` starts `glitchtip-db`, `glitchtip-redis`, `glitchtip-migrate`, `glitchtip-web`, `glitchtip-worker`. The UI is at `https://<ERRORS_DOMAIN>`.
-2. Create the first admin: temporarily set `GLITCHTIP_ENABLE_REGISTRATION=true`, `docker compose up -d glitchtip-web glitchtip-worker`, register at the UI, then set it back to `false` and recreate. Create an organization and two projects (`backend`, `mobile`).
-3. Backend DSN: copy the project DSN and rewrite the host to the internal address, e.g. `http://<key>@glitchtip-web:8000/1`, into `BACKEND_SENTRY_DSN`; `docker compose up -d backend`.
-4. Mobile DSN: the public DSN (`https://<key>@<ERRORS_DOMAIN>/2`) goes into the Flutter `.env` as `SENTRY_DSN` before building the apps.
-5. Set `GLITCHTIP_EMAIL_URL`/`GLITCHTIP_FROM_EMAIL` for alert emails and configure alert rules per project (new issue, regression). Retention: `GLITCHTIP_RETENTION_DAYS` (default 30).
+1. `docker compose up -d` starts `glitchtip-db`, `glitchtip-redis`, `glitchtip-migrate`, `glitchtip-web`, `glitchtip-worker` (pinned to `GLITCHTIP_VERSION`, verified with v5.2.1).
+2. **Access.** The public 443 listener serves SDK ingest only (`/api/<id>/envelope/`, `/store/`, `/security/`); everything else returns 404 there. The UI/admin is a separate listener on port 8443 published on `GLITCHTIP_ADMIN_BIND` (default `127.0.0.1`): use `ssh -L 8443:127.0.0.1:8443 <host>` and open `https://localhost:8443` (certificate name mismatch is expected), or bind it to a VPN interface address. nginx cannot allowlist by client IP for a published port (it sees the Docker bridge gateway), so the bind address is the access control; never bind it to `0.0.0.0`.
+3. **First admin.** Registration and organization creation are disabled from the first start (`ENABLE_USER_REGISTRATION=false`, `ENABLE_ORGANIZATION_CREATION=false`). Note the behaviour of the pinned version (checked against v5.2.1): while **no user exists** the instance still reports `enableUserRegistration: true` on `/api/settings/` (first-user bootstrap), so create the admin immediately after the first start, **before opening ports 80/443 in the firewall** (keep them closed during first deploy, section 3): `docker compose exec -e DJANGO_SUPERUSER_PASSWORD='<strong password>' glitchtip-web ./manage.py createsuperuser --noinput --email admin@<domain>`. After that the setting reports `false` (verified). Re-check this on every GlitchTip upgrade.
+4. Create an organization and two projects (`backend`, `mobile`) in the UI.
+5. **Backend DSN**: the backend does not share a network with GlitchTip (isolation), so use the public form `https://<key>@<ERRORS_DOMAIN>/<id>` in `BACKEND_SENTRY_DSN` (the host must resolve its own public name); `docker compose up -d backend`.
+6. **Mobile DSN**: the public DSN goes into the Flutter `.env` as `SENTRY_DSN` before building the apps.
+7. `GLITCHTIP_EMAIL_URL` and `GLITCHTIP_FROM_EMAIL` are required (no console-mail default); configure alert rules per project (new issue, regression). Retention: `GLITCHTIP_RETENTION_DAYS` (default 30). The worker runs a threads pool with 4 workers: the default prefork pool exceeds the 768 MB limit and gets OOM-killed.
 
-**PHI rule: error tracking must never receive PHI.** Both SDKs are initialised only when a DSN is set, with `sendDefaultPii=false`, tracing off, and a scrubber (`backend/src/observability/scrub.ts`, `frontend/mobile/hdx_mobile/lib/config/sentry_scrubber.dart`) that drops request bodies, cookies, headers, query strings, user data, free-text messages and exception messages, and redacts any key matching `result|value|class|patient|name|email|phone|birth|certificate|token|password` recursively. Do not add `extra`/`tags`/log breadcrumbs with PHI; do not disable the scrubber. Any change to the scrubber needs the regulatory note.
+**PHI rule: error tracking must never receive PHI.** What is actually sent, exactly:
+
+- Both SDKs start only when a DSN is set, with `sendDefaultPii=false` and tracing hard-coded off (no sample-rate setting exists).
+- Events are **rebuilt from an allowlist** in `backend/src/observability/scrub.ts` and `frontend/mobile/hdx_mobile/lib/config/sentry_scrubber.dart`. Kept: event id, timestamp, level, platform, release, environment, SDK name/version, debug ids, exception type, stack frames (file, function, line, module only), mechanism type/handled, request method and URL, a small set of contexts (runtime, os, app version, device model/family) and tags (environment, release, level, handled, runtime), allowlisted breadcrumbs (below); the exception **type** only if it looks like a class name.
+- Dropped entirely: `extra`, user, request body/cookies/headers/query string/fragment, frame variables and source lines, mechanism data, fingerprint, modules, threads, server name, free-text messages, all other contexts and tags (including `flutter_error_details`), and all console/print breadcrumbs.
+- URLs and transaction names: query, fragment and userinfo removed; every path segment that is not a known route word (API endpoint names, app routes, `health`) becomes `:x`. Stack-frame file names only have ID-like segments replaced by `:id`.
+- Breadcrumbs: only `navigation` (from/to, scrubbed) and `http` (method, status, scrubbed URL); no `http.query`/`http.fragment`.
+- **Exception messages are redacted** (`[Filtered]`) for every exception, including chained causes and aggregate members; only a (type, message) pair on an explicit static-message list passes (backend: `ThrottlerException`; mobile: none). Types that do not look like class names become `[Filtered]`.
+- Session/release-health envelopes are disabled (they bypass the event hooks and carry an install id); transactions/tracing are dropped.
+- Scrubbers fail closed: an error while scrubbing drops the event.
+- **Native crashes are not reported, by design.** The mobile app disables native crash handling, ANR/watchdog/app-hang tracking and native breadcrumbs because native events bypass the Dart scrubber; only Dart errors are reported. Crashes inside the Cube SDK or other native code will not appear in GlitchTip.
+- Backend: unexpected (non-HTTP or 5xx) exceptions are reported, except health-probe responses.
+- Provider error objects (Stripe, PayPal) are logged as class and code only.
+
+Any change to a scrubber needs the regulatory note.
 
 ## 10. Checklist before go-live
 
 - [ ] DPA signed with host and sub-processors; EU regions confirmed
 - [ ] LUKS/volume encryption on; unlock procedure documented
+- [ ] Real client IPv4/IPv6 addresses appear in nginx logs (section 4)
 - [ ] Firewall active; `ss -tlnp` shows only 22/80/443
 - [ ] `.env` mode 600, not in git; secrets unique and stored in a password manager
 - [ ] TLS valid, HSTS present, renewal tested (`certbot renew --dry-run`)
 - [ ] `/health/ready` monitored externally; alert contacts set (RUNBOOK)
 - [ ] First backup done and `restore-test.sh` passed; age identity held offline by two people
-- [ ] GlitchTip registration closed; test event received and contains no PHI
+- [ ] GlitchTip admin created (before opening 80/443), registration off, port 8443 reachable only via tunnel/VPN (`ss -tlnp` shows it on 127.0.0.1 or the VPN address, never 0.0.0.0); test event received and contains no PHI
 - [ ] Classification, PRRC and DPO sign-offs recorded (`docs/regulatory/`)

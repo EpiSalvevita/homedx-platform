@@ -89,9 +89,9 @@ Cube device integration agreement, not inferred from this repo.
 
 | Component | Version | Role |
 |---|---|---|
-| GlitchTip (`glitchtip/glitchtip`, own PostgreSQL 15 and Redis 7) | `v5` tag (pin an exact tag at deploy; `GLITCHTIP_VERSION`) | Self-hosted Sentry-compatible error tracking. Receives only scrubbed events. Anomaly/CVE tracking: GlitchTip release notes. Not on the result path |
-| nginx (`nginx` image) | 1.27-alpine | TLS termination, security headers, rate limiting, static Flutter web, reverse proxy |
-| PostgreSQL (`postgres` image) | 15 | Application database (regulated data store); upgrades per PROD_DEPLOY |
+| GlitchTip (`glitchtip/glitchtip`, own PostgreSQL 15.20 and Redis 7.4.12) | v5.2.1 (`GLITCHTIP_VERSION`, exact tag; upgrades tested first) | Self-hosted Sentry-compatible error tracking. Receives only scrubbed events. Anomaly/CVE tracking: GlitchTip release notes. Not on the result path |
+| nginx (`nginx` image) | 1.30.9-alpine | TLS termination, security headers, rate limiting, static Flutter web, reverse proxy |
+| PostgreSQL (`postgres` image) | 15.20 | Application database (regulated data store); upgrades per PROD_DEPLOY |
 | `age` | host package (1.x) | Encryption of database backups (`deploy/prod/backup/`); the private identity is kept offline |
 | Docker Engine / Compose v2 | host | Runtime. Provider-neutral EU host (see `docs/PROD_DEPLOY.md`) |
 

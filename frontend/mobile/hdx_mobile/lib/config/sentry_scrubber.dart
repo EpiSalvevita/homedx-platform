@@ -1,128 +1,251 @@
 import 'package:sentry_flutter/sentry_flutter.dart';
 
-/// PHI scrubber for error tracking (Sentry / GlitchTip).
+/// PHI scrubber for error tracking (Sentry / GlitchTip): ALLOWLIST based.
 ///
-/// Error tracking must never receive PHI (result payloads, patient
-/// identifiers, certificate contents, credentials). Pure functions so they can
-/// be unit-tested; see test/config/sentry_scrubber_test.dart.
-
-/// Keys whose values are always replaced (case-insensitive, recursive).
-final RegExp sensitiveKeyPattern = RegExp(
-  r'result|value|class|patient|name|email|phone|birth|certificate|token|password',
-  caseSensitive: false,
-);
+/// Events and breadcrumbs are rebuilt from scratch: only fields listed here
+/// survive; everything else (extra, request body/cookies/headers/query, user,
+/// non-listed contexts and tags such as flutter_error_details, frame
+/// variables, mechanism data, fingerprints, free-text and console breadcrumbs)
+/// is dropped. Exception messages are redacted unless they are a known static
+/// message; exception types must look like class names; URL path segments
+/// outside a static route-word list become ':x'. Both hooks fail CLOSED: on any
+/// error the event or breadcrumb is dropped. Native crash/ANR reporting is
+/// disabled (see sentry_init.dart) because native events bypass these hooks.
 
 const String redacted = '[Filtered]';
-const int _maxDepth = 8;
 
-/// Removes query string and fragment from a URL or path.
-Object? stripQuery(Object? url) {
-  if (url is! String) return url;
-  return url.split(RegExp(r'[?#]')).first;
+final RegExp _uuid = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', caseSensitive: false);
+final RegExp _cuid = RegExp(r'^c[a-z0-9]{24}$', caseSensitive: false);
+final RegExp _digits = RegExp(r'^\d{4,}$');
+final RegExp _longHex = RegExp(r'^[0-9a-f]{16,}$', caseSensitive: false);
+final RegExp _typeName = RegExp(r'^[A-Za-z_$][A-Za-z0-9_$.]{0,80}$');
+
+/// Known route words (API endpoints, app routes, probes). Every other URL path segment becomes ':x'.
+const Set<String> _routeWords = {'gg-homedx-json', 'gg-api', 'v1', 'health', 'ready', 'api', 'envelope', 'store', 'security', 'add-identification-photo', 'add-rapid-test-photo', 'add-rapid-test-video', 'add-test', 'book-appointment', 'cancel-appointment', 'capture-paypal-order', 'confirm-stripe-payment', 'create-payment', 'create-paypal-order', 'create-stripe-payment-intent', 'export-questionnaire-submissions', 'finalize-test-submission', 'get-appointment', 'get-be-status-flags', 'get-certificate', 'get-certificate-pdf', 'get-doctor-availability', 'get-doctor-slots', 'get-doctors', 'get-last-test', 'get-legal-page', 'get-payment', 'get-payment-amount', 'get-questionnaire-definition', 'get-questionnaire-modules', 'get-questionnaire-submission', 'get-test-type-list', 'get-unread-notification-count', 'get-user-data', 'get-video-call-token', 'init-authentication', 'list-appointments', 'list-certificates', 'list-notifications', 'list-payments', 'login', 'mark-all-notifications-read', 'mark-notification-read', 'paypal', 'register-account', 'register-push-token', 'request-password-reset', 'resend-verification-email', 'reset-password', 'save-questionnaire-draft', 'set-doctor-availability', 'stripe', 'submit-cube-data', 'submit-questionnaire', 'unset-authentication', 'update-payment', 'update-user-data', 'verify-email', 'about', 'appointments', 'call', 'bluetooth', 'scan', 'certificates', 'doctor', 'dashboard', 'availability', 'questionnaires', 'doctors', 'appointment', 'forgot-password', 'home', 'legal', 'notifications', 'payments', 'profile', 'results', 'shop', 'signup', 'confirmation', 'tests', 'bluetooth-check', 'submission', 'cart', 'checkout', 'detail', 'done', 'product', 'webhooks'};
+
+/// Exception types whose message is static (no interpolated data) and may be sent verbatim.
+const Map<String, List<String>> _staticMessages = {};
+
+const Set<String> _allowedTags = {
+  'environment', 'release', 'level', 'handled', 'runtime', 'runtime.name', 'os.name', 'mechanism',
+};
+const Set<String> _allowedCrumbCategories = {'navigation', 'http'};
+
+bool _isIdSegment(String s) =>
+    _uuid.hasMatch(s) || _cuid.hasMatch(s) || _digits.hasMatch(s) || _longHex.hasMatch(s);
+
+String _decodeSafe(String s) {
+  try {
+    return Uri.decodeComponent(s);
+  } catch (_) {
+    return s;
+  }
 }
 
-/// Recursively replaces values of sensitive keys. Does not mutate the input.
-Object? scrubValue(Object? input, [int depth = 0]) {
-  if (input is Map) {
-    if (depth >= _maxDepth) return redacted;
-    return {
-      for (final e in input.entries)
-        e.key: sensitiveKeyPattern.hasMatch(e.key.toString())
-            ? redacted
-            : scrubValue(e.value, depth + 1),
-    };
-  }
-  if (input is List) {
-    if (depth >= _maxDepth) return redacted;
-    return input.map((v) => scrubValue(v, depth + 1)).toList();
-  }
-  return input;
+/// Replaces ID-like segments of a file path (stack frame file names) with ':id'.
+String scrubPath(String path) => path
+    .split('/')
+    .map((s) => s.isNotEmpty && _isIdSegment(_decodeSafe(s)) ? ':id' : s)
+    .join('/');
+
+/// URL path: every segment not in the static route-word list becomes ':x'.
+String scrubUrlPath(String path) =>
+    path.split('/').map((s) => s.isEmpty || _routeWords.contains(s) ? s : ':x').join('/');
+
+/// URL without query/fragment/userinfo and with unknown path segments replaced by ':x'.
+String? scrubUrl(Object? url) {
+  if (url is! String) return null;
+  final noQuery = url.split(RegExp(r'[?#]')).first;
+  final m = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*://)?([^/]*)(/.*)?$').firstMatch(noQuery);
+  if (m == null) return redacted;
+  final host = (m.group(2) ?? '').replaceFirst(RegExp(r'^.*@'), '');
+  return '${m.group(1) ?? ''}$host${scrubUrlPath(m.group(3) ?? '')}';
 }
 
-/// Scrubs a breadcrumb JSON map (http bodies/headers dropped, URLs without query).
-Map<String, dynamic> scrubBreadcrumbJson(Map<String, dynamic> crumb) {
-  final out = Map<String, dynamic>.from(crumb);
-  final data = out['data'];
-  if (data is Map) {
-    final d = Map<String, dynamic>.from(scrubValue(data)! as Map);
-    for (final k in const [
-      'body',
-      'request_body',
-      'response_body',
-      'headers',
-      'cookies',
-    ]) {
-      d.remove(k);
+/// Transaction/route names: path-like tokens are scrubbed like URLs.
+String? scrubTransactionName(Object? name) {
+  if (name is! String) return null;
+  final out = name
+      .split(RegExp(r'(\s+)'))
+      .map((tok) => tok.contains('/') ? (scrubUrl(tok) ?? redacted) : tok)
+      .join(' ');
+  return out.length > 200 ? out.substring(0, 200) : out;
+}
+
+Map<String, dynamic>? _pick(Object? src, List<String> keys) {
+  if (src is! Map) return null;
+  final out = <String, dynamic>{};
+  for (final k in keys) {
+    final v = src[k];
+    if (v is String) {
+      out[k] = v.length > 100 ? v.substring(0, 100) : v;
+    } else if (v is num || v is bool) {
+      out[k] = v;
     }
-    for (final k in const ['url', 'to', 'from']) {
-      if (d.containsKey(k)) d[k] = stripQuery(d[k]);
-    }
-    out['data'] = d;
   }
-  if (out['category'] == 'console') out['message'] = redacted;
+  return out.isEmpty ? null : out;
+}
+
+Map<String, dynamic>? _scrubFrame(Object? f) {
+  final out = _pick(f, ['filename', 'function', 'module', 'lineno', 'colno', 'in_app', 'package', 'platform']);
+  if (out == null) return null;
+  if (out['filename'] is String) out['filename'] = scrubPath(out['filename'] as String);
+  return out; // vars, context lines, abs_path dropped
+}
+
+Map<String, dynamic>? _scrubException(Object? ex) {
+  final values = ex is List ? ex : (ex is Map ? ex['values'] : null);
+  if (values is! List) return null;
+  return {
+    'values': [
+      for (final v in values.whereType<Map>())
+        () {
+          final out = <String, dynamic>{};
+          // type: class name only if it looks like one; value: redacted unless a known static message.
+          // Chained errors (cause, aggregate members) are separate values and get the same treatment.
+          final type = v['type'];
+          out['type'] = type is String && _typeName.hasMatch(type) ? type : redacted;
+          final value = v['value'];
+          out['value'] = type is String && value is String && (_staticMessages[type]?.contains(value) ?? false)
+              ? value
+              : redacted;
+          final mech = _pick(v['mechanism'], ['type', 'handled', 'synthetic']);
+          if (mech != null) out['mechanism'] = mech; // mechanism.data dropped
+          final st = v['stacktrace'];
+          if (st is Map && st['frames'] is List) {
+            out['stacktrace'] = {
+              'frames': [
+                for (final f in st['frames'] as List) ?_scrubFrame(f),
+              ],
+            };
+          }
+          return out;
+        }(),
+    ],
+  };
+}
+
+Map<String, dynamic>? _scrubContexts(Object? ctx) {
+  if (ctx is! Map) return null;
+  final out = <String, dynamic>{};
+  final runtime = _pick(ctx['runtime'], ['name', 'version']);
+  final os = _pick(ctx['os'], ['name', 'version']);
+  final app = _pick(ctx['app'], ['app_version', 'app_build', 'app_identifier']);
+  final device = _pick(ctx['device'], ['model', 'family', 'simulator']);
+  if (runtime != null) out['runtime'] = runtime;
+  if (os != null) out['os'] = os;
+  if (app != null) out['app'] = app;
+  if (device != null) out['device'] = device;
+  return out.isEmpty ? null : out;
+}
+
+Map<String, dynamic>? _scrubTags(Object? tags) {
+  if (tags is! Map) return null;
+  final out = <String, dynamic>{};
+  for (final e in tags.entries) {
+    if (_allowedTags.contains(e.key) && (e.value is String || e.value is bool)) {
+      final v = e.value;
+      out[e.key as String] = v is String && v.length > 100 ? v.substring(0, 100) : v;
+    }
+  }
+  return out.isEmpty ? null : out;
+}
+
+/// Breadcrumb JSON filter: only allowlisted categories, allowlisted fields. Null = drop.
+Map<String, dynamic>? scrubBreadcrumbJson(Map<String, dynamic> crumb) {
+  final cat = crumb['category'];
+  if (cat is! String || !_allowedCrumbCategories.contains(cat)) return null;
+  final out = <String, dynamic>{};
+  for (final k in const ['category', 'level', 'timestamp', 'type']) {
+    final v = crumb[k];
+    if (v is String || v is num) out[k] = v;
+  }
+  final d = crumb['data'] is Map ? crumb['data'] as Map : const {};
+  final data = <String, dynamic>{};
+  if (cat == 'navigation') {
+    for (final k in const ['from', 'to']) {
+      if (d[k] is String) data[k] = scrubUrl(d[k]);
+    }
+  } else {
+    if (d['method'] is String) {
+      final m = d['method'] as String;
+      data['method'] = m.length > 10 ? m.substring(0, 10) : m;
+    }
+    if (d['status_code'] is num) data['status_code'] = d['status_code'];
+    if (d['url'] is String) data['url'] = scrubUrl(d['url']); // http.query / http.fragment dropped
+  }
+  if (data.isNotEmpty) out['data'] = data;
   return out;
 }
 
-/// Scrubs a full event JSON map: no request body/cookies/headers/query, no user,
-/// no free-text message or exception text; extra/contexts/tags scrubbed recursively.
-/// Stack frames are kept.
+/// Event JSON filter: rebuilt from allowlisted fields only.
 Map<String, dynamic> scrubEventJson(Map<String, dynamic> event) {
-  final out = Map<String, dynamic>.from(event);
-
-  final request = out['request'];
-  if (request is Map) {
-    out['request'] = {
-      'method': request['method'],
-      'url': stripQuery(request['url']),
-    }..removeWhere((_, v) => v == null);
+  final out = <String, dynamic>{};
+  for (final k in const ['event_id', 'timestamp', 'platform', 'level', 'environment', 'release', 'dist', 'type']) {
+    final v = event[k];
+    if (v is String || v is num) out[k] = v;
   }
-
-  out.remove('user');
-  out.remove('server_name');
-  if (out.containsKey('message')) out['message'] = {'formatted': redacted};
-  if (out.containsKey('logentry')) out['logentry'] = {'formatted': redacted};
-
-  Object? scrubExceptionList(Object? list) {
-    if (list is! List) return list;
-    return list.map((v) {
-      if (v is! Map) return v;
-      final m = Map<String, dynamic>.from(v);
-      if (m.containsKey('value')) m['value'] = redacted;
-      return m;
-    }).toList();
+  final sdk = _pick(event['sdk'], ['name', 'version']);
+  if (sdk != null) out['sdk'] = sdk;
+  final dm = event['debug_meta'];
+  if (dm is Map && dm['images'] is List) {
+    // debug ids only: code/debug file paths and any other field are dropped
+    final images = [
+      for (final i in dm['images'] as List) ?_pick(i, ['type', 'debug_id', 'code_id', 'image_addr', 'image_size']),
+    ];
+    if (images.isNotEmpty) out['debug_meta'] = {'images': images};
   }
+  final tx = scrubTransactionName(event['transaction']);
+  if (tx != null) out['transaction'] = tx;
 
-  final exception = out['exception'];
-  if (exception is Map) {
-    out['exception'] = {...exception, 'values': scrubExceptionList(exception['values'])};
-  } else if (exception is List) {
-    out['exception'] = scrubExceptionList(exception);
+  final req = event['request'];
+  if (req is Map) {
+    final r = <String, dynamic>{};
+    if (req['method'] is String) {
+      final m = req['method'] as String;
+      r['method'] = m.length > 10 ? m.substring(0, 10) : m;
+    }
+    final url = scrubUrl(req['url']);
+    if (url != null) r['url'] = url; // data, cookies, headers, query_string, env dropped
+    if (r.isNotEmpty) out['request'] = r;
   }
+  final exception = _scrubException(event['exception']);
+  if (exception != null) out['exception'] = exception;
+  final contexts = _scrubContexts(event['contexts']);
+  if (contexts != null) out['contexts'] = contexts;
+  final tags = _scrubTags(event['tags']);
+  if (tags != null) out['tags'] = tags;
 
-  for (final key in const ['extra', 'contexts', 'tags']) {
-    if (out[key] != null) out[key] = scrubValue(out[key]);
+  final crumbs = event['breadcrumbs'];
+  final list = crumbs is List ? crumbs : (crumbs is Map ? crumbs['values'] : null);
+  if (list is List) {
+    out['breadcrumbs'] = [
+      for (final b in list.whereType<Map>()) ?scrubBreadcrumbJson(Map<String, dynamic>.from(b)),
+    ];
   }
-
-  final crumbs = out['breadcrumbs'];
-  if (crumbs is List) {
-    out['breadcrumbs'] = crumbs
-        .map((b) => b is Map ? scrubBreadcrumbJson(Map<String, dynamic>.from(b)) : b)
-        .toList();
-  } else if (crumbs is Map && crumbs['values'] is List) {
-    out['breadcrumbs'] = {
-      ...crumbs,
-      'values': (crumbs['values'] as List)
-          .map((b) => b is Map ? scrubBreadcrumbJson(Map<String, dynamic>.from(b)) : b)
-          .toList(),
-    };
-  }
+  // Dropped by omission: message/logentry (never used), user, extra, server_name, fingerprint, modules, threads, spans, measurements.
   return out;
 }
 
-/// SentryOptions.beforeSend
-SentryEvent? scrubSentryEvent(SentryEvent event, Hint hint) =>
-    SentryEvent.fromJson(scrubEventJson(event.toJson()));
+/// SentryOptions.beforeSend. Fails closed: any error drops the event.
+SentryEvent? scrubSentryEvent(SentryEvent event, Hint hint) {
+  try {
+    return SentryEvent.fromJson(scrubEventJson(event.toJson()));
+  } catch (_) {
+    return null;
+  }
+}
 
-/// SentryOptions.beforeBreadcrumb
-Breadcrumb? scrubSentryBreadcrumb(Breadcrumb? crumb, Hint hint) =>
-    crumb == null ? null : Breadcrumb.fromJson(scrubBreadcrumbJson(crumb.toJson()));
+/// SentryOptions.beforeSendTransaction: tracing is off; any transaction is dropped.
+SentryTransaction? dropSentryTransaction(SentryTransaction transaction) => null;
+
+/// SentryOptions.beforeBreadcrumb. Fails closed: any error drops the breadcrumb.
+Breadcrumb? scrubSentryBreadcrumb(Breadcrumb? crumb, Hint hint) {
+  try {
+    if (crumb == null) return null;
+    final j = scrubBreadcrumbJson(crumb.toJson());
+    return j == null ? null : Breadcrumb.fromJson(j);
+  } catch (_) {
+    return null;
+  }
+}

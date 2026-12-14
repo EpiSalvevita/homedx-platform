@@ -57,12 +57,21 @@ Prerequisites: the encrypted backup, the age **identity** file (held offline by 
 
 ```bash
 docker compose stop backend
-./backup/backup.sh                          # keep a fresh copy of the current state if the DB is readable
+# Safety copy of the current state (if the DB is readable). Skip pruning and rename it so retention pruning
+# (homedx-db-*) can never delete it:
+BACKUP_SKIP_PRUNE=true ./backup/backup.sh && mv backups/homedx-db-<newest>.dump.age backups/pre-restore-$(date -u +%Y%m%dT%H%M%SZ).dump.age
 ./backup/restore.sh backups/homedx-db-<UTC>.dump.age /secure/homedx-backup.key homedx
-#   prompts: type the database name to confirm; drops and recreates the DB, then pg_restore
+#   prompts: type the database name to confirm; restores into a temporary database first, then swaps it in
+#   (the old database is dropped, or kept as <db>_old_<time> with RESTORE_KEEP_OLD=true). The identity file must be chmod 600.
 docker compose up -d backend                # runs migrate deploy for any newer migrations
 curl -fsS https://<APP_DOMAIN>/health/ready
 ```
+
+**If pg_restore fails**: `restore.sh` restores into a temporary database and swaps only on success, so a failure leaves the existing database untouched (the temporary database is dropped; check `docker compose exec postgres psql -U homedx -d postgres -c '\l'` for leftovers named `*_restore_*`). Fix the cause (wrong key, corrupt file: try the next older backup or the off-host copy, disk full), run `restore-test.sh` on the file first, then retry. If a swap was done and the result is wrong, restart from the `*_old_*` database only if `RESTORE_KEEP_OLD=true` was used, otherwise from the `pre-restore-*` safety backup. Restart the backend only after `/health/ready` and a manual check.
+
+**Erasures (GDPR Art. 17) and backups.** Backups contain data that was later erased. After **any** restore, before the backend serves users, re-apply every erasure performed after the backup date: list the account deletion records (users with `deletedAt` set in the live system or in the audit/ticket log of erasure requests from that period, kept outside the database) and delete those accounts and their stored media again; do not skip this step even for a partial restore. Document the re-application in the incident record. Backup retention bounds how long erased data can survive in backups: keep it short (default 14 days) and tell the DPO the figure.
+
+**Off-host copies.** `BACKUP_RETENTION_DAYS` only prunes the local `BACKUP_DIR`. Files pushed by `BACKUP_UPLOAD_HOOK` are not pruned by these scripts: the operator must configure the same retention on the remote store (object-store lifecycle rule), verify it quarterly, and keep it consistent with the erasure statement above.
 
 Uploaded media is not in the DB dump. Restore the `homedx_uploads` volume from an uploads archive (`BACKUP_INCLUDE_UPLOADS=true`): `age -d -i key homedx-uploads-<UTC>.tar.age | docker compose exec -T backend tar -C /app -xf -`. Data written after the backup is lost: record the gap (RPO is the backup interval) and tell the PRRC if results or certificates are affected (section 4).
 

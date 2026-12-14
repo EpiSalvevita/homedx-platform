@@ -7,6 +7,7 @@ import {
   CheckoutPaymentIntent,
   OrderApplicationContextLandingPage,
 } from '@paypal/paypal-server-sdk';
+import { safeErrorInfo } from '../utils/safe-error-info';
 
 @Injectable()
 export class PayPalService {
@@ -32,7 +33,7 @@ export class PayPalService {
       });
       this.ordersController = new OrdersController(client);
     } catch (error) {
-      console.error('Failed to initialize PayPal client:', error);
+      console.error('Failed to initialize PayPal client:', safeErrorInfo(error));
     }
   }
 
@@ -100,7 +101,7 @@ export class PayPalService {
         approvalUrl: approvalLink.href,
       };
     } catch (error) {
-      console.error('PayPal order creation error:', error);
+      console.error('PayPal order creation error:', safeErrorInfo(error));
       throw new Error(`Failed to create PayPal order: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }
@@ -127,7 +128,7 @@ export class PayPalService {
 
       return response.result;
     } catch (error) {
-      console.error('PayPal order capture error:', error);
+      console.error('PayPal order capture error:', safeErrorInfo(error));
       throw new Error(`Failed to capture PayPal order: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }
@@ -152,7 +153,7 @@ export class PayPalService {
 
       return response.result;
     } catch (error) {
-      console.error('PayPal order retrieval error:', error);
+      console.error('PayPal order retrieval error:', safeErrorInfo(error));
       throw new Error(`Failed to get PayPal order: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }

@@ -19,12 +19,16 @@ export class MobileExceptionFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<{ url?: string; path?: string }>();
 
-    // Report only unexpected failures (not 4xx validation/auth). Events are PHI-scrubbed in beforeSend.
-    if (!(exception instanceof HttpException) || exception.getStatus() >= 500) {
+    const path = request.url?.split('?')[0] ?? request.path ?? '';
+
+    // Report only unexpected failures (not 4xx validation/auth) and not health probes
+    // (/health/ready answers 503 while the DB is down; that is monitored, not an app error).
+    // Events are PHI-scrubbed in beforeSend.
+    const isHealth = path === '/health' || path.startsWith('/health/');
+    if (!isHealth && (!(exception instanceof HttpException) || exception.getStatus() >= 500)) {
       captureUnexpected(exception);
     }
 
-    const path = request.url?.split('?')[0] ?? request.path ?? '';
     if (!path.startsWith(MOBILE_API_PREFIX)) {
       if (exception instanceof HttpException) {
         const status = exception.getStatus();

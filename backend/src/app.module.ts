@@ -13,6 +13,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { QuestionnairesModule } from './modules/questionnaires/questionnaires.module';
 import { LegalModule } from './modules/legal/legal.module';
 import { HealthController } from './controllers/health.controller';
+import { SentryFlushService } from './observability/sentry-flush.service';
 
 const isTestEnv = process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID !== undefined;
 
@@ -38,6 +39,7 @@ const isTestEnv = process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID 
   ],
   controllers: [HealthController],
   providers: [
+    SentryFlushService,
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,

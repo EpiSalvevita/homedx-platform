@@ -2,6 +2,8 @@
 # Production image for deploy/prod. Multi-stage, runs as the unprivileged "node" user.
 # Build context: backend/    (docker build -f Dockerfile.prod backend)
 
+# TODO: switch the three FROM lines to node:22-alpine once branch chore/node-22 has merged (not merged yet; keep the
+# runtime on the same Node major as backend/Dockerfile and the CI).
 # ---- 1. build: full deps, prisma client, TypeScript build ----
 FROM node:20-alpine AS build
 RUN apk add --no-cache openssl
@@ -13,14 +15,14 @@ COPY tsconfig.json nest-cli.json ./
 COPY src ./src
 RUN ./node_modules/.bin/prisma generate && npm run build
 
-# ---- 2. prod-deps: production node_modules + Prisma CLI (needed for migrate deploy) ----
+# ---- 2. prod-deps: production node_modules only ----
 FROM node:20-alpine AS prod-deps
 RUN apk add --no-cache openssl
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY prisma ./prisma
+# prisma (CLI, needed for "migrate deploy") is a regular dependency; no dev dependencies in the final image.
 RUN npm ci --omit=dev --legacy-peer-deps \
- && npm install --no-save --legacy-peer-deps prisma@6.9.0 \
  && ./node_modules/.bin/prisma generate \
  && npm cache clean --force
 

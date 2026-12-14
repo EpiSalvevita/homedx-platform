@@ -2,9 +2,11 @@
 # Usage: see docs/PROD_DEPLOY.md.   cp .env.example .env && chmod 600 .env
 #
 # Networks
-#   edge        nginx <-> backend <-> glitchtip (has outbound internet; needed for SMTP, Stripe, FCM, Daily)
-#   db          backend <-> postgres.            internal: no route to the internet
-#   errors_db   glitchtip <-> its postgres/redis. internal: no route to the internet
+#   edge         nginx <-> backend (egress for SMTP, Stripe, FCM, Daily)
+#   db           backend <-> postgres.            internal: no route to the internet
+#   errors_edge  nginx <-> glitchtip-web/worker (egress for alert mail). NOT shared with the backend, so
+#                GlitchTip cannot reach backend:4000 (and cannot forge X-Forwarded-For to it).
+#   errors_db    glitchtip <-> its postgres/redis. internal: no route to the internet
 # Only nginx publishes ports (80, 443). Postgres/redis are never published.
 
 name: homedx-prod
@@ -15,9 +17,22 @@ x-logging: &logging
     max-size: "10m"
     max-file: "5"
 
+# Container hardening applied to every service; services add back only the capabilities they need.
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
 services:
   postgres:
-    image: postgres:15
+    image: postgres:15.20
+    <<: *hardening
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run/postgresql
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-homedx}
@@ -34,14 +49,18 @@ services:
       start_period: 20s
     deploy:
       resources:
-        limits: { cpus: "2.0", memory: 2G }
+        limits: { cpus: "2.0", memory: 2G, pids: 512 }
     logging: *logging
 
   backend:
     build:
       context: ../../backend
       dockerfile: Dockerfile.prod
-    image: homedx-backend:${HOMEDX_VERSION:-latest}
+    image: homedx-backend:${HOMEDX_VERSION:?set HOMEDX_VERSION (git tag or commit) in .env}
+    <<: *hardening
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,uid=1000,gid=1000,mode=0700
     restart: unless-stopped
     init: true
     depends_on:
@@ -56,7 +75,12 @@ services:
       CORS_ORIGINS: https://${APP_DOMAIN:?set APP_DOMAIN in .env}
       FRONTEND_URL: https://${APP_DOMAIN}
       APP_URL: https://${APP_DOMAIN}
-      TRUST_PROXY_HOPS: "1"
+      # One trusted hop = nginx (req.ip for rate limiting). Requires the validated TRUST_PROXY setting from
+      # PR #45; until that is merged this variable is ignored and rate limits see the nginx address.
+      TRUST_PROXY: "1"
+      # Uploads live on a volume shared by the backend (single instance here); needed by the file deletion
+      # queue of PR #46 (erasure of stored media). Ignored until that PR is merged.
+      UPLOADS_SHARED: "true"
       HOMEDX_SEED_DOCTORS: "false"
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
@@ -76,8 +100,7 @@ services:
       QUESTIONNAIRE_REVIEWER_USER_IDS: ${QUESTIONNAIRE_REVIEWER_USER_IDS:-}
       SENTRY_DSN: ${BACKEND_SENTRY_DSN:-}
       SENTRY_ENVIRONMENT: production
-      SENTRY_RELEASE: ${HOMEDX_VERSION:-}
-      SENTRY_TRACES_SAMPLE_RATE: "0"
+      SENTRY_RELEASE: ${HOMEDX_VERSION}
     volumes:
       # Uploaded test media / ID photos / certificates (PHI). Back up and encrypt at rest.
       - homedx_uploads:/app/uploads
@@ -90,11 +113,19 @@ services:
       start_period: 60s
     deploy:
       resources:
-        limits: { cpus: "2.0", memory: 1G }
+        limits: { cpus: "2.0", memory: 1G, pids: 256 }
     logging: *logging
 
   nginx:
-    image: nginx:1.27-alpine
+    image: nginx:1.30.9-alpine
+    <<: *hardening
+    cap_add: [CHOWN, SETGID, SETUID, NET_BIND_SERVICE, DAC_OVERRIDE]
+    read_only: true
+    tmpfs:
+      - /etc/nginx/conf.d
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
     restart: unless-stopped
     depends_on:
       backend:
@@ -104,18 +135,24 @@ services:
       ERRORS_DOMAIN: ${ERRORS_DOMAIN:?set ERRORS_DOMAIN in .env}
       TLS_CERT_FILE: ${TLS_CERT_FILE:-fullchain.pem}
       TLS_KEY_FILE: ${TLS_KEY_FILE:-privkey.pem}
+      # Where CSP violation reports of the web app go (GlitchTip security endpoint of the web project).
+      CSP_REPORT_URI: ${CSP_REPORT_URI:-https://${ERRORS_DOMAIN}/api/0/security/}
       # Only these variables are substituted into the nginx templates.
-      NGINX_ENVSUBST_FILTER: "^(APP_DOMAIN|ERRORS_DOMAIN|TLS_CERT_FILE|TLS_KEY_FILE)$$"
+      NGINX_ENVSUBST_FILTER: "^(APP_DOMAIN|ERRORS_DOMAIN|TLS_CERT_FILE|TLS_KEY_FILE|CSP_REPORT_URI)$"
     ports:
       - "80:80"
       - "443:443"
+      # GlitchTip UI/admin listener: loopback only (use an SSH tunnel) or a VPN interface address. With a
+      # published port nginx sees the Docker bridge gateway as client address, so IP allowlists inside nginx
+      # cannot work; the bind address is the access control. Never set this to 0.0.0.0.
+      - "${GLITCHTIP_ADMIN_BIND:-127.0.0.1}:8443:8443"
     volumes:
       - ./nginx/templates:/etc/nginx/templates:ro
       - ./nginx/snippets:/etc/nginx/snippets:ro
       - ${TLS_DIR:-./certs}:/etc/nginx/tls:ro
       - ${WEB_ROOT:-./web}:/usr/share/nginx/html:ro
       - ${ACME_WEBROOT:-./acme}:/var/www/acme:ro
-    networks: [edge]
+    networks: [edge, errors_edge]
     healthcheck:
       test: ["CMD", "nginx", "-t"]
       interval: 60s
@@ -123,12 +160,18 @@ services:
       retries: 3
     deploy:
       resources:
-        limits: { cpus: "1.0", memory: 256M }
+        limits: { cpus: "1.0", memory: 256M, pids: 128 }
     logging: *logging
 
   # ---- GlitchTip: self-hosted, Sentry-compatible error tracking ----
   glitchtip-db:
-    image: postgres:15
+    image: postgres:15.20
+    <<: *hardening
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run/postgresql
     restart: unless-stopped
     environment:
       POSTGRES_USER: glitchtip
@@ -144,11 +187,14 @@ services:
       retries: 10
     deploy:
       resources:
-        limits: { cpus: "1.0", memory: 512M }
+        limits: { cpus: "1.0", memory: 512M, pids: 512 }
     logging: *logging
 
   glitchtip-redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine
+    <<: *hardening
+    cap_add: [SETUID, SETGID, CHOWN]
+    read_only: true
     restart: unless-stopped
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
     networks: [errors_db]
@@ -159,11 +205,13 @@ services:
       retries: 5
     deploy:
       resources:
-        limits: { cpus: "0.5", memory: 192M }
+        limits: { cpus: "0.5", memory: 192M, pids: 64 }
     logging: *logging
 
   glitchtip-migrate:
-    image: glitchtip/glitchtip:${GLITCHTIP_VERSION:-v5}
+    image: glitchtip/glitchtip:${GLITCHTIP_VERSION:-v5.2.1}
+    <<: *hardening
+    pids_limit: 128
     restart: "no"
     command: ./manage.py migrate
     depends_on:
@@ -176,51 +224,60 @@ services:
       SECRET_KEY: ${GLITCHTIP_SECRET_KEY:?set GLITCHTIP_SECRET_KEY in .env}
       GLITCHTIP_DOMAIN: https://${ERRORS_DOMAIN}
       PORT: "8000"
-      DEFAULT_FROM_EMAIL: ${GLITCHTIP_FROM_EMAIL:-glitchtip@localhost}
-      EMAIL_URL: ${GLITCHTIP_EMAIL_URL:-consolemail://}
-      ENABLE_USER_REGISTRATION: ${GLITCHTIP_ENABLE_REGISTRATION:-false}
+      DEFAULT_FROM_EMAIL: ${GLITCHTIP_FROM_EMAIL:?set GLITCHTIP_FROM_EMAIL in .env}
+      EMAIL_URL: ${GLITCHTIP_EMAIL_URL:?set GLITCHTIP_EMAIL_URL (smtp://...) in .env; alert mail is required in production}
+      # Registration and organization creation are off from the first start; create the admin with
+      # manage.py createsuperuser (docs/PROD_DEPLOY.md).
+      ENABLE_USER_REGISTRATION: "false"
       ENABLE_ORGANIZATION_CREATION: "false"
       GLITCHTIP_MAX_EVENT_LIFE_DAYS: ${GLITCHTIP_RETENTION_DAYS:-30}
     networks: [errors_db]
     logging: *logging
 
   glitchtip-web:
-    image: glitchtip/glitchtip:${GLITCHTIP_VERSION:-v5}
+    image: glitchtip/glitchtip:${GLITCHTIP_VERSION:-v5.2.1}
+    <<: *hardening
     restart: unless-stopped
     depends_on:
       glitchtip-migrate: { condition: service_completed_successfully }
     environment: *glitchtip_env
     volumes:
       - glitchtip_uploads:/code/uploads
-    networks: [edge, errors_db]
+    networks: [errors_edge, errors_db]
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/_health/ || exit 1"]
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/_health/', timeout=4).status == 200 else 1)"]
       interval: 30s
       timeout: 5s
       retries: 5
       start_period: 60s
     deploy:
       resources:
-        limits: { cpus: "1.0", memory: 512M }
+        limits: { cpus: "1.0", memory: 512M, pids: 256 }
     logging: *logging
 
   glitchtip-worker:
-    image: glitchtip/glitchtip:${GLITCHTIP_VERSION:-v5}
+    image: glitchtip/glitchtip:${GLITCHTIP_VERSION:-v5.2.1}
+    <<: *hardening
     restart: unless-stopped
     command: ./bin/run-celery-with-beat.sh
     depends_on:
       glitchtip-migrate: { condition: service_completed_successfully }
-    environment: *glitchtip_env
+    environment:
+      <<: *glitchtip_env
+      # The default prefork pool (16 processes) exceeds a small memory limit and gets OOM-killed.
+      CELERY_WORKER_POOL: threads
+      CELERY_WORKER_CONCURRENCY: "4"
     volumes:
       - glitchtip_uploads:/code/uploads
-    networks: [edge, errors_db]
+    networks: [errors_edge, errors_db]
     deploy:
       resources:
-        limits: { cpus: "1.0", memory: 512M }
+        limits: { cpus: "1.0", memory: 768M, pids: 256 }
     logging: *logging
 
 networks:
   edge: {}
+  errors_edge: {}
   db:
     internal: true
   errors_db:
