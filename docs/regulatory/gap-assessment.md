@@ -1,7 +1,8 @@
 # homeDX Regulatory Engineering Gap-Scan
 
 **Original scan:** 2026-07-02  
-**Updated:** 2026-10-07 (pending vs inconclusive display; 2026-07-22 result-path fix retained)  
+**Updated:** 2026-12-14 (engineering status of the 2026-12-13 launch blockers; open escalations)  
+**Previous update:** 2026-10-07 (pending vs inconclusive display; 2026-07-22 result-path fix retained)  
 **Scope:** `backend/` (NestJS/Prisma) and `frontend/mobile/hdx_mobile/` (Flutter)  
 **Method:** static, read-only code/repo scan against
 [`.cursor/rules/mdr-compliance.mdc`](../../.cursor/rules/mdr-compliance.mdc),
@@ -13,6 +14,87 @@ plus follow-up engineering closures.
 > **What this document is not:** a legal determination, a completed technical
 > file, or a substitute for a PRRC / Cube manufacturer QMS / Notified Body.
 > “Closed” means an *engineering* gap was addressed — not that homeDX is CE-conformant.
+
+---
+
+## 2026-12-14 engineering status
+
+> **Engineering status only.** This section records which pull requests
+> address the launch blockers from the 2026-12-13 assessment and what human
+> action is still open. It is **not** a CE marking or conformity claim, and it
+> does not decide MDR vs IVDR classification or class. "Gated" means the PR is
+> engineering-complete and open, waiting for the named human sign-off; gated
+> work is **not** on `main` and not in any build users have. The PRRC should
+> review this section.
+
+### Merged on `main`
+
+- **#43** npm audit fix, critical advisories cleared.
+- **#55** backend runtime Node 24 LTS.
+- **#48** Android release signing fails closed without a real upload key (no
+  debug-key signing); iOS privacy manifest (`PrivacyInfo.xcprivacy`), usage
+  strings and store signing config.
+
+### Launch blockers (2026-12-13) mapped to status
+
+| # | Blocker | Engineering status | Remaining human action |
+|---|---|---|---|
+| 1 | Regulatory governance (PRRC, manufacturer of record, classification, technical file) | Out of scope for engineering | PRRC / management: name roles, sign off [`classification-draft.md`](./classification-draft.md), populate SRS, ISO 14971, IEC 62366, traceability, PMS |
+| 2 | Release builds signed with the debug key | Fixed on `main` (#48) | Manual: create and store the upload keystore; enrol in Play App Signing |
+| 3 | targetSdk too low for Play Store | Gated (#54, target API 36 with Cube SDK receiver workaround) | Cube hardware test end to end; PRRC sign-off |
+| 4 | iOS not store-ready | Config on `main` (#48) | Manual: paid Apple Developer account, team, Xcode build on a Mac; DPO review of privacy declarations |
+| 5 | No account deletion (GDPR Art. 17) | Gated (#46, deletion by anonymisation) | PRRC, DPO and legal sign-off on retention of anonymised health and result records |
+| 6 | No production infrastructure | Gated (#49: production infra, health probes, PHI-scrubbed error tracking, encrypted backups) | DPO and PRRC sign-off; manual: choose and set up hosting, processor agreements |
+| 7 | Result wording and colours (positive/error overlap, pre-consent badge, "Gültig bis", "Empfohlen") | Gated (#51) | PRRC sign-off (IEC 62366-1 use-error risk) |
+| 8 | Questionnaire content not medically approved | Not an engineering item | Medical approval of RheumaCheck V04 content (see [`questionnaire-submissions-v1.md`](./questionnaire-submissions-v1.md)) |
+
+### Other gated PRs (engineering-complete, open)
+
+| PR | Change | Gate |
+|---|---|---|
+| #44 | No Cube result rows in logs outside debug builds (PHI) | DPO acknowledgement; on-device logcat check |
+| #45 | Login gated on email verification; terms/privacy consent at signup | Legal/product |
+| #56 | Rotating refresh tokens with reuse detection; TOTP MFA for ADMIN/DOCTOR (stacked on #45) | Human sign-off on the 30 s reuse grace window, 12 h privileged session, MFA required for ADMIN only |
+| #47 | Shop catalogue from backend, server-side cart pricing, admin refunds | Product/finance; PRRC/legal |
+| #52 | Paginated test history; upload UX and reconciliation | Human/PRRC. Two open regulatory risks: (a) a manual re-check can mark an upload failed although the server may still store it late; (b) the attach endpoints do not refuse uploads after finalize |
+| #53 | Reliable, PHI-free push notifications | PRRC/DPO |
+
+CI on 2026-12-14: green on #44, #45, #47, #51, #52, #54. #46: iOS job
+cancelled after about 30 minutes, other jobs green (needs a re-run). #49:
+android and ios pending. #53: all but secrets pending. #56 targets the #45
+branch, so the `main` CI has not run on it yet.
+
+### Escalated
+
+- **#40** (tablet layout, Cube measurement pick): two paths where the app
+  could pick the wrong measurement. A fix spec is with the PRRC; the PR does
+  not merge until the PRRC decides. The tablet use environment is a separate
+  question for the PRRC (intended use, IFU, usability file).
+
+### Open escalations for the PRRC / DPO
+
+These concern builds or data users may already have seen. Engineering does not
+close them; each needs a decision by the PRRC or DPO.
+
+1. **Unordered measurement pick (vigilance check).** Older Android builds
+   picked a Cube measurement without a defined order, so a result shown or
+   submitted may not have been the latest measurement. PRRC: assess whether
+   any result a user saw was wrong.
+2. **PHI in Android logcat.** Builds from 2026-03-05 up to and including
+   1.1.2+4 logged Cube result rows outside debug builds (fixed in gated #44).
+   DPO: assess exposure.
+3. **Client-set prices.** Before the shop PR (#47), prices came from the
+   client. Product/finance and PRRC/legal: check past payments.
+4. **PHI in FCM pushes (GDPR Art. 33 assessment).** Earlier push
+   notifications carried certificate numbers and payment amounts through FCM
+   (fixed in gated #53). DPO: decide whether this is a reportable breach.
+5. **"Gültig bis" on issued PDFs.** Certificates already issued say "Gültig
+   bis" (validity claim). #51 changes the wording for new documents only.
+   PRRC: decide on handling of issued documents.
+6. **Synthetic results on web (vigilance check).** On `main`, the web build
+   showed synthetic results, including a POSITIVE CRP, to real users whose
+   history was empty or failed to load. PRRC: check whether any real user
+   reached that screen and treat it as a possible vigilance item.
 
 ---
 

@@ -2,6 +2,31 @@
 
 Snapshot of what exists today in the backend vs the Flutter app, plus a short backlog.
 
+## Engineering status (2026-12-14)
+
+Status key: **shipped on main** (merged), **in review** (open PR, engineering-complete, waiting for the named human gate; not on main and not live), **gap** (no PR). This is an engineering status only. It is not a CE or conformity claim and does not decide classification. The regulatory view is in [`regulatory/gap-assessment.md`](regulatory/gap-assessment.md#2026-12-14-engineering-status).
+
+| Feature | Status | Gate (human action before merge) |
+|---|---|---|
+| Critical npm advisories cleared | Shipped on main (#43) | — |
+| Backend runtime Node 24 LTS | Shipped on main (#55) | — |
+| Android release signing fail-closed (no debug key); iOS privacy manifest and signing config | Shipped on main (#48) | Manual: upload keystore and Play App Signing; paid Apple Developer account; DPO review of privacy declarations |
+| No Cube result rows in logs outside debug builds (PHI) | In review (#44) | DPO acknowledgement; on-device logcat check |
+| Login gated on email verification; terms/privacy consent at signup | In review (#45) | Legal/product |
+| Rotating refresh tokens with reuse detection; TOTP MFA for ADMIN/DOCTOR | In review (#56, stacked on #45) | Human sign-off on the 30 s reuse grace window, 12 h privileged session, MFA required for ADMIN only |
+| In-app account deletion by anonymisation (GDPR Art. 17) | In review (#46) | PRRC, DPO, legal |
+| Shop catalogue from backend, server-side cart pricing, admin refunds | In review (#47) | Product/finance; PRRC/legal |
+| Production infrastructure, health probes, PHI-scrubbed error tracking, encrypted backups | In review (#49) | DPO, PRRC; hosting is a manual step |
+| Regulated result UX (positive colour, pre-consent badge, neutral certificate and specialty wording) | In review (#51) | PRRC |
+| Paginated test history API; media upload UX and upload reconciliation | In review (#52) | Human/PRRC; two open regulatory risks (see Rapid test section) |
+| Reliable, PHI-free push notifications | In review (#53) | PRRC/DPO |
+| Android targetSdk 36 with Cube SDK receiver workaround | In review (#54) | Cube hardware test; PRRC |
+| Tablet layout and portrait lock; Cube measurement pick fixes | Escalated (#40) | PRRC decision on the fix spec for two wrong-measurement paths; tablet use environment |
+| Profile image upload, questionnaire review comments/CSV UI/FHIR, kit management, offline upload queue, biometric login, QR scanner, licence/coupon product | Gap | — |
+| Questionnaire content (RheumaCheck V04) | Gap (not engineering) | Medical approval |
+
+CI on 2026-12-14: all checks green on #40, #44, #45, #47, #51, #52, #54. #46: the iOS job was cancelled after about 30 minutes (other jobs green), so it needs a re-run. #49: android and ios still pending. #53: checks still pending. #56 targets the #45 branch, so the main CI has not run on it; it runs after #45 merges and #56 is retargeted to `main`.
+
 **API:** REST `POST` under `/gg-homedx-json/gg-api/v1`. Controllers live in `backend/src/controllers/mobile-*.controller.ts`. See `APPOINTMENTS_VIDEO.md` for appointments and `frontend/mobile/hdx_mobile/PAYMENT_INTEGRATION.md` for payments.
 
 ## Current state
@@ -11,13 +36,16 @@ Snapshot of what exists today in the backend vs the Flutter app, plus a short ba
 - **Backend:** `login`, `register-account`, `verify-email`, `resend-verification-email`, `request-password-reset`, `reset-password`, `get-user-data`, `update-user-data`, `init-authentication` (web session probe), `unset-authentication` (clear auth cookie)
 - **App:** login/signup (patient + doctor) with confirmation + resend; `/verify-email` from the mail link; forgot/reset password; profile view/edit; global 401 → logout; web uses cookie + `init-authentication`
 - **Mail:** SMTP (`SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM`); links use `WEB_APP_URL` / `FRONTEND_URL`. Signup and password-reset send mail when SMTP is configured. Tokens are stored hashed.
-- **Gap:** account deletion, profile image upload; login is not gated on `emailVerified` (existing accounts are mostly unverified)
+- **In review:** login gate on `emailVerified` and terms/privacy consent at signup (PR #45, legal/product); refresh tokens and TOTP MFA for ADMIN/DOCTOR (PR #56, stacked on #45); account deletion by anonymisation (PR #46, PRRC/DPO/legal)
+- **Gap:** profile image upload. On main, login is still not gated on `emailVerified` (existing accounts are mostly unverified)
 
 ### Rapid test & Cube flow
 
 - **Backend:** `get-test-type-list` (hardcoded catalog), `add-test`, `get-last-test`, `submit-cube-data`, media uploads (`add-rapid-test-photo`, `add-rapid-test-video`, `add-identification-photo`), `finalize-test-submission`
 - **App:** test selection, Cube BLE scan/connect (Android), on-device evaluation via `lib/features/cube/cube_service.dart`, result submission/display; Ergebnisse list + detail (`/results`) share `UserTestResult` labels (Ausstehend vs Unbestimmt); web shows Cube stubs
-- **Gap:** fuller end-to-end media + review UX; paginated full-history API (UI lists `lastTests` from `get-last-test`); DB-driven test catalog
+- **In review:** paginated test history API, media upload UX and upload reconciliation (PR #52, human/PRRC). Two open regulatory risks in #52: a manual re-check can mark an upload failed although the server may still store it late; the attach endpoints do not refuse uploads after `finalize-test-submission`. No Cube result rows in logs outside debug builds (PR #44). Regulated result UX wording and colours (PR #51, PRRC). targetSdk 36 (PR #54, Cube hardware test + PRRC)
+- **Escalated:** PR #40, two wrong-measurement paths (picking a measurement from the Cube database); the fix spec is with the PRRC
+- **Gap:** DB-driven test catalog. On main, the UI still lists `lastTests` from `get-last-test`
 
 ### Appointments & video
 
@@ -41,12 +69,14 @@ Snapshot of what exists today in the backend vs the Flutter app, plus a short ba
 
 - **Backend:** `get-payment-amount`, `create-payment`, `get-payment`, `list-payments`, Stripe intent/confirm, PayPal create/capture, `update-payment`; webhooks `/webhooks/stripe`, `/webhooks/paypal`
 - **App:** shop/checkout via `PaymentService` (Stripe SDK, PayPal WebView); payment history screen
-- **Gap:** refunds; receipt polish; shop catalog still partly mocked (`shop_service.dart`)
+- **In review:** catalogue from backend, server-side cart pricing, admin refunds (PR #47, product/finance, PRRC/legal)
+- **Gap:** receipt polish. On main the shop catalog is still partly mocked (`shop_service.dart`)
 
 ### Certificates
 
 - **Backend:** `list-certificates`, `get-certificate`, `get-certificate-pdf` (`MobileCertificateService`; auto-issue on certifiable Cube results)
 - **App:** certificates list + detail (PDF download path). Shown to the user as "Dokumente" / "Documents" (nav and list title; the API and code names stay `certificate`)
+- **In review:** neutral certificate wording (PR #51, PRRC). Already issued PDFs say "Gültig bis"; see the escalations in the gap assessment
 - **Gap:** share UX polish; types beyond `TEST_RESULT` unused
 
 ### Licenses & coupons
@@ -65,24 +95,28 @@ Snapshot of what exists today in the backend vs the Flutter app, plus a short ba
 
 - **Backend:** `list-notifications`, `get-unread-notification-count`, `mark-notification-read`, `mark-all-notifications-read`, `register-push-token`
 - **App:** in-app inbox; push registration optional (Firebase may be off)
-- **Gap:** reliable FCM/APNs in all builds; richer badge/deep-link behavior
+- **In review:** reliable, PHI-free push (PR #53, PRRC/DPO)
+- **Gap:** richer badge/deep-link behavior
 
 ### File uploads
 
 - **Backend:** multipart routes for test photo/video and ID photos; finalize step
 - **App:** screens exist; submission flow still evolving
-- **Gap:** camera/gallery UX, progress, retry
+- **In review:** upload UX and reconciliation (PR #52, see Rapid test)
+- **Gap:** offline upload queue
 
 ### System & legal
 
 - **Backend:** `get-be-status-flags`; `get-legal-page` (privacy, terms, impressum, cookies)
 - **App:** landing/about; legal screens load from API by type
-- **Gap:** explicit terms acceptance gate on signup (if product/legal requires it)
+- **In review:** terms/privacy consent at signup (PR #45, legal/product); production infrastructure, health probes, PHI-scrubbed error tracking and encrypted backups (PR #49, DPO/PRRC; hosting manual)
+- **Shipped on main:** Android release signing fail-closed and iOS privacy manifest/signing config (#48); Node 24 LTS (#55); npm audit critical advisories cleared (#43)
 
 ### Bluetooth & Cube
 
 - **Pairing PIN (Android):** last six digits of Cube serial number
 - **App:** Cube SDK path on Android (`com.homedx.app`); web stubs intentional
+- **In review:** targetSdk 36 with Cube SDK receiver workaround (PR #54, Cube hardware test + PRRC). On main targetSdk is unchanged, which blocks Play Store releases
 - **Flow:** Cube SDK → Flutter → `submit-cube-data` → `RapidTest` in DB
 
 ## Backlog (prioritized)
@@ -91,23 +125,23 @@ Rough order for product work — not a commitment.
 
 **High**
 
-1. Complete rapid-test submission UI (media + review step)
-2. Harden push (Firebase) across release builds
-3. Shop catalog from real backend data (replace mock `shop_service`)
-4. Paginated test-history API (Ergebnisse already lists `lastTests`)
+1. Complete rapid-test submission UI (media + review step) — in review, PR #52
+2. Harden push (Firebase) across release builds — in review, PR #53
+3. Shop catalog from real backend data (replace mock `shop_service`) — in review, PR #47
+4. Paginated test-history API (Ergebnisse already lists `lastTests`) — in review, PR #52
 
 **Medium**
 
-5. Refunds / receipt polish
+5. Refunds (in review, PR #47) / receipt polish (gap)
 6. Dashboard summary (recent tests, unread notification count)
-7. Terms acceptance on signup (if required)
+7. Terms acceptance on signup — in review, PR #45
 8. QR scanner (kit / certificate) if product needs it
 
 **Lower**
 
 9. Offline queue for uploads
 10. Biometric login
-11. Two-factor authentication
+11. Two-factor authentication — in review for ADMIN/DOCTOR, PR #56
 12. License/coupon product (only after product decision)
 
 ## Technical notes
