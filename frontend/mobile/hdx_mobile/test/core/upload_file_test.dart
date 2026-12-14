@@ -27,6 +27,26 @@ class _HoldingClient extends http.BaseClient {
   }
 }
 
+/// Reads the request body chunk by chunk and calls [onChunk] on each.
+class _RecordingClient extends http.BaseClient {
+  _RecordingClient(this.onChunk);
+  final void Function(int chunkIndex) onChunk;
+  int totalBytes = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    var i = 0;
+    await for (final chunk in request.finalize()) {
+      totalBytes += chunk.length;
+      onChunk(i++);
+    }
+    return http.StreamedResponse(
+      Stream.value(utf8.encode('{"success":true,"objectName":"photos_x.jpeg"}')),
+      201,
+    );
+  }
+}
+
 void main() {
   final bytes = Uint8List.fromList(List<int>.generate(200 * 1024, (i) => i % 256));
 
@@ -88,6 +108,22 @@ void main() {
     expect(body, contains('rt-1'));
     expect(last.$1, last.$2);
     expect(captured.bodyBytes.length, last.$2);
+  });
+
+  test('progress reaches total before the final chunk is handed to the client', () async {
+    final seenAtChunk = <int>[];
+    var lastSent = 0;
+    final client = _RecordingClient((chunkIndex) => seenAtChunk.add(lastSent));
+    final api = ApiService(baseUrl: 'http://mock', client: client);
+    await api.uploadFile(
+      'add-rapid-test-photo',
+      bytes: bytes,
+      filename: 'test.jpg',
+      onProgress: (s, t) => lastSent = s,
+    );
+    // When the client receives the last chunk, the caller already knows the
+    // whole body was sent (so cancel can be disabled in time).
+    expect(seenAtChunk.last, client.totalBytes);
   });
 
   test('completing abortTrigger throws UploadCancelledException', () async {
