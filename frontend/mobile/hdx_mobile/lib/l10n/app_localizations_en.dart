@@ -1196,6 +1196,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get testIncubationTime => 'Incubation time';
 
   @override
+  String get demoNoIncubationBanner =>
+      'DEMO – no incubation, not a valid result';
+
+  @override
   String get testRemaining => 'remaining';
 
   @override

@@ -534,6 +534,10 @@
   "testMeasurementFailed": "Messung fehlgeschlagen",
   "testBackToStart": "Zurück zum Start",
   "testIncubationTime": "Inkubationszeit",
+  "demoNoIncubationBanner": "DEMO – ohne Inkubation, kein gültiges Ergebnis",
+  "@demoNoIncubationBanner": {
+    "description": "Non-dismissible banner on the Cube test progress/result screens when the build skips the incubation timer (demo builds only)."
+  },
   "testRemaining": "verbleibend",
   "testInsertWhiteCassette": "Weiße Kassette einlegen",
   "testInsertTestCassette": "Testkassette einlegen",

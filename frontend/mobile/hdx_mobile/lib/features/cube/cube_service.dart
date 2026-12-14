@@ -14,8 +14,27 @@ part 'cube_sdk_messages.dart';
 /// Disable with `CUBE_VERBOSE=false` for quieter logs.
 const String _kCubeLogScope = 'HDX_CUBE';
 
+/// Whether `HDX_CUBE` flow traces (which include result rows, `getResults`
+/// and the backend response) may be written. Debug builds always log;
+/// profile builds only with verbose logging on; release builds never do,
+/// whatever `.env` says. Profile builds matter: the NAS no-incubation demo
+/// APK is a profile build.
+@visibleForTesting
+bool cubeTraceEnabled({
+  required bool debugMode,
+  required bool releaseMode,
+  required bool verboseLogging,
+}) =>
+    debugMode || (verboseLogging && !releaseMode);
+
 void _cubeTrace(String phase, String message) {
-  if (kReleaseMode && !AppConstants.cubeVerboseLogging) return;
+  if (!cubeTraceEnabled(
+    debugMode: kDebugMode,
+    releaseMode: kReleaseMode,
+    verboseLogging: AppConstants.cubeVerboseLogging,
+  )) {
+    return;
+  }
   developer.log('[$phase] $message', name: _kCubeLogScope);
 }
 
@@ -795,6 +814,12 @@ class CubeService {
         final measurements = await _waitForMeasurements(
           knownUids: knownUids,
           flowWatch: flowWatch,
+          // Android: keep polling until the run's measurement can be
+          // identified (not just until any new UID shows up); on timeout the
+          // identification below returns null and the run fails closed.
+          identify: _dartIdentifiesMeasurement
+              ? (listed) => identifyNewMeasurement(listed, knownUids, evalStartedAt, DateTime.now())
+              : null,
         );
         ft(
           'PHASE-4 measurements count=${measurements.length} '
@@ -1011,10 +1036,13 @@ class CubeService {
     return const _MeasurementPick.failed();
   }
 
-  /// After the full read: polls until a measurement that is not in
-  /// [knownUids] is listed (or [timeout]); returns the last list seen.
+  /// After the full read: polls until [identify] picks a measurement from
+  /// the list (Android), or, without [identify] (iOS), until a measurement
+  /// that is not in [knownUids] is listed; gives up after [timeout]. Returns
+  /// the last list seen.
   Future<List<CubeMeasurementInfo>> _waitForMeasurements({
     required Set<String>? knownUids,
+    CubeMeasurementInfo? Function(List<CubeMeasurementInfo> listed)? identify,
     Duration timeout = const Duration(seconds: 20),
     Duration pollInterval = const Duration(milliseconds: 300),
     Stopwatch? flowWatch,
@@ -1032,9 +1060,10 @@ class CubeService {
           '+${ms ?? '?'}ms getMeasurements poll#$poll n=${latest.length} known=${knownUids?.length ?? '?'}',
         );
       }
-      if (latest.any((m) => m.uid.isNotEmpty && !(knownUids?.contains(m.uid) ?? false))) {
-        return latest;
-      }
+      final found = identify != null
+          ? identify(latest) != null
+          : latest.any((m) => m.uid.isNotEmpty && !(knownUids?.contains(m.uid) ?? false));
+      if (found) return latest;
       await Future.delayed(pollInterval);
     }
     return latest;

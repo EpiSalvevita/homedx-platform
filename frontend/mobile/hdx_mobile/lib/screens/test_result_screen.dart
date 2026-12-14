@@ -5,6 +5,7 @@ import '../config/app_theme.dart';
 import '../models/user_test_result.dart';
 import '../features/cube/cube_service.dart';
 import '../utils/test_specialization_mapping.dart';
+import '../widgets/demo_no_incubation_banner.dart';
 import '../widgets/figma_ui.dart';
 import '../widgets/test_result_badge.dart';
 import '../widgets/web/adaptive_screen.dart';
@@ -60,7 +61,7 @@ class TestResultScreen extends StatelessWidget {
     return AdaptiveScreen(
       title: context.l10n.testResultTitle,
       onBack: () => context.canPop() ? context.pop() : context.go('/results'),
-      body: SingleChildScrollView(
+      body: DemoNoIncubationBanner.above(SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(
           kIsWeb ? 32 : AppTheme.screenHorizontalPadding,
           8,
@@ -202,7 +203,7 @@ class TestResultScreen extends StatelessWidget {
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 

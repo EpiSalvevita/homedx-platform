@@ -2264,6 +2264,12 @@ abstract class AppLocalizations {
   /// **'Inkubationszeit'**
   String get testIncubationTime;
 
+  /// Non-dismissible banner on the Cube test progress/result screens when the build skips the incubation timer (demo builds only).
+  ///
+  /// In de, this message translates to:
+  /// **'DEMO – ohne Inkubation, kein gültiges Ergebnis'**
+  String get demoNoIncubationBanner;
+
   /// No description provided for @testRemaining.
   ///
   /// In de, this message translates to:

@@ -1,3 +1,5 @@
+import '../core/constants.dart';
+
 /// Bundled image paths under [assets/images/].
 ///
 /// Brand files come from `work/brand/style-guide/` (official logos + illustrations).
@@ -101,19 +103,17 @@ class AppAssets {
     'max',
     'paul',
     'robert',
-    'hoan',
-    'epirot',
     'harald',
     'frank',
   };
 
-  /// Fixed faces for the demo doctors so no two of them look alike.
+  /// Fixed faces for the NAS demo doctors so no two of them look alike.
+  /// Applied only in demo builds ([AppConstants.demoDoctorAvatars]); a real
+  /// doctor is never given a fixed face because of their first name.
   static const Map<String, String> _demoDoctorAvatars = {
     'haya': 'assets/images/illustrations/doctor-avatar-female-2.png',
     'nour': doctorAvatarFemaleHijab,
     'katharina': 'assets/images/illustrations/doctor-avatar-female-4.png',
-    'epirot': 'assets/images/illustrations/doctor-avatar-male-3.png',
-    'hoan': 'assets/images/illustrations/doctor-avatar-male-2.png',
     'robert': 'assets/images/illustrations/doctor-avatar-male-4.png',
     'harald': doctorAvatarMale,
   };
@@ -138,10 +138,15 @@ class AppAssets {
 
   /// Same doctor always maps to the same face. Women get the female
   /// illustration, men the male one — not a blind hash over both.
-  static String doctorPortraitFor(String doctorId, {String? doctorName}) {
+  ///
+  /// [demoFaces] (default [AppConstants.demoDoctorAvatars]) enables the fixed
+  /// demo-doctor faces; otherwise the face only comes from the id hash.
+  static String doctorPortraitFor(String doctorId, {String? doctorName, bool? demoFaces}) {
     final given = doctorName == null ? '' : givenNameFromDisplayName(doctorName);
-    final demo = _demoDoctorAvatars[given];
-    if (demo != null) return demo;
+    if (demoFaces ?? AppConstants.demoDoctorAvatars) {
+      final demo = _demoDoctorAvatars[given];
+      if (demo != null) return demo;
+    }
     final List<String> pool;
     if (_femaleGivenNames.contains(given)) {
       pool = doctorAvatarsFemale;

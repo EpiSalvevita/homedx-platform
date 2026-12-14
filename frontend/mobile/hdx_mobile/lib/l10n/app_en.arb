@@ -534,6 +534,7 @@
   "testMeasurementFailed": "Measurement failed",
   "testBackToStart": "Back to start",
   "testIncubationTime": "Incubation time",
+  "demoNoIncubationBanner": "DEMO – no incubation, not a valid result",
   "testRemaining": "remaining",
   "testInsertWhiteCassette": "Insert white cassette",
   "testInsertTestCassette": "Insert test cassette",

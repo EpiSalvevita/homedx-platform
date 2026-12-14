@@ -80,33 +80,36 @@ if (hdxLanCleartextHosts.isNotEmpty()) {
     require(bad.isEmpty()) {
         "HDX_LAN_CLEARTEXT_HOSTS allows only RFC1918 IPv4 or *.fritz.box hosts, got: ${bad.joinToString()}"
     }
+    // Generated from the base config so both stay in sync: the LAN hosts are inserted into the
+    // base file's single cleartext <domain-config>. The build fails if that file's structure
+    // changes so that the insertion point is no longer unambiguous.
+    val baseNsc = file("src/main/res/xml/network_security_config.xml").readText()
+    val cleartextOpen = "<domain-config cleartextTrafficPermitted=\"true\">"
+    val domainClose = "</domain-config>"
+    require(
+        Regex.escape(cleartextOpen).toRegex().findAll(baseNsc).count() == 1 &&
+            Regex.escape(domainClose).toRegex().findAll(baseNsc).count() == 1 &&
+            baseNsc.indexOf(cleartextOpen) < baseNsc.indexOf(domainClose)
+    ) {
+        "HDX_LAN_CLEARTEXT_HOSTS: src/main/res/xml/network_security_config.xml must contain exactly one " +
+            "$cleartextOpen ... $domainClose block; update the generator in android/app/build.gradle.kts."
+    }
     val nscResDir = layout.buildDirectory.dir("generated/hdx_nsc/res").get().asFile
     val nscFile = File(nscResDir, "xml/network_security_config.xml")
     nscFile.parentFile.mkdirs()
-    val lanDomains = hdxLanCleartextHosts.joinToString("\n") {
-        "        <domain includeSubdomains=\"false\">$it</domain>"
+    val lanDomains = hdxLanCleartextHosts.joinToString("") {
+        "    <domain includeSubdomains=\"false\">$it</domain>\n    "
     }
     nscFile.writeText(
-        """<?xml version="1.0" encoding="utf-8"?>
-<!-- GENERATED from HDX_LAN_CLEARTEXT_HOSTS (android/app/build.gradle.kts). Do not edit. -->
-<network-security-config>
-    <base-config cleartextTrafficPermitted="false">
-        <trust-anchors>
-            <certificates src="system" />
-        </trust-anchors>
-    </base-config>
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="true">localhost</domain>
-        <domain includeSubdomains="true">10.0.2.2</domain>
-        <domain includeSubdomains="true">127.0.0.1</domain>
-$lanDomains
-    </domain-config>
-</network-security-config>
-"""
+        baseNsc
+            .replaceFirst("<network-security-config>", "<!-- GENERATED from src/main/res/xml/network_security_config.xml + HDX_LAN_CLEARTEXT_HOSTS (android/app/build.gradle.kts). Do not edit. -->\n<network-security-config>")
+            .replace(domainClose, "$lanDomains$domainClose")
     )
+    // Make these builds identifiable (Settings > Apps, crash reports): e.g. 1.1.1-landemo.
+    android.defaultConfig.versionNameSuffix = "-landemo"
     // Build-type source sets override src/main resources, so no duplicate-resource clash.
     listOf("debug", "profile", "release").forEach { android.sourceSets.getByName(it).res.srcDir(nscResDir) }
-    logger.warn("HDX: WARNING — not a store build. Cleartext allowed for LAN hosts: ${hdxLanCleartextHosts.joinToString()}")
+    logger.warn("HDX: WARNING — not a store build (versionName suffix -landemo). Cleartext allowed for LAN hosts: ${hdxLanCleartextHosts.joinToString()}")
 }
 
 flutter {

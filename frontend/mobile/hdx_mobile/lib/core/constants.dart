@@ -70,6 +70,18 @@ class AppConstants {
     }
   }
 
+  /// Fixed demo-doctor avatars by first name (`AppAssets.doctorPortraitFor`).
+  /// Off unless `DEMO_DOCTOR_AVATARS=true` is set explicitly (the NAS demo
+  /// build does this), so real doctors never get a face by first name.
+  static bool get demoDoctorAvatars {
+    try {
+      final v = dotenv.env['DEMO_DOCTOR_AVATARS']?.trim().toLowerCase();
+      return v == '1' || v == 'true' || v == 'yes' || v == 'on';
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// When false, Cube SDK skips cassette incubation timer (not clinically valid).
   ///
   /// Release builds always use the timer (`true`), ignoring `.env`, so a

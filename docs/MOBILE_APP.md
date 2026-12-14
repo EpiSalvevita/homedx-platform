@@ -76,13 +76,13 @@ If the backend runs in **WSL2** and the app on a Windows emulator or phone, run
 **`scripts/wsl/setup-wsl-port-forward.cmd`** as Administrator from the repo root so Windows
 port 4000 reaches WSL (see `docs/WSL2_PORT_FORWARDING.md`).
 
-Android allows **cleartext HTTP** only to `localhost`, `127.0.0.1` and `10.0.2.2` (`android/app/src/main/res/xml/network_security_config.xml`, which on Android 7+ also overrides the debug manifest's `usesCleartextTraffic`). Over USB, use `adb reverse tcp:4000 tcp:4000` with `API_BASE_URL=http://127.0.0.1:4000`. Without USB (phone/tablet on Wi-Fi or WireGuard), build with the target host allowed and use the IP, not a hostname:
+Android allows **cleartext HTTP** only to `localhost`, `127.0.0.1` and `10.0.2.2` (`android/app/src/main/res/xml/network_security_config.xml`, which on Android 7+ also overrides the debug manifest's `usesCleartextTraffic`). Over USB, use `adb reverse tcp:4000 tcp:4000` with `API_BASE_URL=http://127.0.0.1:4000`. Without USB (phone/tablet on Wi-Fi or WireGuard), for **local development only**, run with the target host allowed and use the IP, not a hostname:
 
 ```bash
-HDX_LAN_CLEARTEXT_HOSTS=<lan-ip> flutter run   # or flutter build apk --release
+HDX_LAN_CLEARTEXT_HOSTS=<lan-ip> flutter run
 ```
 
-For the NAS / remote tablet demo, `deploy/nas/build-artifacts.sh` sets this for you (see `docs/NAS_DEPLOY.md` → *Remote demo on a tablet*).
+Builds with `HDX_LAN_CLEARTEXT_HOSTS` set send logins and health data over plain HTTP to that host. They get the version suffix `-landemo` and are **not for general use or distribution**; never build a store or release APK for real users with it (and do not `export` it in your shell). The only intended release-mode use is the internal NAS / remote tablet demo, where `deploy/nas/build-artifacts.sh` sets it for you (see `docs/NAS_DEPLOY.md` → *Remote demo on a tablet*).
 
 If login still shows **connection timeout**, the phone is not reaching Windows on port 4000. On Windows, run `.\scripts\wsl\check-homedx-connectivity.ps1` and ensure `API_BASE_URL` uses the **Windows** IPv4 shown there (not the WSL IP), the backend is running in WSL, and `scripts\wsl\setup-wsl-port-forward.cmd` was run as Administrator after WSL restarts. If the script shows **TCP OK** but **HTTP FAILED**, see **Troubleshooting** in `docs/WSL2_PORT_FORWARDING.md` (WSL mirrored networking or running Nest on Windows).
 

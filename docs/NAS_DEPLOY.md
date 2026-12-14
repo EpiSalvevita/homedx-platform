@@ -39,7 +39,7 @@ chmod +x build-artifacts.sh
 HOMEDX_NAS_IP=192.168.178.88 ./build-artifacts.sh
 ```
 
-This fills `deploy/nas/web/` and `deploy/nas/downloads/hdx-mobile.apk`.
+This fills `deploy/nas/web/` and `deploy/nas/downloads/hdx-mobile.apk` (with `HOMEDX_DEMO_NO_INCUBATION=1`: `downloads/hdx-mobile-demo-noincubation.apk` instead; see *Remote demo on a tablet*).
 
 The script temporarily sets `frontend/mobile/hdx_mobile/.env` to the NAS API URL for the
 build, then **restores** your previous local `.env` (or removes the temp file if none existed).
@@ -131,7 +131,7 @@ Use the Android APK on a tablet away from the office, with a real Cube over Blue
 **Caveats:**
 - **Keep WireGuard on.** `192.168.178.0/24` is the FritzBox default subnet, so on someone else's Wi-Fi without the tunnel, another device can hold `.88`. The app would then send logins and results to it unencrypted.
 - **Synthetic data only.** The NAS database must contain demo accounts and synthetic results only, never real patient data.
-- **Internal demos only.** The APK is debug-signed with a cleartext exception. Do not hand it out beyond internal demos, and do not ship a store build with `HDX_LAN_CLEARTEXT_HOSTS` set (do not `export` it in your shell).
+- **Internal demos only.** The APK is debug-signed with a cleartext exception. Do not hand it out beyond internal demos, and do not ship a store build with `HDX_LAN_CLEARTEXT_HOSTS` set (do not `export` it in your shell). Such builds carry the version suffix `-landemo` (e.g. `1.1.1-landemo` under Settings → Apps).
 
 **One-time setup**
 1. FritzBox: **Internet → Freigaben → VPN (WireGuard)** → add a connection for a single device → download/scan the config.
@@ -145,11 +145,14 @@ Use the Android APK on a tablet away from the office, with a real Cube over Blue
    HOMEDX_NAS_IP=192.168.178.88 HOMEDX_SKIP_WEB=1 ./build-artifacts.sh
    ```
    Optional: `HOMEDX_NAS_HOSTNAME=salvenas.fritz.box` (also allow that name). `HOMEDX_SKIP_APK=1` rebuilds only the web app. Release builds always run the real Cube incubation timer (`lib/core/constants.dart`). For a short demo, `HOMEDX_DEMO_NO_INCUBATION=1` builds a **profile** APK with `CUBE_USE_TIMER=false`: the Cube measures at once and the **results are not clinically valid**. Use it only with demo accounts and never on a real sample whose result matters.
-3. Copy `downloads/hdx-mobile.apk` to the NAS (see *Copying artifacts to the NAS* below).
+   - The demo build is written to **`downloads/hdx-mobile-demo-noincubation.apk`**, never to `downloads/hdx-mobile.apk`. Each build deletes the other file from `deploy/nas/downloads/`, so the normal link never serves the demo build.
+   - The demo app shows a fixed, non-dismissible banner "DEMO – ohne Inkubation, kein gültiges Ergebnis" on the test progress, submission and result screens.
+   - The NAS build also sets `DEMO_DOCTOR_AVATARS=true` (fixed avatars for the demo doctors; off in every other build).
+3. Copy the APK you built to the NAS (see *Copying artifacts to the NAS* below). When you switch between the normal and the demo build, also delete the other APK from the NAS `downloads/` folder.
 
 **On the tablet**
 1. Connect WireGuard. Check `http://192.168.178.88:8080/` opens in Chrome.
-2. Download and install `http://192.168.178.88:8080/downloads/hdx-mobile.apk`. It is signed with the dev machine's debug keystore, so it installs over a `flutter run` build from the same machine.
+2. Download and install `http://192.168.178.88:8080/downloads/hdx-mobile.apk` (demo build: `…/downloads/hdx-mobile-demo-noincubation.apk`). It is signed with the dev machine's debug keystore, so it installs over a `flutter run` build from the same machine.
 3. Log in with a demo account, then run the flow: Bluetooth scan → Cube → test → result → history → booking.
 
 **Troubleshooting**

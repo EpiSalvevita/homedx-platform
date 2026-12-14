@@ -7,6 +7,7 @@ import '../features/cube/cube_service.dart';
 import '../core/constants.dart';
 import '../utils/cube_test_config_assets.dart';
 import '../widgets/neumorphic.dart';
+import '../widgets/demo_no_incubation_banner.dart';
 import '../widgets/responsive_layout.dart';
 import '../l10n/l10n_ext.dart';
 
@@ -188,8 +189,11 @@ class _TestProgressScreenState extends State<TestProgressScreen>
         ),
       ),
       body: SafeArea(
-        child: NativeContentWidth(
-          child: _errorMessage != null ? _buildError(theme) : _buildProgress(theme),
+        child: DemoNoIncubationBanner.above(
+          force: !widget.useTimer,
+          NativeContentWidth(
+            child: _errorMessage != null ? _buildError(theme) : _buildProgress(theme),
+          ),
         ),
       ),
     ),
@@ -272,7 +276,7 @@ class _TestProgressScreenState extends State<TestProgressScreen>
     const padding = EdgeInsets.symmetric(horizontal: 24, vertical: 16);
     // Landscape (tablets only; phones are portrait-locked): the card and the
     // step list scroll together instead of squeezing the list under the card.
-    if (MediaQuery.orientationOf(context) == Orientation.landscape) {
+    if (!kIsWeb && MediaQuery.orientationOf(context) == Orientation.landscape) {
       return SingleChildScrollView(
         padding: padding,
         child: Column(

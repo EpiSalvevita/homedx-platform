@@ -12,6 +12,9 @@
 #                                          the incubation wait. Results are NOT clinically valid.
 #                                          Release builds always enforce the timer
 #                                          (lib/core/constants.dart), so this needs --profile.
+#                                          Written to downloads/hdx-mobile-demo-noincubation.apk
+#                                          (never to downloads/hdx-mobile.apk); the app shows a
+#                                          non-dismissible "DEMO – ohne Inkubation" banner.
 # The APK allows cleartext HTTP only to HOMEDX_NAS_IP (+ HOMEDX_NAS_HOSTNAME); see
 # HDX_LAN_CLEARTEXT_HOSTS in frontend/mobile/hdx_mobile/android/app/build.gradle.kts.
 # This APK is for internal demos only (debug-signed, cleartext to the NAS); never distribute it.
@@ -22,12 +25,6 @@ ROOT="$(cd "$(dirname "$0")/../../" && pwd)"
 FLUTTER_APP="$ROOT/frontend/mobile/hdx_mobile"
 NAS_DIR="$(cd "$(dirname "$0")" && pwd)"
 NAS_IP="${HOMEDX_NAS_IP:-192.168.178.88}"
-BACKEND_PORT="${BACKEND_PORT:-4000}"
-if [ -f "$NAS_DIR/.env" ]; then
-  # shellcheck disable=SC1090
-  BACKEND_PORT="$(grep -E '^BACKEND_PORT=' "$NAS_DIR/.env" | head -1 | cut -d= -f2- || true)"
-  BACKEND_PORT="${BACKEND_PORT:-4000}"
-fi
 WEB_PORT="${WEB_PORT:-8080}"
 if [ -f "$NAS_DIR/.env" ]; then
   _wp="$(grep -E '^WEB_PORT=' "$NAS_DIR/.env" | head -1 | cut -d= -f2- || true)"
@@ -63,10 +60,16 @@ fi
 APK_MODE="--release"
 APK_OUT="app-release.apk"
 CUBE_TIMER_VALUE=true
+# The normal and the demo APK never share a file name, and building one removes the
+# other, so the normal download link can never serve the no-incubation build.
+APK_DEST="hdx-mobile.apk"
+APK_STALE="hdx-mobile-demo-noincubation.apk"
 if [ "${HOMEDX_DEMO_NO_INCUBATION:-0}" = "1" ]; then
   APK_MODE="--profile"
   APK_OUT="app-profile.apk"
   CUBE_TIMER_VALUE=false
+  APK_DEST="hdx-mobile-demo-noincubation.apk"
+  APK_STALE="hdx-mobile.apk"
   echo "WARNING: HOMEDX_DEMO_NO_INCUBATION=1 → profile APK without Cube incubation (demo only, results not clinically valid)"
 fi
 
@@ -75,6 +78,7 @@ write_flutter_env() {
 API_BASE_URL=$1
 CUBE_VERBOSE=false
 CUBE_USE_TIMER=${2:-true}
+DEMO_DOCTOR_AVATARS=true
 EOF
 }
 
@@ -100,7 +104,8 @@ if [ "${HOMEDX_SKIP_APK:-0}" != "1" ]; then
   HDX_LAN_CLEARTEXT_HOSTS="${NAS_IP}${HOMEDX_NAS_HOSTNAME:+,$HOMEDX_NAS_HOSTNAME}" \
     flutter build apk $APK_MODE
 
-  cp "build/app/outputs/flutter-apk/$APK_OUT" "$NAS_DIR/downloads/hdx-mobile.apk"
+  rm -f "$NAS_DIR/downloads/$APK_STALE"
+  cp "build/app/outputs/flutter-apk/$APK_OUT" "$NAS_DIR/downloads/$APK_DEST"
 else
   echo "HOMEDX_SKIP_APK=1 → skipping APK build (deploy/nas/downloads unchanged)"
 fi
@@ -108,8 +113,12 @@ fi
 echo ""
 echo "Artifacts ready in deploy/nas/:"
 echo "  web/          → Flutter web (nginx)"
-echo "  downloads/hdx-mobile.apk"
+echo "  downloads/$APK_DEST"
 echo ""
 echo "Colleagues:"
 echo "  Web:  http://${NAS_IP}:${WEB_PORT:-8080}/"
-echo "  APK:  http://${NAS_IP}:${WEB_PORT:-8080}/downloads/hdx-mobile.apk"
+echo "  APK:  http://${NAS_IP}:${WEB_PORT:-8080}/downloads/$APK_DEST"
+if [ "$APK_DEST" != "hdx-mobile.apk" ]; then
+  echo "  (DEMO build without incubation: results are not clinically valid; hdx-mobile.apk was removed)"
+fi
+echo "On the NAS, also delete downloads/$APK_STALE if it is there, so it cannot be served by mistake."

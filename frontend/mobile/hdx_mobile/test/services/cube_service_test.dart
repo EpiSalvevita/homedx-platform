@@ -860,7 +860,8 @@ void main() {
       expect(result.success, isFalse);
       expect(harness.calls.where((c) => c.method == 'selectMeasurement'), isEmpty);
       expect(api.callCount, 0);
-    });
+      // The post-read wait polls for an identifiable record until its 20 s timeout.
+    }, timeout: const Timeout(Duration(seconds: 45)));
 
     test('a previous in-window measurement that was already known is never picked', () async {
       // PREV was recorded seconds ago (e.g. a retry) and is fresh; the new
@@ -903,6 +904,31 @@ void main() {
       expect(result.success, isFalse);
       expect(harness.calls.where((c) => c.method == 'selectMeasurement'), isEmpty);
       expect(api.callCount, 0);
+      // The post-read wait polls for an identifiable record until its 20 s timeout.
+    }, timeout: const Timeout(Duration(seconds: 45)));
+
+    test('after the full read, keeps polling past an unidentifiable new UID until the run\'s record appears', () async {
+      // The read imports a stale record first (new UID, readable old
+      // timestamp: not identifiable); the run's own fresh record shows up
+      // only later. Returning on the first new UID would fail this run.
+      final imported = measurement(1, 'IMPORTED', '2025-01-10 09:05:00');
+      final old = measurement(0, 'OLD-1', '2025-01-10 09:00:00');
+      final shownAt = DateTime.now().add(const Duration(milliseconds: 1500));
+      harness.whenMethod('getMeasurements', (_) async {
+        if (!evaluationStarted()) return [old];
+        return DateTime.now().isBefore(shownAt)
+            ? [old, imported]
+            : [old, imported, measurement(2, 'NEW', deviceNow())];
+      });
+      harness.answerMethod('selectMeasurement', true);
+      harness.answerMethod('getResults', [row('NEW')]);
+
+      final result = await run(sendMeasureCountAfter: const Duration(milliseconds: 300));
+
+      expect(result.success, isTrue, reason: result.error);
+      final select = harness.calls.singleWhere((c) => c.method == 'selectMeasurement');
+      expect((select.arguments as Map)['uid'], 'NEW');
+      expect(api.callCount, 1);
     });
 
     test('iOS keeps the bridge-pinned index selection and never picks early', () async {
@@ -946,6 +972,24 @@ void main() {
       expect(result.success, isFalse);
       expect(api.callCount, 0);
     }, timeout: const Timeout(Duration(seconds: 30)));
+  });
+
+  group('cubeTraceEnabled (HDX_CUBE trace gate)', () {
+    test('debug builds always log', () {
+      expect(cubeTraceEnabled(debugMode: true, releaseMode: false, verboseLogging: false), isTrue);
+      expect(cubeTraceEnabled(debugMode: true, releaseMode: false, verboseLogging: true), isTrue);
+    });
+
+    test('profile builds log only with verbose logging on', () {
+      // NAS no-incubation demo APK: profile build with CUBE_VERBOSE=false.
+      expect(cubeTraceEnabled(debugMode: false, releaseMode: false, verboseLogging: false), isFalse);
+      expect(cubeTraceEnabled(debugMode: false, releaseMode: false, verboseLogging: true), isTrue);
+    });
+
+    test('release builds never log, even with verbose logging on', () {
+      expect(cubeTraceEnabled(debugMode: false, releaseMode: true, verboseLogging: false), isFalse);
+      expect(cubeTraceEnabled(debugMode: false, releaseMode: true, verboseLogging: true), isFalse);
+    });
   });
 
   group('CubeResultData.validityLabel', () {

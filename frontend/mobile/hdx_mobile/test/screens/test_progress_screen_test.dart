@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hdx_mobile/screens/test_progress_screen.dart';
 import 'package:hdx_mobile/core/api_service.dart';
@@ -207,6 +208,68 @@ void main() {
     // After the retry, the screen should be back in the in-progress UI.
     expect(find.text('Messung fehlgeschlagen'), findsNothing);
     expect(find.text('Messung wird vorbereitet...'), findsOneWidget);
+  });
+
+  group('DEMO no-incubation banner', () {
+    const banner = Key('demo-no-incubation-banner');
+    tearDown(() => dotenv.loadFromString(envString: '', isOptional: true));
+
+    testWidgets('shows when CUBE_USE_TIMER=false (timer off)', (tester) async {
+      dotenv.loadFromString(envString: 'CUBE_USE_TIMER=false');
+      await tester.pumpWidget(wrap(TestProgressScreen(
+        cubeService: fake,
+        testTypeId: 'rheumacheck',
+        testTypeName: 'RheumaCheck',
+      )));
+
+      expect(find.byKey(banner), findsOneWidget);
+      expect(find.text('DEMO – ohne Inkubation, kein gültiges Ergebnis'), findsOneWidget);
+      // Non-dismissible: no close control inside the banner.
+      expect(
+        find.descendant(of: find.byKey(banner), matching: find.byType(IconButton)),
+        findsNothing,
+      );
+    });
+
+    testWidgets('hidden when the timer is on', (tester) async {
+      dotenv.loadFromString(envString: 'CUBE_USE_TIMER=true');
+      await tester.pumpWidget(wrap(TestProgressScreen(
+        cubeService: fake,
+        testTypeId: 'rheumacheck',
+        testTypeName: 'RheumaCheck',
+      )));
+
+      expect(find.byKey(banner), findsNothing);
+      expect(find.text('DEMO – ohne Inkubation, kein gültiges Ergebnis'), findsNothing);
+    });
+
+    testWidgets('shows when this run skips the timer (useTimer: false)', (tester) async {
+      dotenv.loadFromString(envString: 'CUBE_USE_TIMER=true');
+      await tester.pumpWidget(wrap(TestProgressScreen(
+        cubeService: fake,
+        testTypeId: 'rheumacheck',
+        testTypeName: 'RheumaCheck',
+        useTimer: false,
+      )));
+
+      expect(find.byKey(banner), findsOneWidget);
+    });
+
+    testWidgets('stays visible on the measurement error state', (tester) async {
+      dotenv.loadFromString(envString: 'CUBE_USE_TIMER=false');
+      await tester.pumpWidget(wrap(TestProgressScreen(
+        cubeService: fake,
+        testTypeId: 'rheumacheck',
+        testTypeName: 'RheumaCheck',
+      )));
+      await tester.pump();
+      fake.nextResult.complete(CubeTestResult(success: false, error: 'boom'));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      expect(find.text('Messung fehlgeschlagen'), findsOneWidget);
+      expect(find.byKey(banner), findsOneWidget);
+    });
   });
 
   group('orientation layout (tablet landscape vs portrait)', () {

@@ -1209,6 +1209,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get testIncubationTime => 'Inkubationszeit';
 
   @override
+  String get demoNoIncubationBanner =>
+      'DEMO – ohne Inkubation, kein gültiges Ergebnis';
+
+  @override
   String get testRemaining => 'verbleibend';
 
   @override
