@@ -183,3 +183,62 @@ describe('MobileCertificateService.issueForRapidTest — result gate', () => {
     expect(cert).not.toBeNull();
   });
 });
+
+/**
+ * Certificate PDF wording (IEC 62366-1, see CHANGELOG "regulated result UX").
+ * The stored validUntil is not enforced anywhere, so the PDF must not print a
+ * validity line that could be read as clinical validity of the result. Both
+ * the issue path and the regeneration path (getPdfBufferForUser, used when no
+ * cached file exists) go through buildPdfBuffer; both are covered.
+ */
+describe('MobileCertificateService PDF content', () => {
+  function lastPdfTextLines(): string[] {
+    const MockPdf = (jest.requireMock('pdfkit') as { default: jest.Mock }).default;
+    const doc = MockPdf.mock.results[MockPdf.mock.results.length - 1].value as {
+      text: jest.Mock;
+    };
+    return doc.text.mock.calls.map((call: unknown[]) => String(call[0]));
+  }
+
+  function expectNoValidityLine(lines: string[], validUntil: Date) {
+    const untilDate = validUntil.toISOString().slice(0, 10);
+    expect(lines.some((l) => l.startsWith('Issued: '))).toBe(true);
+    expect(lines.some((l) => l.startsWith('Result: '))).toBe(true);
+    for (const line of lines) {
+      expect(line.startsWith('Valid until')).toBe(false);
+      expect(line.startsWith('Gültig bis')).toBe(false);
+      expect(line).not.toContain(untilDate);
+    }
+  }
+
+  it('issue path: prints the issue date and no validity line', async () => {
+    const prisma = createPrismaMock(baseRapidTest({ result: 'NEGATIVE' }));
+    const auditLogService = { create: jest.fn(async () => ({})) };
+    const service = new MobileCertificateService(prisma as never, auditLogService as never);
+
+    await service.issueForRapidTest('rt-1');
+
+    const created = prisma.certificate.create.mock.calls[0][0] as { data: { validUntil: Date } };
+    expectNoValidityLine(lastPdfTextLines(), created.data.validUntil);
+  });
+
+  it('regeneration path (getPdfBufferForUser, no cached file): no validity line', async () => {
+    const certificate = {
+      id: 'cert-9',
+      userId: 'user-1',
+      certificateNumber: 'HDX-TEST-9',
+      issuedAt: new Date('2026-01-15T10:00:00.000Z'),
+      validUntil: new Date('2026-07-14T10:00:00.000Z'),
+      pdfUrl: 'certificates/cert-9.pdf', // fs.existsSync is mocked to false
+      user: { firstName: 'Test', lastName: 'User' },
+      rapidTest: { testTypeId: 'rheumacheck', result: 'POSITIVE', user: undefined },
+    };
+    const prisma = { certificate: { findUnique: jest.fn(async () => certificate) } };
+    const service = new MobileCertificateService(prisma as never, { create: jest.fn() } as never);
+
+    const buffer = await service.getPdfBufferForUser('user-1', 'cert-9');
+
+    expect(Buffer.isBuffer(buffer)).toBe(true);
+    expectNoValidityLine(lastPdfTextLines(), certificate.validUntil);
+  });
+});

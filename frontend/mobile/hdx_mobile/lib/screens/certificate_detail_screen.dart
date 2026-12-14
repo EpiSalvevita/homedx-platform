@@ -192,19 +192,9 @@ class _CertificateDetailScreenState extends State<CertificateDetailScreen> {
             Text(certificate.testResult!, style: bodyStyle),
             const SizedBox(height: 14),
           ],
-          Text(context.l10n.certValidity, style: labelStyle),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              const Icon(Icons.event_available_outlined, size: 18, color: AppTheme.primaryBlue),
-              const SizedBox(width: 8),
-              Text(
-                '${_formatDate(certificate.validFrom)} – ${_formatDate(certificate.validUntil)}',
-                style: bodyStyle,
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
+          // No validity period is shown: validUntil is a stored date that no
+          // code enforces, and "Gültigkeit"/"Valid until" could be read as
+          // clinical validity of the result. See CHANGELOG (regulated UX).
           Text(context.l10n.certIssuedOn, style: labelStyle),
           const SizedBox(height: 4),
           Row(

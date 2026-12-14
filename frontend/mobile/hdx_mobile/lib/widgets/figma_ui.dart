@@ -18,7 +18,6 @@ part 'figma/figma_fields.dart';
 part 'figma/figma_buttons.dart';
 part 'figma/figma_auth.dart';
 part 'figma/figma_cards.dart';
-part 'figma/figma_result_badge.dart';
 part 'figma/figma_empty_state.dart';
 part 'figma/figma_tabs.dart';
 

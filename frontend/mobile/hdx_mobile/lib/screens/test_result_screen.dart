@@ -95,7 +95,7 @@ class TestResultScreen extends StatelessWidget {
                           color: badgeBg,
                           borderRadius: BorderRadius.circular(AppTheme.resultBadgeRadius),
                           border: kind == TestResultKind.pending
-                              ? Border.all(color: AppTheme.primaryBlue, width: 1.5)
+                              ? Border.all(color: AppTheme.resultPending, width: 1.5)
                               : null,
                         ),
                         child: Text(

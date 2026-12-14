@@ -7,7 +7,17 @@ import 'figma_ui.dart';
 class TestResultBadge extends StatelessWidget {
   final UserTestResult result;
 
-  const TestResultBadge({super.key, required this.result, this.showIcon = true});
+  const TestResultBadge({
+    super.key,
+    required this.result,
+    this.showIcon = true,
+    this.wrapLabel = false,
+  });
+
+  /// When true, the label may wrap onto more lines instead of overflowing.
+  /// Only for parents that give the badge a bounded width (for example a
+  /// Wrap or Column); inside an unbounded Row it must stay false.
+  final bool wrapLabel;
 
   /// When false, the leading status icon is hidden (use where an adjacent icon
   /// already conveys the status, to avoid duplication).
@@ -24,7 +34,7 @@ class TestResultBadge extends StatelessWidget {
         color: background,
         borderRadius: BorderRadius.circular(AppTheme.resultBadgeRadius),
         border: kind == TestResultKind.pending
-            ? Border.all(color: AppTheme.primaryBlue, width: 1.5)
+            ? Border.all(color: AppTheme.resultPending, width: 1.5)
             : null,
       ),
       child: Row(
@@ -34,40 +44,38 @@ class TestResultBadge extends StatelessWidget {
             Icon(iconForKind(kind), size: 16, color: foreground),
             const SizedBox(width: 6),
           ],
-          Text(
-            result.resultLabel,
-            style: FigmaUi.rubik(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: foreground,
-            ),
-          ),
+          if (wrapLabel)
+            Flexible(child: _label(foreground))
+          else
+            _label(foreground),
         ],
       ),
     );
   }
 
+  Widget _label(Color foreground) => Text(
+        result.resultLabel,
+        style: FigmaUi.rubik(
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          color: foreground,
+        ),
+      );
+
+  /// Badge fill and text colour per result kind. Uses the dedicated result
+  /// tokens in [AppTheme]; POSITIVE never uses [AppTheme.errorColor].
   static (Color background, Color foreground) colorsForKind(TestResultKind kind) {
     switch (kind) {
       case TestResultKind.positive:
-        return (
-          AppTheme.accentCoral.withValues(alpha: 0.55),
-          AppTheme.navy,
-        );
+        return (AppTheme.resultPositiveContainer, AppTheme.onResultPositiveContainer);
       case TestResultKind.negative:
-        return (AppTheme.successColor, AppTheme.navy);
+        return (AppTheme.resultNegativeContainer, AppTheme.onResultNegativeContainer);
       case TestResultKind.pending:
-        return (Colors.white, AppTheme.primaryBlue);
+        return (AppTheme.resultPendingContainer, AppTheme.onResultPendingContainer);
       case TestResultKind.inconclusive:
-        return (
-          const Color(0xFFE8E0F5),
-          const Color(0xFF5B4B8A),
-        );
+        return (AppTheme.resultInconclusiveContainer, AppTheme.onResultInconclusiveContainer);
       case TestResultKind.invalid:
-        return (
-          AppTheme.navy.withValues(alpha: 0.08),
-          AppTheme.textColorSecondary,
-        );
+        return (AppTheme.resultInvalidContainer, AppTheme.onResultInvalidContainer);
     }
   }
 
@@ -89,15 +97,15 @@ class TestResultBadge extends StatelessWidget {
   static Color iconColorForKind(TestResultKind kind) {
     switch (kind) {
       case TestResultKind.positive:
-        return AppTheme.accentCoral;
+        return AppTheme.resultPositive;
       case TestResultKind.negative:
-        return AppTheme.successColor;
+        return AppTheme.resultNegative;
       case TestResultKind.pending:
-        return AppTheme.primaryBlue;
+        return AppTheme.resultPending;
       case TestResultKind.inconclusive:
-        return const Color(0xFF5B4B8A);
+        return AppTheme.resultInconclusive;
       case TestResultKind.invalid:
-        return AppTheme.textColorSecondary;
+        return AppTheme.resultInvalid;
     }
   }
 }

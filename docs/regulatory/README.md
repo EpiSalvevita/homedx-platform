@@ -50,6 +50,10 @@ Two documents do exist:
   intended-purpose and clinical-content review points for the RheumaCheck V04
   questionnaire (open decisions, C03–C05 exposure applicability, minor/safety
   route). Internal review draft.
+- [`questionnaire-review-checklist.md`](./questionnaire-review-checklist.md) —
+  checklist and sign-off record table for the medical, methodological,
+  privacy and regulatory review of the V04 catalogue (refers to item IDs,
+  does not copy content). Template, no sign-off yet.
 - [`classification-draft.md`](./classification-draft.md) — **draft** IVDR/MDR
   class call for the RheumaCheck + telemedicine pathway (working draft:
   IVDR Class C; MDR Rule 11 analogy Class IIa). Requires PRRC approval.

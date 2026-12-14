@@ -515,7 +515,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String docRecommendedSpecialists(String specialization) {
-    return 'Recommended specialists: $specialization';
+    return 'Specialists in $specialization';
   }
 
   @override
@@ -527,12 +527,17 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String docBasedOnTest(String testName, String specialization) {
-    return 'Based on your positive $testName, we recommend doctors specializing in $specialization.';
+  String docBasedOnTestGeneric(String specialization) {
+    return 'Showing specialists in $specialization.';
   }
 
   @override
-  String get docTestFallback => 'test';
+  String docBasedOnTest(String testName, String specialization) {
+    return 'Showing specialists in $specialization. This specialty is assigned to $testName.';
+  }
+
+  @override
+  String get docTestFallback => 'your test';
 
   @override
   String get docDoctorsLoadFailed => 'Doctors could not be loaded';
@@ -924,9 +929,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get testSubmitTitle => 'Complete test';
 
   @override
-  String testCubeResult(String result) {
-    return 'Cube result: $result';
-  }
+  String get testCubeResultLabel => 'Cube result';
 
   @override
   String get testPhotoOptional => 'Test photo (optional)';
@@ -1243,7 +1246,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String testRecommended(String specialization) {
-    return 'Recommended: $specialization';
+    return 'Specialty for this test type: $specialization';
   }
 
   @override
@@ -1643,9 +1646,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get certResult => 'Result';
-
-  @override
-  String get certValidity => 'Validity';
 
   @override
   String get certIssuedOn => 'Issued on';

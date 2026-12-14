@@ -1049,7 +1049,7 @@ abstract class AppLocalizations {
   /// No description provided for @docRecommendedSpecialists.
   ///
   /// In de, this message translates to:
-  /// **'Empfohlene Fachärzte: {specialization}'**
+  /// **'Fachärzte für {specialization}'**
   String docRecommendedSpecialists(String specialization);
 
   /// No description provided for @docNoMatchingSpecialist.
@@ -1064,10 +1064,16 @@ abstract class AppLocalizations {
   /// **'Für {testName} konnten wir aktuell keinen Facharzt für {specialization} finden. Wir zeigen Ihnen alle verfügbaren Ärzte.'**
   String docNoSpecialistFound(String testName, String specialization);
 
+  /// No description provided for @docBasedOnTestGeneric.
+  ///
+  /// In de, this message translates to:
+  /// **'Angezeigt werden Fachärzte für {specialization}.'**
+  String docBasedOnTestGeneric(String specialization);
+
   /// No description provided for @docBasedOnTest.
   ///
   /// In de, this message translates to:
-  /// **'Basierend auf Ihrem positiven {testName} empfehlen wir Ärzte mit Fachrichtung {specialization}.'**
+  /// **'Angezeigt werden Fachärzte für {specialization}. Diese Fachrichtung ist dem Test {testName} zugeordnet.'**
   String docBasedOnTest(String testName, String specialization);
 
   /// No description provided for @docTestFallback.
@@ -1790,11 +1796,11 @@ abstract class AppLocalizations {
   /// **'Test abschließen'**
   String get testSubmitTitle;
 
-  /// No description provided for @testCubeResult.
+  /// No description provided for @testCubeResultLabel.
   ///
   /// In de, this message translates to:
-  /// **'Cube-Ergebnis: {result}'**
-  String testCubeResult(String result);
+  /// **'Cube-Ergebnis'**
+  String get testCubeResultLabel;
 
   /// No description provided for @testPhotoOptional.
   ///
@@ -2357,7 +2363,7 @@ abstract class AppLocalizations {
   /// No description provided for @testRecommended.
   ///
   /// In de, this message translates to:
-  /// **'Empfohlen: {specialization}'**
+  /// **'Fachrichtung für diesen Testtyp: {specialization}'**
   String testRecommended(String specialization);
 
   /// No description provided for @testUsabilityQuestionnaire.
@@ -3109,12 +3115,6 @@ abstract class AppLocalizations {
   /// In de, this message translates to:
   /// **'Ergebnis'**
   String get certResult;
-
-  /// No description provided for @certValidity.
-  ///
-  /// In de, this message translates to:
-  /// **'Gültigkeit'**
-  String get certValidity;
 
   /// No description provided for @certIssuedOn.
   ///

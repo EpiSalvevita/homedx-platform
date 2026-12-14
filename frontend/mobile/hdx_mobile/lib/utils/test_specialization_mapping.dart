@@ -32,6 +32,14 @@ class TestSpecializationMapping {
     return _byTestTypeId[key] ?? _defaultSpecializations;
   }
 
+  /// True when [testTypeId] has its own entry in the mapping. False means
+  /// the generic Allgemeinmedizin fallback is used, which is not a specialty
+  /// assigned to that test and must not be presented as one.
+  static bool isMapped(String? testTypeId) {
+    if (testTypeId == null || testTypeId.trim().isEmpty) return false;
+    return _byTestTypeId.containsKey(testTypeId.trim().toLowerCase());
+  }
+
   /// Primary specialization label for the UI banner ("Rheumatologie", ...).
   static String primarySpecialization(String? testTypeId) =>
       specializationsForTestType(testTypeId).first;

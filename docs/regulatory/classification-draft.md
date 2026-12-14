@@ -56,7 +56,7 @@ If — and only if — regulatory affairs frames (part of) homeDX under **MDR** 
 | **When it would become Class IIb** | If intended purpose claims the software’s output can cause **serious deterioration of health** or drive **surgical intervention** without adequate HCP control — e.g. autonomous urgency triage, treatment recommendations, or “do not see a doctor” advice based on negative results. |
 | **Class III** | Not indicated for current RA rapid-test + specialist booking story (no death/irreversible deterioration as the software’s intended decision impact). |
 
-**Telemedicine CTA “Empfohlen: Facharzt …”** is borderline decision-support wording. Keep it as **booking assistance** with clear non-diagnostic disclaimer, or PRRC may push the MDR Rule 11 analysis harder (still usually IIa if HCP decides).
+**Telemedicine CTA wording.** At the time of this draft the result screen said “Empfohlen: Facharzt …”, which is borderline decision-support wording. *Updated 2026-12-14 (PR #51, pending PRRC sign-off):* the app now shows non-directive wording (“Fachrichtung für diesen Testtyp: …”, “Fachärzte für …”; full list in `CHANGELOG.md`). Keep it as **booking assistance** with a clear non-diagnostic disclaimer, or PRRC may push the MDR Rule 11 analysis harder (still usually IIa if HCP decides). The wording change does not settle this classification question.
 
 ---
 

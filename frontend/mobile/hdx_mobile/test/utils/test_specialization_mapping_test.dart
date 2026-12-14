@@ -115,4 +115,12 @@ void main() {
       );
     });
   });
+
+  test('isMapped is true only for test types with their own entry', () {
+    expect(TestSpecializationMapping.isMapped('rheumacheck'), isTrue);
+    expect(TestSpecializationMapping.isMapped(' RheumaCheck '), isTrue);
+    expect(TestSpecializationMapping.isMapped('unknown-type'), isFalse);
+    expect(TestSpecializationMapping.isMapped(''), isFalse);
+    expect(TestSpecializationMapping.isMapped(null), isFalse);
+  });
 }

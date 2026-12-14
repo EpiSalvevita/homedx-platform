@@ -220,7 +220,7 @@
   "docAddSlot": "Add time slot",
   "docSelectDoctor": "Choose a doctor",
   "docSearchHint": "Search for doctor or specialty…",
-  "docRecommendedSpecialists": "Recommended specialists: {specialization}",
+  "docRecommendedSpecialists": "Specialists in {specialization}",
   "@docRecommendedSpecialists": {
     "placeholders": {
       "specialization": {
@@ -240,7 +240,15 @@
       }
     }
   },
-  "docBasedOnTest": "Based on your positive {testName}, we recommend doctors specializing in {specialization}.",
+  "docBasedOnTestGeneric": "Showing specialists in {specialization}.",
+  "@docBasedOnTestGeneric": {
+    "placeholders": {
+      "specialization": {
+        "type": "String"
+      }
+    }
+  },
+  "docBasedOnTest": "Showing specialists in {specialization}. This specialty is assigned to {testName}.",
   "@docBasedOnTest": {
     "placeholders": {
       "testName": {
@@ -251,7 +259,7 @@
       }
     }
   },
-  "docTestFallback": "test",
+  "docTestFallback": "your test",
   "docDoctorsLoadFailed": "Doctors could not be loaded",
   "docNoDoctorsFound": "No doctors found",
   "docNoDoctorsHint": "Try a different search or language.",
@@ -378,14 +386,7 @@
   "testRheumaDescriptionFallback": "Rheumatoid arthritis screening test",
   "testAgreeTermsError": "Please agree to the terms and conditions.",
   "testSubmitTitle": "Complete test",
-  "testCubeResult": "Cube result: {result}",
-  "@testCubeResult": {
-    "placeholders": {
-      "result": {
-        "type": "String"
-      }
-    }
-  },
+  "testCubeResultLabel": "Cube result",
   "testPhotoOptional": "Test photo (optional)",
   "testVideoOptional": "Test video (optional)",
   "testIdFront": "ID front side",
@@ -549,7 +550,7 @@
   "testResultTitle": "Test result",
   "testResultPending": "The test result is not yet available.",
   "testDetailedResults": "Detailed results",
-  "testRecommended": "Recommended: {specialization}",
+  "testRecommended": "Specialty for this test type: {specialization}",
   "@testRecommended": {
     "placeholders": {
       "specialization": {
@@ -748,7 +749,6 @@
     }
   },
   "certResult": "Result",
-  "certValidity": "Validity",
   "certIssuedOn": "Issued on",
   "questTitle": "Questionnaires",
   "questLoadError": "Questionnaires could not be loaded",

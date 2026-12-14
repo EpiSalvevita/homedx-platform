@@ -55,12 +55,55 @@ void main() {
     );
 
     expect(find.byKey(const Key('doctor-selection-test-banner')), findsOneWidget);
-    expect(find.textContaining('Empfohlene Fachärzte: Rheumatologie'),
-        findsOneWidget);
+    expect(find.text('Fachärzte für Rheumatologie'), findsOneWidget);
+    expect(
+      find.text(
+        'Angezeigt werden Fachärzte für Rheumatologie. '
+        'Diese Fachrichtung ist dem Test RheumaCheck zugeordnet.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('mpfohlen'), findsNothing);
+    expect(find.textContaining('empfehlen'), findsNothing);
 
     expect(find.text('Dr. Klaus Becker'), findsOneWidget);
     expect(find.text('Rheumatologie'), findsOneWidget);
     expect(find.text('Dr. Sarah Müller'), findsNothing);
+  });
+
+  testWidgets('empty testTypeName uses the generic banner sentence (no test name)',
+      (tester) async {
+    await _pumpScreen(tester, testTypeId: 'rheumacheck', testTypeName: '  ');
+
+    expect(find.text('Fachärzte für Rheumatologie'), findsOneWidget);
+    expect(find.text('Angezeigt werden Fachärzte für Rheumatologie.'), findsOneWidget);
+    expect(find.textContaining('Ihren Test'), findsNothing);
+    expect(find.textContaining('mpfohlen'), findsNothing);
+  });
+
+  testWidgets('unknown test type: Allgemeinmedizin fallback uses the generic sentence',
+      (tester) async {
+    // The fallback is not a specialty assigned to the test, so the banner
+    // must not say "Diese Fachrichtung ist dem Test … zugeordnet". How the
+    // fallback is presented is an open PRRC question (CHANGELOG).
+    await _pumpScreen(tester, testTypeId: 'unknown-type', testTypeName: 'Testkit X');
+
+    expect(find.text('Fachärzte für Allgemeinmedizin'), findsOneWidget);
+    expect(find.text('Angezeigt werden Fachärzte für Allgemeinmedizin.'), findsOneWidget);
+    expect(find.textContaining('zugeordnet'), findsNothing);
+    expect(find.textContaining('Testkit X'), findsNothing);
+  });
+
+  testWidgets('test name is trimmed before it is shown', (tester) async {
+    await _pumpScreen(tester, testTypeId: 'rheumacheck', testTypeName: '  RheumaCheck  ');
+
+    expect(
+      find.text(
+        'Angezeigt werden Fachärzte für Rheumatologie. '
+        'Diese Fachrichtung ist dem Test RheumaCheck zugeordnet.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('without testTypeId, no banner is shown and the first doctors render',
