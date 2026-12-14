@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { createHash, hkdfSync } from 'crypto';
 import { isIP } from 'net';
 import * as ipaddr from 'ipaddr.js';
@@ -451,11 +452,24 @@ export function getCookieSecure(): boolean {
   throw new Error('COOKIE_SECURE must be "true" or "false"');
 }
 
+/** Startup warning text when session cookies would travel over plain HTTP in production. */
+export function cookieSecurityWarning(): string | null {
+  if (process.env.NODE_ENV === 'production' && !getCookieSecure()) {
+    return (
+      'COOKIE_SECURE=false with NODE_ENV=production: session cookies are sent without Secure ' +
+      '(also over plain HTTP) and with SameSite=Lax. Only acceptable for an HTTP-only LAN preview.'
+    );
+  }
+  return null;
+}
+
 export function validateSessionAndMfaConfig(): void {
   getLegacySessionsUntil();
   getSessionMaxAgeMs('USER');
   getSessionMaxAgeMs('ADMIN');
   getCookieSecure();
+  const cookieWarning = cookieSecurityWarning();
+  if (cookieWarning) new Logger('Config').warn(cookieWarning);
   getAccessTokenTtlSeconds();
   getRefreshTokenTtlMs();
   getMfaRequiredRoles();

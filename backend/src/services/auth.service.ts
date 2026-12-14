@@ -269,6 +269,11 @@ export class AuthService {
     const user = await this.mfaService.resolveChallenge(mfaToken, 'enrol');
     // No session exists yet, so every family is revoked and tokenVersion
     // bumped; the session is then created against the new tokenVersion.
+    // Known edge case: if the credentials change again before the session is
+    // created (password reset or admin reset in that instant), createSession
+    // refuses and the recovery codes in this response are never shown. MFA is
+    // enabled by then; the user signs in with the authenticator and
+    // regenerates the codes from the profile.
     const { recoveryCodes, tokenVersion } = await this.mfaService.confirmEnrolment(user.id, code, null, lang);
     await this.recordLogin(user.id);
     return { user: { ...this.toSessionUser(user), tokenVersion }, recoveryCodes };

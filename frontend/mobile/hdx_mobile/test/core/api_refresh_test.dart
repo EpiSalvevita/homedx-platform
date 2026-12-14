@@ -177,6 +177,26 @@ void main() {
     expect(api.refreshToken, 'refresh-2');
   });
 
+  test('the timed-out refresh request is aborted, not left running', () async {
+    final client = _AbortRecordingClient();
+    final api = ApiService(
+      baseUrl: 'http://test.invalid',
+      client: client,
+      cookieRefresh: false,
+      refreshTimeout: const Duration(milliseconds: 50),
+    )
+      ..setAuthToken('access-old')
+      ..setRefreshToken('refresh-1');
+    final res = await api.post('/get-user-data');
+    expect(res['success'], isTrue);
+    expect(client.refreshRequests, hasLength(2));
+    final first = client.refreshRequests.first;
+    expect(first, isA<http.Abortable>());
+    var fired = false;
+    await (first as http.Abortable).abortTrigger!.then((_) => fired = true).timeout(const Duration(seconds: 1));
+    expect(fired, isTrue);
+  });
+
   test('the rotated refresh token is persisted before the new access token is used', () async {
     final api = mobileApi();
     final seen = <String?>[];
@@ -261,5 +281,30 @@ class _RecordingCoordinator extends LocalSessionRefreshCoordinator {
   Future<T> run<T>(Future<T> Function() body) {
     runs++;
     return super.run(body);
+  }
+}
+
+/// Records the original requests (MockClient would copy them into plain
+/// Requests and drop the abort trigger). The first refresh hangs.
+class _AbortRecordingClient extends http.BaseClient {
+  final refreshRequests = <http.BaseRequest>[];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    http.StreamedResponse respond(Object body, int status) => http.StreamedResponse(
+          Stream.value(utf8.encode(jsonEncode(body))),
+          status,
+          headers: {'content-type': 'application/json'},
+        );
+    if (request.url.path.endsWith('/refresh-session')) {
+      refreshRequests.add(request);
+      if (refreshRequests.length == 1) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+      return respond({'success': true, 'token': 'access-new', 'refreshToken': 'refresh-2'}, 201);
+    }
+    return request.headers['Authorization'] == 'Bearer access-new'
+        ? respond({'success': true}, 201)
+        : respond({'statusCode': 401, 'code': 'TOKEN_EXPIRED'}, 401);
   }
 }

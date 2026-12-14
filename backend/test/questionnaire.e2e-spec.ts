@@ -1,6 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import * as request from 'supertest';
 import { readFileSync } from 'fs';
@@ -151,9 +150,9 @@ describe('Questionnaires V04 (e2e)', () => {
     });
     process.env.QUESTIONNAIRE_REVIEWER_USER_IDS = reviewerId;
 
-    const jwt = moduleFixture.get(JwtService);
-    reviewerToken = jwt.sign({ sub: reviewerId, email: reviewerEmail });
-    patientToken = jwt.sign({ sub: patientId, email: patientEmail });
+    // Real session tokens (typ "access"): legacy typ-less tokens stop working after LEGACY_SESSIONS_UNTIL.
+    reviewerToken = await sessionTokenFor(moduleFixture, reviewerId);
+    patientToken = await sessionTokenFor(moduleFixture, patientId);
     // DOCTOR needs a real session token (legacy typ-less tokens are refused for this role).
     doctorToken = await sessionTokenFor(moduleFixture, doctorUserId);
   });

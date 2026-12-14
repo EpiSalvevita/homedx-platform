@@ -334,7 +334,7 @@ export class MfaService {
   }
 
   /**
-   * Operator procedure (scripts/mfa-reset.ts): removes the second factor,
+   * Operator procedure (backend/prisma/mfa-reset.ts, `npm run mfa:reset`): removes the second factor,
    * ends every session, writes an MFA_RESET audit row with the operator and
    * ticket reference (written in the same transaction, so there is no reset
    * without its audit row), and emails the user (awaited, at most

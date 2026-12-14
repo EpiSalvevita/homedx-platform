@@ -103,8 +103,8 @@ export class MobileAuthController {
     }
     const session = await this.sessionService.createSession(user, req.headers['user-agent']);
     if (client === 'web') {
-      res.cookie(AUTH_COOKIE_NAME, session.accessToken, getAccessCookieOptions());
-      res.cookie(REFRESH_COOKIE_NAME, session.refreshToken, getRefreshCookieOptions());
+      res.cookie(AUTH_COOKIE_NAME, session.accessToken, getAccessCookieOptions(session.familyExpiresAt));
+      res.cookie(REFRESH_COOKIE_NAME, session.refreshToken, getRefreshCookieOptions(session.familyExpiresAt));
       return { success: true, token: session.accessToken, expiresIn: session.expiresIn };
     }
     return {
@@ -265,7 +265,8 @@ export class MobileAuthController {
         keep,
       );
       if ((req.cookies as Record<string, string> | undefined)?.[AUTH_COOKIE_NAME]) {
-        res.cookie(AUTH_COOKIE_NAME, access.token, getAccessCookieOptions());
+        const familyEnd = await this.sessionService.familyExpiresAt(keep);
+        res.cookie(AUTH_COOKIE_NAME, access.token, getAccessCookieOptions(familyEnd ?? undefined));
       }
       return { success: true, recoveryCodes: result.recoveryCodes, token: access.token, expiresIn: access.expiresIn };
     } catch (error) {
@@ -320,8 +321,8 @@ export class MobileAuthController {
     try {
       const session = await this.sessionService.rotate(raw, req.headers['user-agent']);
       if (!fromBody) {
-        res.cookie(AUTH_COOKIE_NAME, session.accessToken, getAccessCookieOptions());
-        res.cookie(REFRESH_COOKIE_NAME, session.refreshToken, getRefreshCookieOptions());
+        res.cookie(AUTH_COOKIE_NAME, session.accessToken, getAccessCookieOptions(session.familyExpiresAt));
+        res.cookie(REFRESH_COOKIE_NAME, session.refreshToken, getRefreshCookieOptions(session.familyExpiresAt));
         return { success: true, token: session.accessToken, expiresIn: session.expiresIn };
       }
       return {

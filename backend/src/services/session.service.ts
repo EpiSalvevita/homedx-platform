@@ -15,6 +15,8 @@ export type IssuedSession = {
   expiresIn: number;
   refreshToken: string;
   familyId: string;
+  /** Absolute end of the family; cookies must not outlive it. */
+  familyExpiresAt: Date;
 };
 
 export type RevokeReason = 'ROTATED' | 'LOGOUT' | 'REUSE' | 'CREDENTIALS' | 'MFA_CHANGED' | 'ADMIN';
@@ -157,15 +159,22 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
       if (!locked || locked.status !== 'ACTIVE') throw unauthorized(REFRESH_INVALID, 'Invalid session');
       if (locked.tokenVersion !== user.tokenVersion) throw new SessionStaleError();
       const familyId = randomUUID();
+      const familyExpiresAt = new Date(Date.now() + getSessionMaxAgeMs(locked.role));
       const token = await this.insertToken(t, {
         userId: user.id,
         familyId,
         tokenVersion: locked.tokenVersion,
         userAgentHash: SessionService.hashUserAgent(userAgent),
-        familyExpiresAt: new Date(Date.now() + getSessionMaxAgeMs(locked.role)),
+        familyExpiresAt,
       });
       const access = this.signAccessToken({ ...user, tokenVersion: locked.tokenVersion }, familyId);
-      return { accessToken: access.token, expiresIn: access.expiresIn, refreshToken: token.raw, familyId };
+      return {
+        accessToken: access.token,
+        expiresIn: access.expiresIn,
+        refreshToken: token.raw,
+        familyId,
+        familyExpiresAt,
+      };
     };
     return tx ? run(tx) : this.prisma.$transaction(run);
   }
@@ -223,7 +232,7 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
             kind: 'ok',
             userId: row.userId,
             grace: true,
-            session: { accessToken: access.token, expiresIn: access.expiresIn, refreshToken: next.raw, familyId: row.familyId },
+            session: { accessToken: access.token, expiresIn: access.expiresIn, refreshToken: next.raw, familyId: row.familyId, familyExpiresAt: row.familyExpiresAt },
           };
         }
 
@@ -280,7 +289,7 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
         kind: 'ok',
         userId: row.userId,
         grace: false,
-        session: { accessToken: access.token, expiresIn: access.expiresIn, refreshToken: next.raw, familyId: row.familyId },
+        session: { accessToken: access.token, expiresIn: access.expiresIn, refreshToken: next.raw, familyId: row.familyId, familyExpiresAt: row.familyExpiresAt },
       };
     });
 
@@ -373,6 +382,15 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
       });
     }
     return updated.tokenVersion;
+  }
+
+  /** Absolute end of a family (null if unknown). */
+  async familyExpiresAt(familyId: string): Promise<Date | null> {
+    const row = await this.prisma.refreshToken.findFirst({
+      where: { familyId },
+      select: { familyExpiresAt: true },
+    });
+    return row?.familyExpiresAt ?? null;
   }
 
   async isFamilyActive(familyId: string): Promise<boolean> {

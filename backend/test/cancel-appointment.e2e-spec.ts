@@ -1,6 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
@@ -78,8 +77,8 @@ describe('Cancel appointment (e2e)', () => {
       },
     });
 
-    const jwt = moduleFixture.get(JwtService);
-    patientToken = jwt.sign({ sub: patientId, email: patientEmail });
+    // Real session tokens (typ "access"): legacy typ-less tokens stop working after LEGACY_SESSIONS_UNTIL.
+    patientToken = await sessionTokenFor(moduleFixture, patientId);
     // DOCTOR needs a real session token (legacy typ-less tokens are refused for this role).
     doctorToken = await sessionTokenFor(moduleFixture, doctorUserId);
   });

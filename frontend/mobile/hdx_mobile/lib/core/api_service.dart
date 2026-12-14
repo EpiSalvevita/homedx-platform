@@ -115,15 +115,33 @@ class ApiService {
     return future;
   }
 
-  Future<http.Response> _postRefresh(Map<String, dynamic> body) => _client
-      .post(
-        _apiUri('/refresh-session'),
-        headers: Map<String, String>.from(defaultHeaders),
-        body: jsonEncode(body),
-      )
-      .timeout(_refreshTimeout);
+  /// One refresh request with its own deadline ([_refreshTimeout]). On
+  /// timeout the request is aborted (`AbortableRequest`), so a request still
+  /// waiting for a connection is never sent late. Known limitation: a request
+  /// that already left the device can still reach the server after the retry;
+  /// the server then treats it as a grace-window retry and retires the token
+  /// this client just stored, and the next refresh after 30 s ends the session
+  /// (fail closed, the user signs in again).
+  Future<http.Response> _postRefresh(Map<String, dynamic> body) async {
+    final abort = Completer<void>();
+    final request = http.AbortableRequest('POST', _apiUri('/refresh-session'), abortTrigger: abort.future)
+      ..headers.addAll(defaultHeaders)
+      ..body = jsonEncode(body);
+    Future<http.Response> send() async => http.Response.fromStream(await _client.send(request));
+    try {
+      return await send().timeout(_refreshTimeout);
+    } on TimeoutException {
+      if (!abort.isCompleted) abort.complete();
+      rethrow;
+    } on http.RequestAbortedException {
+      throw TimeoutException('Session refresh aborted', _refreshTimeout);
+    }
+  }
 
-  /// Web: the refresh token is the HttpOnly cookie; one tab at a time.
+  /// Web: the refresh token is the HttpOnly cookie; one tab at a time. No
+  /// automatic retry on timeout here (unlike mobile): the next request that
+  /// gets TOKEN_EXPIRED starts a new refresh, inside the grace window if it
+  /// comes within 30 s.
   Future<bool> _performWebRefresh(int? staleSince) {
     return _refreshCoordinator.run(() async {
       final last = _refreshCoordinator.lastRefreshAt();

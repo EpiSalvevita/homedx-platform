@@ -2,6 +2,7 @@ import { base32Decode, base32Encode, hotp, otpauthUri, totp, verifyTotp } from '
 import { decryptSecret, encryptSecret } from '../src/auth/secret-box';
 import { getRefreshCookieOptions } from '../src/config/auth-cookie.config';
 import { readCliArgs } from '../src/utils/cli-args';
+import { cookieSecurityWarning } from '../src/config/env.config';
 import {
   getLegacySessionsUntil,
   getMfaEncryptionKeys,
@@ -159,6 +160,27 @@ describe('Cookie flags and operator CLI arguments', () => {
     expect(getRefreshCookieOptions()).toMatchObject({ secure: false, sameSite: 'lax' });
     process.env.COOKIE_SECURE = 'yes';
     expect(() => getRefreshCookieOptions()).toThrow(/COOKIE_SECURE/);
+  });
+
+  it('warns at startup when COOKIE_SECURE=false in production', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.COOKIE_SECURE = 'false';
+    expect(cookieSecurityWarning()).toMatch(/COOKIE_SECURE=false with NODE_ENV=production/);
+    process.env.COOKIE_SECURE = 'true';
+    expect(cookieSecurityWarning()).toBeNull();
+    process.env.NODE_ENV = 'test';
+    process.env.COOKIE_SECURE = 'false';
+    expect(cookieSecurityWarning()).toBeNull();
+  });
+
+  it('cookies never outlive the session family', () => {
+    process.env.NODE_ENV = 'test';
+    delete process.env.COOKIE_SECURE;
+    const inTwoHours = new Date(Date.now() + 2 * 3600_000);
+    const maxAge = getRefreshCookieOptions(inTwoHours).maxAge as number;
+    expect(maxAge).toBeLessThanOrEqual(2 * 3600_000);
+    expect(maxAge).toBeGreaterThan(2 * 3600_000 - 60_000);
+    expect(getRefreshCookieOptions(new Date(Date.now() - 1000)).maxAge).toBe(0);
   });
 
   it('mfa:reset arguments: every flag needs a value', () => {

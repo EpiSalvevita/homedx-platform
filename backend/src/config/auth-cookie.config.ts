@@ -26,12 +26,19 @@ export function getAuthCookieOptions(): CookieOptions {
  * (refresh lifetime): an expired JWT is still sent, so the server can answer
  * TOKEN_EXPIRED and the client refreshes instead of looking logged out.
  */
-export function getAccessCookieOptions(): CookieOptions {
-  return { ...baseOptions(), maxAge: getRefreshTokenTtlMs(), path: '/' };
+export function getAccessCookieOptions(familyExpiresAt?: Date): CookieOptions {
+  return { ...baseOptions(), maxAge: cookieMaxAge(familyExpiresAt), path: '/' };
 }
 
-export function getRefreshCookieOptions(): CookieOptions {
-  return { ...baseOptions(), maxAge: getRefreshTokenTtlMs(), path: REFRESH_COOKIE_PATH };
+export function getRefreshCookieOptions(familyExpiresAt?: Date): CookieOptions {
+  return { ...baseOptions(), maxAge: cookieMaxAge(familyExpiresAt), path: REFRESH_COOKIE_PATH };
+}
+
+/** Refresh lifetime, capped to the session family's absolute end when known. */
+function cookieMaxAge(familyExpiresAt?: Date): number {
+  const ttl = getRefreshTokenTtlMs();
+  if (!familyExpiresAt) return ttl;
+  return Math.max(0, Math.min(ttl, familyExpiresAt.getTime() - Date.now()));
 }
 
 export function getAuthCookieClearOptions(): CookieOptions {

@@ -16,6 +16,8 @@ import { bootstrapTestApp } from './test-app';
 const ENDPOINT = '/gg-homedx-json/gg-api/v1/get-last-test';
 const USER_ID = 'user-jwt-1';
 const SECRET = 'jwt-negative-test-secret';
+// Current access-token claims (typ + session family); the family lookup is mocked as active.
+const ACCESS = { sub: USER_ID, typ: 'access', sid: 'family-jwt-1' };
 
 describe('JwtAuthGuard negative paths (e2e)', () => {
   let app: INestApplication;
@@ -41,6 +43,7 @@ describe('JwtAuthGuard negative paths (e2e)', () => {
                 tokenVersion: 0,
               })),
             },
+            refreshToken: { findFirst: jest.fn(async () => ({ id: 'refresh-row-1' })) },
           },
         },
         { provide: RapidTestService, useValue: { findByUserId: jest.fn(async () => []) } },
@@ -74,7 +77,7 @@ describe('JwtAuthGuard negative paths (e2e)', () => {
   const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
 
   it('control: valid HS256 token is accepted', async () => {
-    const token = jwt.sign({ sub: USER_ID, tv: 0 }, SECRET, { algorithm: 'HS256' });
+    const token = jwt.sign({ ...ACCESS, tv: 0 }, SECRET, { algorithm: 'HS256' });
     const res = await post(token);
     expect(res.status).toBeGreaterThanOrEqual(200);
     expect(res.status).toBeLessThan(300);
@@ -86,27 +89,27 @@ describe('JwtAuthGuard negative paths (e2e)', () => {
   });
 
   it('rejects an expired token', async () => {
-    const token = jwt.sign({ sub: USER_ID, tv: 0 }, SECRET, { algorithm: 'HS256', expiresIn: -60 });
+    const token = jwt.sign({ ...ACCESS, tv: 0 }, SECRET, { algorithm: 'HS256', expiresIn: -60 });
     expectUnauthorized(await post(token));
   });
 
   it('rejects a token signed with the wrong secret', async () => {
-    const token = jwt.sign({ sub: USER_ID, tv: 0 }, 'some-other-secret', { algorithm: 'HS256' });
+    const token = jwt.sign({ ...ACCESS, tv: 0 }, 'some-other-secret', { algorithm: 'HS256' });
     expectUnauthorized(await post(token));
   });
 
   it('rejects alg:none tokens', async () => {
-    const token = `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ sub: USER_ID, tv: 0 })}.`;
+    const token = `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ ...ACCESS, tv: 0 })}.`;
     expectUnauthorized(await post(token));
   });
 
   it('rejects a non-HS256 algorithm even with the right secret (HS512)', async () => {
-    const token = jwt.sign({ sub: USER_ID, tv: 0 }, SECRET, { algorithm: 'HS512' });
+    const token = jwt.sign({ ...ACCESS, tv: 0 }, SECRET, { algorithm: 'HS512' });
     expectUnauthorized(await post(token));
   });
 
   it('rejects a token whose tokenVersion does not match', async () => {
-    const token = jwt.sign({ sub: USER_ID, tv: 5 }, SECRET, { algorithm: 'HS256' });
+    const token = jwt.sign({ ...ACCESS, tv: 5 }, SECRET, { algorithm: 'HS256' });
     expectUnauthorized(await post(token));
   });
 });

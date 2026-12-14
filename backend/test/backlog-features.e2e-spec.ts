@@ -1,11 +1,11 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/services/prisma.service';
 import { bootstrapTestApp } from './test-app';
+import { sessionTokenFor } from './session-token';
 
 const TEST_JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-for-e2e';
 const API = '/gg-homedx-json/gg-api/v1';
@@ -42,8 +42,8 @@ describe('Backlog features (e2e)', () => {
       update: { firstName: 'Backlog', lastName: 'Tester' },
     });
 
-    const jwt = moduleFixture.get(JwtService);
-    token = jwt.sign({ sub: userId, email });
+    // Real session tokens (typ "access"): legacy typ-less tokens stop working after LEGACY_SESSIONS_UNTIL.
+    token = await sessionTokenFor(moduleFixture, userId);
   });
 
   afterAll(async () => {

@@ -791,6 +791,22 @@ describe('Sessions with rotating refresh tokens and TOTP MFA (e2e)', () => {
       expect(await prisma.auditLog.count({ where: { userId: id, action: 'MFA_LOCKED' } })).toBe(1);
     });
 
+    it('wrong passwords on recovery-code regeneration count towards the lock', async () => {
+      const { id, email } = await createUser('DOCTOR');
+      const { secret, token } = await enrol((await login(email, 'mobile')).body.token, id);
+      const regen = (password: string) =>
+        post('mfa-recovery-codes-regenerate', { password, code: totp(secret) }, token).expect(201);
+      for (let i = 0; i < 4; i++) expect((await regen('wrong-synthetic')).body.error).toBe('MFA_PASSWORD_INVALID');
+      expect((await prisma.user.findUniqueOrThrow({ where: { id } })).mfaFailedAttempts).toBe(4);
+      expect((await regen('wrong-synthetic')).body.error).toBe('MFA_LOCKED');
+      // Locked: even the right password and code are refused, the codes stay unchanged.
+      const before = await prisma.mfaRecoveryCode.findMany({ where: { userId: id }, select: { codeHash: true } });
+      expect((await regen(PASSWORD)).body.error).toBe('MFA_LOCKED');
+      const after = await prisma.mfaRecoveryCode.findMany({ where: { userId: id }, select: { codeHash: true } });
+      expect(after).toEqual(before);
+      expect(await prisma.auditLog.count({ where: { userId: id, action: 'MFA_LOCKED' } })).toBe(1);
+    });
+
     it('a replayed (correct, already used) code is not counted as a failure', async () => {
       const { id, email } = await createUser('DOCTOR');
       const { secret } = await enrol((await login(email, 'mobile')).body.token, id);
