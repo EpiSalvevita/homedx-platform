@@ -1,5 +1,6 @@
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hdx_mobile/core/api_service.dart';
 import 'package:hdx_mobile/features/cube/cube_service.dart';
@@ -63,7 +64,8 @@ void main() {
       // paths end quickly; the logic under test is the same.
       ..newMeasurementTimeout = const Duration(seconds: 5)
       ..measurementListTimeout = const Duration(seconds: 2)
-      ..resultRowsTimeout = const Duration(seconds: 2);
+      ..resultRowsTimeout = const Duration(seconds: 2)
+      ..fullReadRecheckTimeout = const Duration(seconds: 5);
   });
 
   /// Device timestamp (Android SDK format) for "now": a record of this run.
@@ -434,6 +436,7 @@ void main() {
           'value': '0',
           'unit': 'mg/L',
           'validity': 0,
+          'measureLink': 'u',
         },
       ]);
       cube.startListening();
@@ -482,6 +485,7 @@ void main() {
           'value': '0',
           'unit': 'mg/L',
           'validity': 0,
+          'measureLink': 'u',
         },
       ]);
       cube.startListening();
@@ -554,6 +558,7 @@ void main() {
           'value': '1.0',
           'unit': 'mg/L',
           'validity': 0,
+          'measureLink': 'UID-7',
         },
       ]);
 
@@ -814,9 +819,10 @@ void main() {
           'msgData': data,
         });
 
-    /// Runs the flow up to IM_MEASUREMENT_DONE. IM_MEASURE_COUNT (9) is NOT
-    /// sent unless [sendMeasureCountAfter] is given.
-    Future<CubeTestResult> run({Duration? sendMeasureCountAfter}) async {
+    /// Runs the flow up to IM_MEASUREMENT_DONE, then sends IM_MEASURE_COUNT
+    /// (9, full read finished) after [sendMeasureCountAfter] (default 3 s, so
+    /// an early pick happens first and is then re-checked after the read).
+    Future<CubeTestResult> run({Duration? sendMeasureCountAfter = const Duration(milliseconds: 3000)}) async {
       harness.answerMethod('startEvaluation', true);
       harness.answerMethod('readDeviceDatabase', true);
       cube.startListening();
@@ -984,9 +990,10 @@ void main() {
 
       final selects = harness.calls.where((c) => c.method == 'selectMeasurement').toList();
       expect(selects.map((c) => (c.arguments as Map)['uid']), isNot(contains('PREV')));
-      expect(result.success, isTrue, reason: result.error);
-      expect((selects.single.arguments as Map)['uid'], 'NEW');
-      expect(api.lastBody!['result'], 'NEGATIVE');
+      // NEW may be picked early, but the re-check after the full read still
+      // lists PREV as a second fresh unknown record: fail closed.
+      expect(result.success, isFalse);
+      expect(api.callCount, 0);
     });
 
     test('unknown previous-run record and the new one both listed after the full read: fails closed', () async {
@@ -1029,6 +1036,168 @@ void main() {
 
       expect(result.success, isFalse);
       expect(harness.calls.where((c) => c.method == 'selectMeasurement'), isEmpty);
+      expect(api.callCount, 0);
+    });
+
+    test('full read, list lags: only the previous run\'s record for 400 ms, then both: fails closed', () async {
+      // Round-4 repro: PREV (previous attempt, 30 s before this start, never
+      // seen by the phone) is the only new UID for 400 ms after IM_MEASURE_COUNT.
+      final prev = measurement(1, 'PREV', deviceNow(const Duration(seconds: -30)));
+      final old = measurement(0, 'OLD-1', '2025-01-10 09:00:00');
+      DateTime? readDoneAt;
+      harness.whenMethod('getMeasurements', (_) async {
+        if (!evaluationStarted()) return [old];
+        if (readDoneAt == null) return [old];
+        return DateTime.now().isBefore(readDoneAt.add(const Duration(milliseconds: 400)))
+            ? [old, prev]
+            : [old, prev, measurement(2, 'NEW', deviceNow())];
+      });
+      harness.answerMethod('selectMeasurement', true);
+      harness.answerMethod('getResults', [row('PREV', cls: 'POSITIVE')]);
+      harness.answerMethod('startEvaluation', true);
+      harness.answerMethod('readDeviceDatabase', true);
+      cube.startListening();
+
+      final future = cube.runTestAndSubmit(testTypeId: 'crp');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await pushInfo(8, data: 0);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      readDoneAt = DateTime.now();
+      await pushInfo(9);
+      final result = await future;
+
+      expect(harness.calls.where((c) => c.method == 'selectMeasurement'), isEmpty);
+      expect(result.success, isFalse);
+      expect(api.callCount, 0);
+    });
+
+    test('full read: a candidate seen on only one poll is not taken (identity and new-UID set must be stable)', () async {
+      // The first poll after the read lists only X (fresh, unknown); every
+      // later poll lists X and NEW: two fresh candidates, ambiguous.
+      final old = measurement(0, 'OLD-1', '2025-01-10 09:00:00');
+      var afterRead = false;
+      var pollsAfterRead = 0;
+      harness.whenMethod('getMeasurements', (_) async {
+        if (!evaluationStarted() || !afterRead) return [old];
+        pollsAfterRead++;
+        final x = measurement(1, 'X', deviceNow());
+        return pollsAfterRead == 1 ? [old, x] : [old, x, measurement(2, 'NEW', deviceNow())];
+      });
+      harness.answerMethod('selectMeasurement', true);
+      harness.answerMethod('getResults', [row('X')]);
+      harness.answerMethod('startEvaluation', true);
+      harness.answerMethod('readDeviceDatabase', true);
+      cube.startListening();
+
+      final future = cube.runTestAndSubmit(testTypeId: 'crp');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await pushInfo(8, data: 0);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await pushInfo(9);
+      afterRead = true;
+      final result = await future;
+
+      expect(harness.calls.where((c) => c.method == 'selectMeasurement'), isEmpty);
+      expect(result.success, isFalse);
+      expect(api.callCount, 0);
+    });
+
+    test('early pick: an unknown record stamped ahead of the phone clock is not taken; re-check fails closed', () async {
+      // Round-4 repro: PREV stamped +60 s (Cube clock jump), NEW listed 1.5 s later.
+      final prev = measurement(1, 'PREV', deviceNow(const Duration(seconds: 60)));
+      final old = measurement(0, 'OLD-1', '2025-01-10 09:00:00');
+      final shownAt = DateTime.now().add(const Duration(milliseconds: 1500));
+      harness.whenMethod('getMeasurements', (_) async {
+        if (!evaluationStarted()) return [old];
+        return DateTime.now().isBefore(shownAt) ? [old, prev] : [old, prev, measurement(2, 'NEW', deviceNow())];
+      });
+      harness.answerMethod('selectMeasurement', true);
+      harness.whenMethod('getResults', (_) async {
+        final uid = (harness.calls.lastWhere((c) => c.method == 'selectMeasurement').arguments as Map)['uid'] as String;
+        return [row(uid, cls: uid == 'PREV' ? 'POSITIVE' : 'NEGATIVE')];
+      });
+
+      final result = await run();
+
+      final selects = harness.calls.where((c) => c.method == 'selectMeasurement');
+      expect(selects.map((c) => (c.arguments as Map)['uid']), isNot(contains('PREV')));
+      expect(result.success, isFalse);
+      expect(api.callCount, 0);
+    });
+
+    test('early pick re-check: a second fresh unknown record that appears late in the read fails closed', () async {
+      // NEW is picked early; LATE (fresh within the 2 min full-read rule, but
+      // stamped before this start) only shows up near the end of the read.
+      final old = measurement(0, 'OLD-1', '2025-01-10 09:00:00');
+      final lateAt = DateTime.now().add(const Duration(milliseconds: 2000));
+      harness.whenMethod('getMeasurements', (_) async {
+        if (!evaluationStarted()) return [old];
+        final listed = [old, measurement(1, 'NEW', deviceNow())];
+        if (!DateTime.now().isBefore(lateAt)) {
+          listed.add(measurement(2, 'LATE', deviceNow(const Duration(seconds: -40))));
+        }
+        return listed;
+      });
+      harness.answerMethod('selectMeasurement', true);
+      harness.answerMethod('getResults', [row('NEW')]);
+
+      final result = await run();
+
+      final select = harness.calls.singleWhere((c) => c.method == 'selectMeasurement');
+      expect((select.arguments as Map)['uid'], 'NEW');
+      expect(result.success, isFalse);
+      expect(api.callCount, 0);
+    });
+
+    test('no early pick when the snapshot failed (knownUids unknown)', () async {
+      harness.whenMethod('getMeasurements', (call) async {
+        if ((call.arguments as Map?)?['requireLoaded'] == true) {
+          throw PlatformException(code: 'NOT_LOADED', message: 'SDK list not loaded');
+        }
+        return evaluationStarted() ? [measurement(0, 'NEW', deviceNow())] : <Map<String, Object?>>[];
+      });
+      harness.answerMethod('selectMeasurement', true);
+      harness.answerMethod('getResults', [row('NEW')]);
+      harness.answerMethod('startEvaluation', true);
+      harness.answerMethod('readDeviceDatabase', true);
+      cube.startListening();
+
+      final future = cube.runTestAndSubmit(testTypeId: 'crp');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await pushInfo(8, data: 0);
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      expect(harness.calls.where((c) => c.method == 'selectMeasurement'), isEmpty);
+      await pushInfo(9);
+      final result = await future;
+
+      // After the full read the single fresh record is identified as usual.
+      expect(result.success, isTrue, reason: result.error);
+      expect((harness.calls.singleWhere((c) => c.method == 'selectMeasurement').arguments as Map)['uid'], 'NEW');
+    });
+
+    test('Android full-read path: result rows without measureLink fail closed', () async {
+      // NEW becomes visible only after the read, so the full-read path selects it.
+      var afterRead = false;
+      harness.whenMethod('getMeasurements', (_) async =>
+          evaluationStarted() && afterRead ? [measurement(0, 'NEW', deviceNow())] : <Map<String, Object?>>[]);
+      harness.answerMethod('selectMeasurement', true);
+      harness.answerMethod('getResults', [
+        {'class': 'NEGATIVE', 'name': 'CRP', 'value': '<0,5', 'unit': 'mg/L', 'validity': 0},
+      ]);
+      harness.answerMethod('startEvaluation', true);
+      harness.answerMethod('readDeviceDatabase', true);
+      cube.startListening();
+
+      final future = cube.runTestAndSubmit(testTypeId: 'crp');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await pushInfo(8, data: 0);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      afterRead = true;
+      await pushInfo(9);
+      final result = await future;
+
+      expect(harness.calls.singleWhere((c) => c.method == 'selectMeasurement'), isNotNull);
+      expect(result.success, isFalse);
       expect(api.callCount, 0);
     });
 

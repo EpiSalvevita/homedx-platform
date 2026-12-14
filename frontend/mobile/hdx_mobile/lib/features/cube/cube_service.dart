@@ -280,6 +280,11 @@ class CubeService {
   @visibleForTesting
   Duration resultRowsTimeout = const Duration(seconds: 12);
 
+  /// After an early pick: wait for the full device DB read to end before
+  /// submitting, to re-check that no second fresh unknown record exists.
+  @visibleForTesting
+  Duration fullReadRecheckTimeout = const Duration(seconds: 20);
+
   void startListening() {
     if (_eventSubscription != null) {
       _cubeTrace('CHANNEL', 'startListening: already subscribed, no-op');
@@ -546,21 +551,27 @@ class CubeService {
   /// when two fresh candidates are listed.
   static const Duration earlyPickLowerTolerance = Duration(seconds: 2);
 
+  /// Upper-bound tolerance for the early pick: a record stamped more than
+  /// this ahead of the phone clock (Cube clock jump, or a record from another
+  /// source) is not taken early.
+  static const Duration earlyPickUpperTolerance = Duration(seconds: 2);
+
   /// True when [m] was recorded during this evaluation: its device timestamp
-  /// is not earlier than [evalStartedAt] minus [lowerSkew] (default
-  /// [freshMeasurementSkew]) and not later than [now] plus
-  /// [freshMeasurementSkew]. Unparseable timestamps are never fresh.
+  /// is not earlier than [evalStartedAt] minus [lowerSkew] and not later than
+  /// [now] plus [upperSkew] (both default [freshMeasurementSkew]).
+  /// Unparseable timestamps are never fresh.
   @visibleForTesting
   static bool isFreshMeasurement(
     CubeMeasurementInfo m,
     DateTime evalStartedAt,
     DateTime now, {
     Duration lowerSkew = freshMeasurementSkew,
+    Duration upperSkew = freshMeasurementSkew,
   }) {
     final t = parseDeviceDateTime(m.dateTime);
     if (t == null) return false;
     return !t.isBefore(evalStartedAt.subtract(lowerSkew)) &&
-        !t.isAfter(now.add(freshMeasurementSkew));
+        !t.isAfter(now.add(upperSkew));
   }
 
   Future<List<CubeResultData>> getResults() async {
@@ -825,7 +836,9 @@ class CubeService {
       await readDeviceDatabase();
       final pick = await _waitForNewMeasurementOrFullRead(
         dbReadDone: dbReadCompleter.future,
-        allowEarlyPick: _dartIdentifiesMeasurement,
+        // No early pick without a snapshot: "unknown" cannot be told apart
+        // from "new" while the read is still adding records.
+        allowEarlyPick: _dartIdentifiesMeasurement && knownUids != null,
         knownUids: knownUids,
         evalStartedAt: evalStartedAt,
         timeout: newMeasurementTimeout,
@@ -847,6 +860,7 @@ class CubeService {
         ft('PHASE-4 OK full DB read; polling getMeasurements for a new UID');
         final measurements = await _waitForMeasurements(
           expectedIndex: measurementDoneIndex,
+          knownUids: knownUids,
           flowWatch: flowWatch,
           // Android: keep polling until the run's measurement can be
           // identified (not just until any new UID shows up); on timeout the
@@ -923,12 +937,12 @@ class CubeService {
           error: lastSdkError ?? 'Keine Ergebnisse für diese Messung verfügbar',
         );
       }
-      // Fail closed unless every row belongs to the selected measurement. On
-      // the early path the link is required (rows must be attributable while
-      // the SDK is still reading other, older measurements).
+      // Fail closed unless every row belongs to the selected measurement.
+      // Android (early and full-read path): every row must carry the link.
+      // iOS: the bridge sends no link; rows with a link must still match.
       final foreignRows = results.where((r) =>
           (r.measureLink == null || r.measureLink!.isEmpty)
-              ? selectedEarly
+              ? _dartIdentifiesMeasurement
               : r.measureLink != selected.uid);
       if (foreignRows.isNotEmpty) {
         ft('PHASE-6 ABORT ${foreignRows.length} result row(s) not linked to the selected measurement');
@@ -936,6 +950,35 @@ class CubeService {
           success: false,
           error: 'Keine Ergebnisse für diese Messung verfügbar',
         );
+      }
+
+      // 6b. Early pick: before submitting, wait for the full read and re-check
+      // that no second fresh unknown record exists (e.g. a previous attempt's
+      // record that arrived late in the read). Anything else fails closed.
+      if (selectedEarly) {
+        ft('PHASE-6b early pick: waiting for the full DB read to re-check');
+        final readOk = await dbReadCompleter.future
+            .timeout(fullReadRecheckTimeout, onTimeout: () => false)
+            .catchError((Object _) => false);
+        if (!readOk) {
+          ft('PHASE-6b ABORT full read did not finish');
+          return CubeTestResult(
+            success: false,
+            error: lastSdkError ?? 'Auslesen der Messdaten hat zu lange gedauert',
+          );
+        }
+        final others = await _otherFreshUnknownAfterFullRead(
+          knownUids: knownUids,
+          selectedUid: selected.uid,
+          evalStartedAt: evalStartedAt,
+        );
+        if (others > 0) {
+          ft('PHASE-6b ABORT $others other fresh unknown measurement(s) after the full read');
+          return CubeTestResult(
+            success: false,
+            error: 'Messung konnte nicht ausgewählt werden',
+          );
+        }
       }
 
       // 7. Submit to backend
@@ -1056,7 +1099,8 @@ class CubeService {
             .where((m) =>
                 m.uid.isNotEmpty &&
                 !(knownUids?.contains(m.uid) ?? false) &&
-                isFreshMeasurement(m, evalStartedAt, now, lowerSkew: earlyPickLowerTolerance))
+                isFreshMeasurement(m, evalStartedAt, now,
+                    lowerSkew: earlyPickLowerTolerance, upperSkew: earlyPickUpperTolerance))
             .toList();
         if (fresh.length == 1) {
           if (fresh.single.uid == previousFreshUid) {
@@ -1080,6 +1124,7 @@ class CubeService {
   /// Returns the last list seen.
   Future<List<CubeMeasurementInfo>> _waitForMeasurements({
     int? expectedIndex,
+    Set<String>? knownUids,
     CubeMeasurementInfo? Function(List<CubeMeasurementInfo> listed)? identify,
     Duration? timeout,
     Duration pollInterval = const Duration(milliseconds: 300),
@@ -1087,6 +1132,7 @@ class CubeService {
   }) async {
     final deadline = clock().add(timeout ?? measurementListTimeout);
     List<CubeMeasurementInfo> latest = [];
+    String? previousKey;
     var poll = 0;
     while (clock().isBefore(deadline)) {
       poll++;
@@ -1101,7 +1147,13 @@ class CubeService {
         );
       }
       if (identify != null) {
-        if (identify(latest) != null) return latest;
+        // Android: the list can lag behind the read. Accept only when the
+        // identified UID and the set of new UIDs are unchanged on two
+        // consecutive polls; anything else keeps polling until the timeout.
+        final id = identify(latest);
+        final key = id == null ? null : '${id.uid}|${_newUidKey(latest, knownUids)}';
+        if (key != null && key == previousKey) return latest;
+        previousKey = key;
       } else if (latest.isNotEmpty) {
         if (expectedIndex == null) return latest;
         for (final m in latest) {
@@ -1113,10 +1165,53 @@ class CubeService {
     return latest;
   }
 
+  static String _newUidKey(List<CubeMeasurementInfo> listed, Set<String>? knownUids) {
+    final uids = listed
+        .where((m) => m.uid.isNotEmpty && !(knownUids?.contains(m.uid) ?? false))
+        .map((m) => m.uid)
+        .toList()
+      ..sort();
+    return uids.join(',');
+  }
+
+  /// After the full read (early-pick re-check): number of unknown UIDs other
+  /// than [selectedUid] that are fresh by the full-read rule (2 min skew),
+  /// taken from a list that is unchanged on two consecutive polls. Returns 1
+  /// when the list never settles within [measurementListTimeout] (fail
+  /// closed).
+  Future<int> _otherFreshUnknownAfterFullRead({
+    required Set<String>? knownUids,
+    required String selectedUid,
+    required DateTime evalStartedAt,
+    Duration pollInterval = const Duration(milliseconds: 300),
+  }) async {
+    final deadline = clock().add(measurementListTimeout);
+    String? previousKey;
+    while (clock().isBefore(deadline)) {
+      final listed = await getMeasurements();
+      final key = _newUidKey(listed, knownUids);
+      if (key == previousKey) {
+        final now = clock();
+        return listed
+            .where((m) =>
+                m.uid.isNotEmpty &&
+                m.uid != selectedUid &&
+                !(knownUids?.contains(m.uid) ?? false) &&
+                isFreshMeasurement(m, evalStartedAt, now))
+            .length;
+      }
+      previousKey = key;
+      await Future<void>.delayed(pollInterval);
+    }
+    return 1;
+  }
+
   /// Picks the measurement recorded by this evaluation from [listed], or
   /// returns null when that is not unambiguous (callers fail closed):
   /// exactly one UID not in [knownUids] whose timestamp is readable and
-  /// fresh; if several are new (e.g. the local list was empty before) or
+  /// fresh, with the lower bound at [evalStartedAt] minus only
+  /// [earlyPickLowerTolerance] (a single candidate stamped before this
+  /// evaluation may be a previous attempt's record); if several are new (e.g. the local list was empty before) or
   /// [knownUids] is unknown (null), exactly one of the candidates must be
   /// fresh. An unparseable timestamp is never fresh, so a single new UID with
   /// one is rejected.
@@ -1138,7 +1233,10 @@ class CubeService {
         _cubeTrace('FLOW', 'identify: single new measurement has an unparseable timestamp → fail closed');
         return null;
       }
-      return isFreshMeasurement(only, evalStartedAt, now) ? only : null;
+      // A single candidate must not predate the evaluation (beyond rounding):
+      // a previous attempt's record, stamped before this evaluation started,
+      // can be the only new UID while the list still lags behind the read.
+      return isFreshMeasurement(only, evalStartedAt, now, lowerSkew: earlyPickLowerTolerance) ? only : null;
     }
     if (newOnes.isEmpty) return null;
     final fresh = newOnes.where((m) => isFreshMeasurement(m, evalStartedAt, now)).toList();
