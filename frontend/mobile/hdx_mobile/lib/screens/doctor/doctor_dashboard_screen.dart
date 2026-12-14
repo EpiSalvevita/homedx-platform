@@ -10,6 +10,7 @@ import '../../services/appointment_service.dart';
 import '../../services/user_service.dart';
 import '../../utils/app_assets.dart';
 import '../../widgets/doctor_appointment_card.dart';
+import '../../widgets/email_verification_banner.dart';
 import '../../widgets/figma_ui.dart';
 import '../../widgets/web/adaptive_screen.dart';
 import '../../widgets/web/web_page_header.dart';
@@ -26,6 +27,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
   List<Appointment> _appointments = [];
   bool _isLoading = true;
   String? _lastName;
+  bool? _emailVerified;
 
   @override
   void initState() {
@@ -39,6 +41,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
       final api = Provider.of<ApiService>(context, listen: false);
       final userData = await UserService(api).getUserData();
       if (!mounted) return;
+      setState(() => _emailVerified = userData.emailVerified);
       final fullName = '${userData.firstName} ${userData.lastName}'.trim();
       if (fullName.isNotEmpty) {
         context.read<AuthProvider>().setDisplayName(fullName);
@@ -116,6 +119,13 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                       ),
                       physics: const AlwaysScrollableScrollPhysics(),
                       children: [
+                        if (_emailVerified == false) ...[
+                          EmailVerificationBanner(
+                            emailVerified: _emailVerified,
+                            email: auth.userEmail ?? '',
+                          ),
+                          const SizedBox(height: 16),
+                        ],
                         if (!kIsWeb) ...[
                           FigmaWelcomeCard(
                             name: displayName,

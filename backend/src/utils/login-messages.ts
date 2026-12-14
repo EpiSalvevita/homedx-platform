@@ -38,6 +38,13 @@ export function passwordResetInvalidMessage(lang?: string): string {
   return lang?.toLowerCase().startsWith('en') ? PASSWORD_RESET_INVALID_EN : PASSWORD_RESET_INVALID_DE;
 }
 
+/**
+ * Login error code for accounts that must verify their email first (see
+ * EMAIL_VERIFICATION_REQUIRED_FROM). Only returned after the password was
+ * verified, so it reveals nothing to someone who does not know the password.
+ */
+export const EMAIL_NOT_VERIFIED = 'EMAIL_NOT_VERIFIED';
+
 export const LOGIN_ERROR_CODES = [
   LOGIN_INVALID_CREDENTIALS_DE,
   LOGIN_INVALID_CREDENTIALS_EN,

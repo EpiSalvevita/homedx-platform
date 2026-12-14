@@ -1854,4 +1854,54 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get questResumeBack => 'Back to the list';
+
+  @override
+  String get authConsentTermsText => 'I accept the terms of use.';
+
+  @override
+  String get authConsentTermsLink => 'Read the terms of use';
+
+  @override
+  String get authConsentPrivacyText =>
+      'I have read and accept the privacy policy.';
+
+  @override
+  String get authConsentPrivacyLink => 'Read the privacy policy';
+
+  @override
+  String get authConsentRequiredHint =>
+      'Please confirm both items to register.';
+
+  @override
+  String get authErrorLegalAcceptanceRequired =>
+      'Please accept the terms of use and the privacy policy.';
+
+  @override
+  String get authErrorLegalVersionMismatch =>
+      'The terms of use or the privacy policy have been updated. Please read and confirm them again.';
+
+  @override
+  String get authErrorLegalVersionsUnavailable =>
+      'The current legal texts could not be loaded. Please check your connection and try again.';
+
+  @override
+  String get authErrorEmailNotVerified =>
+      'Please confirm your email address first.';
+
+  @override
+  String get authEmailNotVerifiedTitle => 'Please confirm your email';
+
+  @override
+  String get authEmailNotVerifiedBody =>
+      'Your account is not confirmed yet. Open the link in our email to be able to sign in. You can request the email again here.';
+
+  @override
+  String get authVerifyBannerTitle => 'Please confirm your email';
+
+  @override
+  String get authVerifyBannerBody =>
+      'Confirm your email address using the link in our email.';
+
+  @override
+  String get authVerifyBannerDismiss => 'Dismiss notice';
 }

@@ -21,6 +21,8 @@ import {
 } from '../dto/mobile/auth.dto';
 import { sanitizeMobileError } from '../utils/mobile-error.util';
 import { registrationEmailExistsMessage } from '../utils/registration-messages';
+import { assertCurrentLegalAcceptance } from '../utils/legal-acceptance';
+import { getCurrentLegalVersions } from '../config/env.config';
 import {
   BackendStatusResponse,
   LoginResponse,
@@ -80,6 +82,12 @@ export class MobileAuthController {
   @Post('register-account')
   async registerAccount(@Body() body: RegisterDto): Promise<MobileResponse> {
     try {
+      // Checked before the email lookup so the consent error never depends on
+      // whether the account exists.
+      const legal = assertCurrentLegalAcceptance(
+        body.acceptedTermsVersion,
+        body.acceptedPrivacyVersion,
+      );
       const existingUser = await this.userService.findByEmail(body.email);
       if (existingUser) {
         return {
@@ -98,8 +106,9 @@ export class MobileAuthController {
               specialization: body.specialization,
               clinicAddress: body.clinic_address,
               lang: body.lang,
+              legalAcceptance: legal,
             }
-          : { lang: body.lang },
+          : { lang: body.lang, legalAcceptance: legal },
       );
       return { success: true };
     } catch (error) {
@@ -152,6 +161,7 @@ export class MobileAuthController {
           address1: userData.address,
           postcode: userData.postalCode,
           gender: userData.gender ?? null,
+          emailVerified: userData.emailVerified,
           testaccount: userData.role === 'ADMIN',
           role: userData.role,
           authorized: 'accepted',
@@ -189,7 +199,7 @@ export class MobileAuthController {
   @Public()
   @Post('get-be-status-flags')
   async getBackendStatus(): Promise<BackendStatusResponse> {
-    return { success: true, online: true };
+    return { success: true, online: true, legalVersions: getCurrentLegalVersions() };
   }
 
   /** Web session probe: validates JWT/cookie without loading profile data. */

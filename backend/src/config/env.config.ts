@@ -9,6 +9,9 @@ export function validateEnvironment(): void {
     );
   }
 
+  // Throws on an unparseable value so a typo cannot silently disable the gate.
+  getEmailVerificationRequiredFrom();
+
   const isProd = process.env.NODE_ENV === 'production';
   if (isProd && !process.env.CORS_ORIGINS?.trim()) {
     throw new Error(
@@ -82,4 +85,41 @@ export function getSmtpConfig(): SmtpConfig | null {
 
 export function isProductionEnv(): boolean {
   return process.env.NODE_ENV === 'production';
+}
+
+/**
+ * Login is refused for unverified accounts created on or after this instant
+ * (EMAIL_VERIFICATION_REQUIRED_FROM, ISO 8601, e.g. "2026-12-15" = UTC midnight).
+ * Unset or empty: the gate is OFF and every account can log in as before.
+ * Accounts created before the date are never blocked (no lockout of legacy accounts).
+ */
+export function getEmailVerificationRequiredFrom(): Date | null {
+  const raw = process.env.EMAIL_VERIFICATION_REQUIRED_FROM?.trim();
+  if (!raw) {
+    return null;
+  }
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error(
+      `EMAIL_VERIFICATION_REQUIRED_FROM must be an ISO 8601 date (e.g. 2026-12-15), got "${raw}"`,
+    );
+  }
+  return parsed;
+}
+
+/** Defaults for the legal text versions a new user must accept at signup. */
+export const DEFAULT_TERMS_VERSION = '2026-12';
+export const DEFAULT_PRIVACY_VERSION = '2026-12';
+
+export type LegalVersions = { terms: string; privacy: string };
+
+/**
+ * Current terms and privacy versions (TERMS_VERSION / PRIVACY_VERSION).
+ * Bump these only together with a legally reviewed change of the published text.
+ */
+export function getCurrentLegalVersions(): LegalVersions {
+  return {
+    terms: process.env.TERMS_VERSION?.trim() || DEFAULT_TERMS_VERSION,
+    privacy: process.env.PRIVACY_VERSION?.trim() || DEFAULT_PRIVACY_VERSION,
+  };
 }

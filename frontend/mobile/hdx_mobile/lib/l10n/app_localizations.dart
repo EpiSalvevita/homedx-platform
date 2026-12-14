@@ -3475,6 +3475,90 @@ abstract class AppLocalizations {
   /// In de, this message translates to:
   /// **'Zurück zur Liste'**
   String get questResumeBack;
+
+  /// No description provided for @authConsentTermsText.
+  ///
+  /// In de, this message translates to:
+  /// **'Ich akzeptiere die Nutzungsbedingungen.'**
+  String get authConsentTermsText;
+
+  /// No description provided for @authConsentTermsLink.
+  ///
+  /// In de, this message translates to:
+  /// **'Nutzungsbedingungen lesen'**
+  String get authConsentTermsLink;
+
+  /// No description provided for @authConsentPrivacyText.
+  ///
+  /// In de, this message translates to:
+  /// **'Ich habe die Datenschutzerklärung gelesen und akzeptiere sie.'**
+  String get authConsentPrivacyText;
+
+  /// No description provided for @authConsentPrivacyLink.
+  ///
+  /// In de, this message translates to:
+  /// **'Datenschutzerklärung lesen'**
+  String get authConsentPrivacyLink;
+
+  /// No description provided for @authConsentRequiredHint.
+  ///
+  /// In de, this message translates to:
+  /// **'Bitte bestätigen Sie beide Punkte, um sich zu registrieren.'**
+  String get authConsentRequiredHint;
+
+  /// No description provided for @authErrorLegalAcceptanceRequired.
+  ///
+  /// In de, this message translates to:
+  /// **'Bitte akzeptieren Sie die Nutzungsbedingungen und die Datenschutzerklärung.'**
+  String get authErrorLegalAcceptanceRequired;
+
+  /// No description provided for @authErrorLegalVersionMismatch.
+  ///
+  /// In de, this message translates to:
+  /// **'Die Nutzungsbedingungen oder die Datenschutzerklärung wurden aktualisiert. Bitte lesen und bestätigen Sie sie erneut.'**
+  String get authErrorLegalVersionMismatch;
+
+  /// No description provided for @authErrorLegalVersionsUnavailable.
+  ///
+  /// In de, this message translates to:
+  /// **'Die aktuellen Rechtstexte konnten nicht geladen werden. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.'**
+  String get authErrorLegalVersionsUnavailable;
+
+  /// No description provided for @authErrorEmailNotVerified.
+  ///
+  /// In de, this message translates to:
+  /// **'Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse.'**
+  String get authErrorEmailNotVerified;
+
+  /// No description provided for @authEmailNotVerifiedTitle.
+  ///
+  /// In de, this message translates to:
+  /// **'Bitte E-Mail bestätigen'**
+  String get authEmailNotVerifiedTitle;
+
+  /// No description provided for @authEmailNotVerifiedBody.
+  ///
+  /// In de, this message translates to:
+  /// **'Ihr Konto ist noch nicht bestätigt. Öffnen Sie den Link in unserer E-Mail, um sich anmelden zu können. Hier können Sie die E-Mail erneut anfordern.'**
+  String get authEmailNotVerifiedBody;
+
+  /// No description provided for @authVerifyBannerTitle.
+  ///
+  /// In de, this message translates to:
+  /// **'Bitte E-Mail bestätigen'**
+  String get authVerifyBannerTitle;
+
+  /// No description provided for @authVerifyBannerBody.
+  ///
+  /// In de, this message translates to:
+  /// **'Bestätigen Sie Ihre E-Mail-Adresse über den Link in unserer E-Mail.'**
+  String get authVerifyBannerBody;
+
+  /// No description provided for @authVerifyBannerDismiss.
+  ///
+  /// In de, this message translates to:
+  /// **'Hinweis schließen'**
+  String get authVerifyBannerDismiss;
 }
 
 class _AppLocalizationsDelegate

@@ -1,10 +1,22 @@
-import { Injectable, UnauthorizedException, BadRequestException, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  UnauthorizedException,
+  BadRequestException,
+  ForbiddenException,
+  Logger,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from './prisma.service';
 import * as bcrypt from 'bcrypt';
 import { createHash, randomBytes } from 'crypto';
-import { getJwtSecret, isProductionEnv } from '../config/env.config';
 import {
+  getEmailVerificationRequiredFrom,
+  getJwtSecret,
+  isProductionEnv,
+  LegalVersions,
+} from '../config/env.config';
+import {
+  EMAIL_NOT_VERIFIED,
   loginInvalidCredentialsMessage,
   passwordResetInvalidMessage,
   passwordResetSentMessage,
@@ -12,6 +24,7 @@ import {
 } from '../utils/login-messages';
 import { registrationEmailExistsMessage } from '../utils/registration-messages';
 import { isStrongPassword } from '../auth/password-policy';
+import { assertCurrentLegalAcceptance } from '../utils/legal-acceptance';
 import { AuditLogService } from './audit-log.service';
 import { EmailService } from './email.service';
 import {
@@ -77,6 +90,19 @@ export class AuthService {
 
     if (!user || !passwordMatches) {
       throw new UnauthorizedException(loginInvalidCredentialsMessage(lang));
+    }
+
+    // Email verification gate. Runs only after the password matched, so the
+    // code tells nothing to someone who does not already know the password.
+    // Accounts created before the cut-off keep logging in (no legacy lockout).
+    const verificationRequiredFrom = getEmailVerificationRequiredFrom();
+    if (
+      verificationRequiredFrom &&
+      !user.emailVerified &&
+      user.createdAt.getTime() >= verificationRequiredFrom.getTime()
+    ) {
+      this.logger.log(`Login refused, email not verified: userId=${user.id}`);
+      throw new ForbiddenException(EMAIL_NOT_VERIFIED);
     }
 
     try {
@@ -180,8 +206,15 @@ export class AuthService {
       specialization?: string;
       clinicAddress?: string;
       lang?: string;
+      /** Terms / privacy versions the user accepted; must equal the current ones. */
+      legalAcceptance?: LegalVersions;
     },
   ) {
+    const legal = assertCurrentLegalAcceptance(
+      options?.legalAcceptance?.terms,
+      options?.legalAcceptance?.privacy,
+    );
+    const acceptedAt = new Date();
     const existingUser = await this.prisma.user.findUnique({ where: { email } });
     if (existingUser) {
       throw new BadRequestException(registrationEmailExistsMessage(options?.lang));
@@ -203,6 +236,10 @@ export class AuthService {
         emailVerified: false,
         emailVerificationTokenHash: tokenHash,
         emailVerificationExpiresAt: verificationExpiresAt,
+        termsAcceptedVersion: legal.terms,
+        termsAcceptedAt: acceptedAt,
+        privacyAcceptedVersion: legal.privacy,
+        privacyAcceptedAt: acceptedAt,
       },
     });
 

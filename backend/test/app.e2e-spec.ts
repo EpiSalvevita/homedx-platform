@@ -96,6 +96,8 @@ describe('Mobile REST API (e2e)', () => {
         lastname: 'User',
         email: 'not-an-email',
         password: 'secret12',
+        acceptedTermsVersion: '2026-12',
+        acceptedPrivacyVersion: '2026-12',
       })
       .expect(201)
       .expect((res) => {

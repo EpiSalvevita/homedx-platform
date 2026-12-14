@@ -35,6 +35,15 @@ APP_URL=http://localhost:4000
 # Public web URL used in verification / password-reset emails
 # FRONTEND_URL=http://localhost:8080
 
+# Email verification login gate (ISO 8601 date, UTC, e.g. 2026-12-15).
+# Accounts created on or after this date must verify their email before login.
+# Empty or unset = gate OFF. See below.
+EMAIL_VERIFICATION_REQUIRED_FROM=
+
+# Terms / privacy versions a new account must accept at signup (default 2026-12)
+# TERMS_VERSION=2026-12
+# PRIVACY_VERSION=2026-12
+
 # Optional: transactional email (signup confirmation + password reset)
 # SMTP_HOST=smtp.example.com
 # SMTP_PORT=587
@@ -61,6 +70,10 @@ APP_URL=http://localhost:4000
 `JWT_SECRET` is **required** — the server refuses to start without it.
 
 Without `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS`, the backend still starts but **does not send** signup or password-reset mail (it logs that SMTP is missing). After changing SMTP vars in Docker, recreate the container so `env_file` reloads (`docker compose up -d --force-recreate backend`).
+
+**`EMAIL_VERIFICATION_REQUIRED_FROM`** turns on the login gate for unverified accounts. Only accounts whose `createdAt` is on or after this date and that have `emailVerified=false` are refused (`login` returns `error: "EMAIL_NOT_VERIFIED"`, no token, only after the password matched). Accounts created earlier keep logging in and see a reminder banner in the app, so existing (mostly unverified) users are not locked out. Empty or unset means the gate is OFF. A value that is not a valid date stops the server at startup instead of silently disabling the gate. Set it only once SMTP delivery works in that environment, otherwise new users cannot get their confirmation mail.
+
+**`TERMS_VERSION` / `PRIVACY_VERSION`** are the versions `register-account` requires in `acceptedTermsVersion` / `acceptedPrivacyVersion` (the app reads them from `get-be-status-flags`). Change them only together with a legally reviewed update of the published texts (`LegalPage` content); bumping them makes every signup with an old version fail with `LEGAL_VERSION_MISMATCH`. Existing users are not asked to re-consent yet (follow-up).
 
 Push delivery is optional: without `FIREBASE_SERVICE_ACCOUNT_JSON`, the backend stores in-app notifications and logs push skips.
 

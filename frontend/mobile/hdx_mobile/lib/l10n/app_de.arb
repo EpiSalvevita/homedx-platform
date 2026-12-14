@@ -853,5 +853,19 @@
   "questResumePromptTitle": "Gespeicherter Entwurf vorhanden",
   "questResumePromptBody": "Möchten Sie an Ihrem gespeicherten Entwurf weiterarbeiten? Er wird erst geladen, wenn Sie das bestätigen.",
   "questResumeConfirm": "Entwurf fortsetzen",
-  "questResumeBack": "Zurück zur Liste"
+  "questResumeBack": "Zurück zur Liste",
+  "authConsentTermsText": "Ich akzeptiere die Nutzungsbedingungen.",
+  "authConsentTermsLink": "Nutzungsbedingungen lesen",
+  "authConsentPrivacyText": "Ich habe die Datenschutzerklärung gelesen und akzeptiere sie.",
+  "authConsentPrivacyLink": "Datenschutzerklärung lesen",
+  "authConsentRequiredHint": "Bitte bestätigen Sie beide Punkte, um sich zu registrieren.",
+  "authErrorLegalAcceptanceRequired": "Bitte akzeptieren Sie die Nutzungsbedingungen und die Datenschutzerklärung.",
+  "authErrorLegalVersionMismatch": "Die Nutzungsbedingungen oder die Datenschutzerklärung wurden aktualisiert. Bitte lesen und bestätigen Sie sie erneut.",
+  "authErrorLegalVersionsUnavailable": "Die aktuellen Rechtstexte konnten nicht geladen werden. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+  "authErrorEmailNotVerified": "Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse.",
+  "authEmailNotVerifiedTitle": "Bitte E-Mail bestätigen",
+  "authEmailNotVerifiedBody": "Ihr Konto ist noch nicht bestätigt. Öffnen Sie den Link in unserer E-Mail, um sich anmelden zu können. Hier können Sie die E-Mail erneut anfordern.",
+  "authVerifyBannerTitle": "Bitte E-Mail bestätigen",
+  "authVerifyBannerBody": "Bestätigen Sie Ihre E-Mail-Adresse über den Link in unserer E-Mail.",
+  "authVerifyBannerDismiss": "Hinweis schließen"
 }

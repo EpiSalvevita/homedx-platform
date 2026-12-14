@@ -187,8 +187,11 @@ class AuthService {
 
         return LoginResult.success(token);
       } else {
-        final error = localizeLoginError(response['error']?.toString() ?? 'Anmeldung fehlgeschlagen');
-        return LoginResult.failure(error);
+        final raw = response['error']?.toString() ?? 'Anmeldung fehlgeschlagen';
+        return LoginResult.failure(
+          localizeLoginError(raw),
+          code: raw == kEmailNotVerifiedCode ? raw : null,
+        );
       }
     } on UnauthorizedException catch (e) {
       return LoginResult.failure(localizeLoginError(e.message));
@@ -207,6 +210,8 @@ class AuthService {
     bool registerAsDoctor = false,
     String? specialization,
     String? clinicAddress,
+    required String acceptedTermsVersion,
+    required String acceptedPrivacyVersion,
   }) async {
     try {
       final body = <String, dynamic>{
@@ -215,6 +220,8 @@ class AuthService {
         'firstname': firstName,
         'lastname': lastName,
         'lang': 'de',
+        'acceptedTermsVersion': acceptedTermsVersion,
+        'acceptedPrivacyVersion': acceptedPrivacyVersion,
       };
       if (registerAsDoctor) {
         body['role'] = 'DOCTOR';
@@ -232,8 +239,13 @@ class AuthService {
         return RegisterResult.success();
       } else {
         String error = 'Registrierung fehlgeschlagen';
+        String? code;
         if (response['error'] != null) {
-          error = localizeRegistrationError(response['error'].toString());
+          final raw = response['error'].toString();
+          if (raw == kLegalAcceptanceRequiredCode || raw == kLegalVersionMismatchCode) {
+            code = raw;
+          }
+          error = localizeRegistrationError(raw);
         } else if (response['validation'] != null) {
           if (response['validation'] is List) {
             error = (response['validation'] as List).map((e) => localizeRegistrationError(e.toString())).join(', ');
@@ -241,7 +253,7 @@ class AuthService {
             error = localizeRegistrationError(response['validation'].toString());
           }
         }
-        return RegisterResult.failure(error);
+        return RegisterResult.failure(error, code: code);
       }
     } on UnauthorizedException catch (e) {
       return RegisterResult.failure(localizeRegistrationError(e.message));
@@ -457,11 +469,15 @@ class LoginResult {
   final String? token;
   final String? error;
 
+  /// Machine-readable server code when the UI must react (e.g. [kEmailNotVerifiedCode]).
+  final String? code;
+
   LoginResult.success(this.token)
       : success = true,
-        error = null;
+        error = null,
+        code = null;
 
-  LoginResult.failure(this.error)
+  LoginResult.failure(this.error, {this.code})
       : success = false,
         token = null;
 }
@@ -470,11 +486,15 @@ class RegisterResult {
   final bool success;
   final String? error;
 
+  /// Machine-readable server code (e.g. [kLegalVersionMismatchCode]).
+  final String? code;
+
   RegisterResult.success()
       : success = true,
-        error = null;
+        error = null,
+        code = null;
 
-  RegisterResult.failure(this.error)
+  RegisterResult.failure(this.error, {this.code})
       : success = false;
 }
 

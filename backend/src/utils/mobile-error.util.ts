@@ -7,6 +7,7 @@ import {
 import { LOGIN_ERROR_CODES } from './login-messages';
 import { EMAIL_VERIFICATION_INVALID_CODES } from './email-messages';
 import { REGISTRATION_EMAIL_EXISTS_CODES } from './registration-messages';
+import { LEGAL_ACCEPTANCE_CODES } from './legal-acceptance';
 
 export interface MobileErrorBody {
   success: false;
@@ -30,7 +31,8 @@ export function sanitizeMobileError(
       if (
         messages.length === 1 &&
         (REGISTRATION_EMAIL_EXISTS_CODES.includes(messages[0]) ||
-          EMAIL_VERIFICATION_INVALID_CODES.includes(messages[0]))
+          EMAIL_VERIFICATION_INVALID_CODES.includes(messages[0]) ||
+          LEGAL_ACCEPTANCE_CODES.includes(messages[0]))
       ) {
         return { success: false, error: messages[0] };
       }

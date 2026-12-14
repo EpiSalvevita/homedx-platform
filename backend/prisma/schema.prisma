@@ -33,6 +33,12 @@ model User {
   passwordResetExpiresAt   DateTime?
   emailVerificationTokenHash String?
   emailVerificationExpiresAt DateTime?
+  /// Terms / privacy versions accepted at signup (TERMS_VERSION / PRIVACY_VERSION).
+  /// Null for accounts created before consent was recorded; re-consent is a follow-up.
+  termsAcceptedVersion   String?
+  termsAcceptedAt        DateTime?
+  privacyAcceptedVersion String?
+  privacyAcceptedAt      DateTime?
   auditLogs     AuditLog[]
   certificates  Certificate[]
   /// Reserved: License domain has no active API path (GraphQL-era leftover).

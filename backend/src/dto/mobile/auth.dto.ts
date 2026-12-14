@@ -1,4 +1,12 @@
-import { IsEmail, IsIn, IsOptional, IsString, MinLength, ValidateIf } from 'class-validator';
+import {
+  IsEmail,
+  IsIn,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
 import { IsStrongPassword } from '../../auth/is-strong-password.decorator';
 import { PASSWORD_MIN_LENGTH } from '../../auth/password-policy';
 import { MEDICAL_SPECIALIZATIONS } from '../../utils/medical-specializations';
@@ -43,6 +51,23 @@ export class RegisterDto extends LangBodyDto {
   @IsString()
   @MinLength(1)
   clinic_address?: string;
+
+  /**
+   * Version of the terms the user accepted. Required: a missing value is
+   * answered with LEGAL_ACCEPTANCE_REQUIRED, a stale one with
+   * LEGAL_VERSION_MISMATCH (checked in the controller, not here, so the
+   * client gets a specific code instead of a generic validation error).
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  acceptedTermsVersion?: string;
+
+  /** Version of the privacy policy the user accepted. See acceptedTermsVersion. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  acceptedPrivacyVersion?: string;
 }
 
 export class UpdateUserDataDto extends LangBodyDto {

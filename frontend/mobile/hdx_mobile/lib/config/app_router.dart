@@ -141,7 +141,10 @@ class AppRouter {
           name: 'signup-confirmation',
           builder: (context, state) {
             final email = state.uri.queryParameters['email'] ?? '';
-            return RegistrationConfirmationScreen(email: email);
+            return RegistrationConfirmationScreen(
+              email: email,
+              emailNotVerified: state.uri.queryParameters['reason'] == 'unverified',
+            );
           },
         ),
         GoRoute(
@@ -149,7 +152,11 @@ class AppRouter {
           name: 'signup-doctor-confirmation',
           builder: (context, state) {
             final email = state.uri.queryParameters['email'] ?? '';
-            return RegistrationConfirmationScreen(email: email, isDoctor: true);
+            return RegistrationConfirmationScreen(
+              email: email,
+              isDoctor: true,
+              emailNotVerified: state.uri.queryParameters['reason'] == 'unverified',
+            );
           },
         ),
         GoRoute(
