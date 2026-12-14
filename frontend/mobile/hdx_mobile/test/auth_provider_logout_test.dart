@@ -70,12 +70,15 @@ void main() {
 
   test('re-entrant logout (401 during unregister) does not deadlock or re-run the hook', () async {
     var calls = 0;
+    Future<void>? inner;
     auth.beforeLogout = () async {
       calls++;
-      auth.logout(); // what apiService.onUnauthorized does: not awaited
+      inner = auth.logout(); // what apiService.onUnauthorized does: not awaited
     };
-    await auth.logout().timeout(const Duration(seconds: 5));
+    final outer = auth.logout();
+    await outer.timeout(const Duration(seconds: 5));
     expect(calls, 1);
+    expect(identical(inner, outer), isTrue);
     expect(events, ['service.logout']);
   });
 

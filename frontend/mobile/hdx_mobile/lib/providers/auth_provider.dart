@@ -140,7 +140,9 @@ class AuthProvider with ChangeNotifier {
     if (!_isAuthenticated) return Future.value();
     final completer = Completer<void>();
     _logoutRun = completer.future;
-    _doLogout().whenComplete(() {
+    // _doLogout handles its own errors; ignore anything unexpected so it is
+    // never reported as unhandled. The completer always completes.
+    _doLogout().catchError((Object _) {}).whenComplete(() {
       _logoutRun = null;
       completer.complete();
     });
@@ -148,7 +150,6 @@ class AuthProvider with ChangeNotifier {
   }
 
   Future<void> _doLogout() async {
-
     await Future<void>.value();
     final hook = beforeLogout;
     if (hook != null) {
