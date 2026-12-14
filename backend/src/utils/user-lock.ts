@@ -7,13 +7,18 @@ type Tx = Prisma.TransactionClient;
  * Locks the given User rows FOR SHARE (in a deterministic id order) and fails
  * if one of them is deleted or not ACTIVE.
  *
- * Why FOR SHARE: account deletion claims the user row with an UPDATE (FOR NO
- * KEY UPDATE lock), which conflicts with FOR SHARE. So a writer holding this
- * lock makes the deletion wait until the writer has committed (the deletion
- * then sees the new row/file and removes it), and a writer that arrives after
- * the claim waits and then sees deletedAt and is refused. Foreign-key checks
- * of the writer's own inserts (FOR KEY SHARE) are compatible with FOR SHARE,
- * so writes inside the callback cannot deadlock on this lock.
+ * Lock strengths (Postgres row-level locks): account deletion claims the user
+ * row with an UPDATE of non-key columns, which takes FOR NO KEY UPDATE. That
+ * conflicts with FOR SHARE (taken here) but NOT with FOR KEY SHARE, the lock
+ * a plain foreign-key check takes, which is why writers must lock explicitly.
+ * - A writer holding FOR SHARE makes the deletion's claim wait until the
+ *   writer commits; the deletion then sees the new row/file and removes it.
+ * - A writer arriving after the claim waits for the deletion to commit (READ
+ *   COMMITTED re-reads the row) and is refused because deletedAt is set.
+ * - Several writers may hold FOR SHARE at once.
+ * Callers must not UPDATE the same User row inside the callback: upgrading
+ * from FOR SHARE while a deletion waits would deadlock (Postgres aborts one
+ * side with 40P01; the deletion retries once).
  */
 export async function lockActiveUsers(tx: Tx, userIds: string[]): Promise<void> {
   const ids = [...new Set(userIds.filter(Boolean))].sort();

@@ -145,10 +145,25 @@ export class PendingFileDeletionService implements OnModuleInit, OnModuleDestroy
           : await tx.$queryRaw<PendingRow[]>`
               SELECT "id", "objectPath", "reason", "instanceId", "attempts" FROM "PendingFileDeletion"
               WHERE "status" = 'PENDING' AND "nextAttemptAt" <= NOW()
-                AND (${shared} OR "instanceId" = ${me})
+                AND (${shared} OR "instanceId" = ${me} OR "createdAt" < NOW() - INTERVAL '24 hours')
               ORDER BY "attempts" ASC, "updatedAt" ASC
               LIMIT ${limit}
               FOR UPDATE SKIP LOCKED`;
+
+        if (!ids && !shared) {
+          // Rows of another instance (e.g. a host name that changed on
+          // redeploy) older than 24 h: ALERT once per sweep, count only. They
+          // are also claimed above; a file that exists here is deleted
+          // (unlink is idempotent), ENOENT leaves them PENDING.
+          const [{ count }] = await tx.$queryRaw<Array<{ count: number }>>`
+            SELECT COUNT(*)::int AS "count" FROM "PendingFileDeletion"
+            WHERE "status" = 'PENDING' AND "instanceId" <> ${me} AND "createdAt" < NOW() - INTERVAL '24 hours'`;
+          if (count > 0) {
+            this.logger.error(
+              `ALERT ${count} pending file deletion(s) of other instances older than 24 h; set UPLOADS_SHARED=true with one shared volume or a stable HOMEDX_INSTANCE_ID (docs/ENV_SETUP.md)`,
+            );
+          }
+        }
 
         for (const row of rows) {
           try {
@@ -199,7 +214,18 @@ export class PendingFileDeletionService implements OnModuleInit, OnModuleDestroy
       this.logger.error(`Pending file deletion PARKED (invalid path) id=${row.id} object=${safePath}; manual review needed`);
       return;
     }
-    // failed (or missing on an instance that cannot see the file)
+    if (outcome === 'missing') {
+      // Foreign row without a shared volume: "missing" may mean "not on my
+      // disk". Stay PENDING (no attempt counted), look again in 24 h.
+      await tx.pendingFileDeletion.update({
+        where: { id: row.id },
+        data: { lastError: 'NOT_VISIBLE', nextAttemptAt: new Date(Date.now() + MAX_BACKOFF_MS) },
+      });
+      result.failed++;
+      result.remaining.push(safePath);
+      return;
+    }
+    // failed
     const attempts = row.attempts + 1;
     if (attempts >= PENDING_MAX_ATTEMPTS) {
       await tx.pendingFileDeletion.update({

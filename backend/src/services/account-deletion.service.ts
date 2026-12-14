@@ -23,6 +23,8 @@ export const REAUTH_MAX_FAILURES = 10;
 export const REAUTH_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** AuditLog.description marker for a failed delete-account re-authentication. */
 export const REAUTH_FAILED_MARKER = 'account-deletion:reauth-failed';
+/** A reservation whose password was correct (kept, not counted as a failure). */
+export const REAUTH_CONSUMED_MARKER = 'account-deletion:reauth-ok';
 
 /** Neutral replacement texts for other users' appointment notifications. */
 const NEUTRAL_APPOINTMENT_MESSAGES: Record<string, string> = {
@@ -145,7 +147,11 @@ export class AccountDeletionService {
     if (!passwordMatches) {
       throw new ForbiddenException(accountDeletionWrongPasswordMessage(lang));
     }
-    await this.prisma.auditLog.deleteMany({ where: { id: reservationId } }).catch(() => undefined);
+    // Keep the reservation row as evidence of the attempt; marking it consumed
+    // takes it out of the failure count.
+    await this.prisma.auditLog
+      .updateMany({ where: { id: reservationId }, data: { description: REAUTH_CONSUMED_MARKER } })
+      .catch(() => undefined);
 
     const now = new Date();
     const doctorProfileId = user.doctorProfile?.id ?? null;

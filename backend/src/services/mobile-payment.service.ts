@@ -113,11 +113,48 @@ export class MobilePaymentService {
     return this.toMobilePayment(payment);
   }
 
+  /**
+   * Before any provider call: the payment belongs to the caller, the owner's
+   * account is not deleted and the payment is not CANCELLED (account deletion
+   * cancels PENDING payments).
+   */
+  private async assertPayable(paymentId: string, userId: string) {
+    const payment = await this.assertPaymentOwner(paymentId, userId);
+    const owner = await this.prisma.user.findUnique({
+      where: { id: payment.userId },
+      select: { deletedAt: true, status: true },
+    });
+    if (!owner || owner.deletedAt || owner.status !== 'ACTIVE') {
+      throw new ForbiddenException('User account is not active');
+    }
+    if (payment.status === 'CANCELLED') {
+      throw new BadRequestException('Payment was cancelled');
+    }
+    return payment;
+  }
+
+  /** Stores a provider reference only while the payment is PENDING and the owner not deleted. */
+  private async setProviderReference(
+    paymentId: string,
+    data: { stripePaymentIntentId?: string; paypalOrderId?: string },
+  ): Promise<void> {
+    const result = await this.prisma.payment.updateMany({
+      where: { id: paymentId, status: 'PENDING', user: { is: { deletedAt: null } } },
+      data,
+    });
+    if (result.count !== 1) {
+      this.logger.error(
+        `Provider reference not stored, payment no longer PENDING paymentId=${paymentId}; cancel the provider object if it was created`,
+      );
+      throw new BadRequestException('Payment is no longer payable');
+    }
+  }
+
   async createStripePaymentIntent(
     userId: string,
     body: { paymentId: string },
   ): Promise<{ clientSecret: string; paymentIntentId: string }> {
-    const payment = await this.assertPaymentOwner(body.paymentId, userId);
+    const payment = await this.assertPayable(body.paymentId, userId);
 
     const { clientSecret, paymentIntentId } = await this.stripeService.createPaymentIntent(
       payment.amount,
@@ -125,9 +162,7 @@ export class MobilePaymentService {
       { paymentId: body.paymentId },
     );
 
-    await this.paymentService.update(body.paymentId, {
-      paymentIntentId: paymentIntentId,
-    });
+    await this.setProviderReference(body.paymentId, { stripePaymentIntentId: paymentIntentId });
 
     return { clientSecret, paymentIntentId };
   }
@@ -144,7 +179,7 @@ export class MobilePaymentService {
     let currency = MobilePaymentService.DEFAULT_CURRENCY;
 
     if (body.paymentId) {
-      const payment = await this.assertPaymentOwner(body.paymentId, userId);
+      const payment = await this.assertPayable(body.paymentId, userId);
       amount = payment.amount;
       currency = payment.currency;
     }
@@ -158,9 +193,7 @@ export class MobilePaymentService {
     );
 
     if (body.paymentId) {
-      await this.paymentService.update(body.paymentId, {
-        paypalOrderId: order.orderId,
-      });
+      await this.setProviderReference(body.paymentId, { paypalOrderId: order.orderId });
     }
 
     return order;
@@ -174,12 +207,15 @@ export class MobilePaymentService {
       paypalOrderId?: string;
     },
   ): Promise<MobilePaymentRecord> {
-    await this.assertPaymentOwner(body.paymentId, userId);
+    await this.assertPayable(body.paymentId, userId);
 
-    const payment = await this.paymentService.update(body.paymentId, {
-      paymentIntentId: body.paymentIntentId,
-      paypalOrderId: body.paypalOrderId,
-    });
+    const refs: { stripePaymentIntentId?: string; paypalOrderId?: string } = {};
+    if (body.paymentIntentId !== undefined) refs.stripePaymentIntentId = body.paymentIntentId;
+    if (body.paypalOrderId !== undefined) refs.paypalOrderId = body.paypalOrderId;
+    if (Object.keys(refs).length > 0) {
+      await this.setProviderReference(body.paymentId, refs);
+    }
+    const payment = await this.paymentService.findOne(body.paymentId);
 
     return this.toMobilePayment(payment);
   }
@@ -211,7 +247,7 @@ export class MobilePaymentService {
     paymentId: string,
     paypalOrderId?: string,
   ): Promise<MobilePaymentRecord> {
-    const payment = await this.assertPaymentOwner(paymentId, userId);
+    const payment = await this.assertPayable(paymentId, userId);
 
     if (payment.status === 'COMPLETED') {
       return this.toMobilePayment(payment);

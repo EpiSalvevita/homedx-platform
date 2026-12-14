@@ -75,9 +75,12 @@ Push delivery is optional: without `FIREBASE_SERVICE_ACCOUNT_JSON`, the backend 
 File deletion with more than one backend instance. Each queued deletion records the instance that queued it (`HOMEDX_INSTANCE_ID`, default: the host name). A missing file (ENOENT) counts as deleted only on that instance, because another instance with its own local `uploads/` cannot tell "already deleted" from "not on my disk".
 
 - One shared uploads volume (recommended): mount the same volume at `/app/uploads` on every instance and set `UPLOADS_SHARED=true`. Any instance may then process any row.
+  `deploy/nas/docker-compose.yml` sets it. **The production compose from PR #49 must set `UPLOADS_SHARED=true` as well** (it mounts one uploads volume).
 - Separate local volumes: leave `UPLOADS_SHARED` unset and give every instance a **stable** `HOMEDX_INSTANCE_ID` (container host names change on redeploy). Only the queuing instance processes its rows.
 
 Failed deletions back off exponentially (1 minute doubling, at most 24 h). After 10 attempts, or for an invalid path, a row becomes `PARKED`, an `ALERT` error is logged, and it is never retried automatically. Check with `SELECT "id","objectPath","lastError" FROM "PendingFileDeletion" WHERE "status"='PARKED';`, delete the file by hand, then delete the row.
+
+Rows of another instance that are older than 24 h (for example after a host name change) raise one `ALERT ... of other instances` log per sweep with a count. The sweep still tries them: a file present locally is deleted, a missing one stays PENDING because this instance cannot tell "deleted" from "not on my disk".
 
 ## Flutter App Environment Variables
 

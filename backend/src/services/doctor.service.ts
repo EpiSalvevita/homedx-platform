@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from './prisma.service';
+import { withActiveUsers } from '../utils/user-lock';
 import { doctorMatchesTestType } from '../utils/test-specialization-mapping';
 
 export interface DoctorListItem {
@@ -138,29 +139,27 @@ export class DoctorService {
       slotMinutes?: number;
     }>,
   ) {
-    const profile = await this.prisma.doctorProfile.findUnique({
-      where: { userId },
-    });
-    if (!profile) {
-      throw new NotFoundException('Doctor profile not found');
-    }
-
-    await this.prisma.$transaction([
-      this.prisma.doctorAvailability.deleteMany({
-        where: { doctorId: profile.id },
-      }),
-      ...slots.map((slot) =>
-        this.prisma.doctorAvailability.create({
-          data: {
-            doctorId: profile.id,
+    // Under the doctor's user lock: a deleted doctor cannot re-create
+    // availability (deletion removes it and deactivates the profile).
+    const profile = await withActiveUsers(this.prisma, userId, async (tx) => {
+      const found = await tx.doctorProfile.findUnique({ where: { userId } });
+      if (!found) {
+        throw new NotFoundException('Doctor profile not found');
+      }
+      await tx.doctorAvailability.deleteMany({ where: { doctorId: found.id } });
+      if (slots.length > 0) {
+        await tx.doctorAvailability.createMany({
+          data: slots.map((slot) => ({
+            doctorId: found.id,
             dayOfWeek: slot.dayOfWeek,
             startTime: slot.startTime,
             endTime: slot.endTime,
             slotMinutes: slot.slotMinutes ?? 30,
-          },
-        }),
-      ),
-    ]);
+          })),
+        });
+      }
+      return found;
+    });
 
     return this.prisma.doctorAvailability.findMany({
       where: { doctorId: profile.id },

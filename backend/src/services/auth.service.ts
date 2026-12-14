@@ -116,13 +116,17 @@ export class AuthService {
     const { rawToken, tokenHash } = this.createSecretToken();
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
 
-    await this.prisma.user.update({
-      where: { id: user.id },
+    // Conditional: never write a token onto an account deleted meanwhile.
+    const stored = await this.prisma.user.updateMany({
+      where: { id: user.id, deletedAt: null },
       data: {
         passwordResetTokenHash: tokenHash,
         passwordResetExpiresAt: expiresAt,
       },
     });
+    if (stored.count !== 1) {
+      return { message };
+    }
 
     const sent = await this.emailService.sendPasswordResetEmail({
       to: user.email,
@@ -160,15 +164,19 @@ export class AuthService {
     }
 
     const hashedPassword = await bcrypt.hash(newPassword, 12);
-    await this.prisma.user.update({
-      where: { id: user.id },
+    // Conditional on the same token and a non-deleted account.
+    const reset = await this.prisma.user.updateMany({
+      where: { id: user.id, deletedAt: null, passwordResetTokenHash: tokenHash },
       data: {
         password: hashedPassword,
         passwordResetTokenHash: null,
         passwordResetExpiresAt: null,
-        tokenVersion: user.tokenVersion + 1,
+        tokenVersion: { increment: 1 },
       },
     });
+    if (reset.count !== 1) {
+      throw new BadRequestException(passwordResetInvalidMessage(lang));
+    }
 
     // A successful reset ends the delete-account re-auth lockout: failures
     // before this marker are no longer counted.
@@ -286,14 +294,17 @@ export class AuthService {
       throw new BadRequestException(emailVerificationInvalidMessage(lang));
     }
 
-    await this.prisma.user.update({
-      where: { id: user.id },
+    const verified = await this.prisma.user.updateMany({
+      where: { id: user.id, deletedAt: null },
       data: {
         emailVerified: true,
         emailVerificationTokenHash: null,
         emailVerificationExpiresAt: null,
       },
     });
+    if (verified.count !== 1) {
+      throw new BadRequestException(emailVerificationInvalidMessage(lang));
+    }
 
     return { message: emailVerificationSuccessMessage(lang) };
   }
@@ -309,13 +320,16 @@ export class AuthService {
     const { rawToken, tokenHash } = this.createSecretToken();
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
-    await this.prisma.user.update({
-      where: { id: user.id },
+    const storedToken = await this.prisma.user.updateMany({
+      where: { id: user.id, deletedAt: null },
       data: {
         emailVerificationTokenHash: tokenHash,
         emailVerificationExpiresAt: expiresAt,
       },
     });
+    if (storedToken.count !== 1) {
+      return { message };
+    }
 
     const sent = await this.emailService.sendVerificationEmail({
       to: user.email,
@@ -328,16 +342,5 @@ export class AuthService {
     }
 
     return { message };
-  }
-
-  async validateToken(token: string): Promise<any> {
-    try {
-      const payload = this.jwtService.verify(token, {
-        secret: getJwtSecret(),
-      });
-      return payload;
-    } catch {
-      return null;
-    }
   }
 }

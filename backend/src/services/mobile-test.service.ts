@@ -169,13 +169,28 @@ export class MobileTestService {
       throw new ForbiddenException('Agreement must be accepted');
     }
 
-    const updated = await this.prisma.rapidTest.update({
-      where: { id: rapidTestId },
-      data: {
-        agreementGiven: true,
-        status: test.status === 'PENDING' ? 'COMPLETED' : test.status,
-        completedAt: test.completedAt ?? new Date(),
-      },
+    // Under the user's lock, conditional on owner and a non-deleted account.
+    // The status transition itself is unchanged (PENDING -> COMPLETED).
+    const updated = await withActiveUsers(this.prisma, userId, async (tx) => {
+      const current = await tx.rapidTest.findUnique({
+        where: { id: rapidTestId },
+        select: { userId: true, status: true, completedAt: true },
+      });
+      if (!current || current.userId !== userId) {
+        throw new ForbiddenException('Rapid test not found');
+      }
+      const result = await tx.rapidTest.updateMany({
+        where: { id: rapidTestId, userId, user: { is: { deletedAt: null, status: 'ACTIVE' } } },
+        data: {
+          agreementGiven: true,
+          status: current.status === 'PENDING' ? 'COMPLETED' : current.status,
+          completedAt: current.completedAt ?? test.completedAt ?? new Date(),
+        },
+      });
+      if (result.count !== 1) {
+        throw new ForbiddenException('Rapid test not found');
+      }
+      return tx.rapidTest.findUniqueOrThrow({ where: { id: rapidTestId } });
     });
 
     return this.toSummary(updated);
