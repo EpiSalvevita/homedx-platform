@@ -95,3 +95,32 @@ void hdxLogError(
   }
   debugPrint(hdxErrorSummary(context, error, detailed: false));
 }
+
+/// Routes framework and uncaught async errors through [hdxLogError].
+///
+/// Debug builds keep the existing behaviour (the previous
+/// `FlutterError.onError`, normally `FlutterError.presentError`, and the
+/// engine's default unhandled-error report). Profile and release builds go
+/// through [hdxLogError], so outside the gate only the error type is printed
+/// (the default handlers would print the exception text, which can contain
+/// config paths or SDK data).
+void installHdxErrorHandlers({bool? isDebugMode}) {
+  final debug = isDebugMode ?? kDebugMode;
+  final previous = FlutterError.onError;
+  FlutterError.onError = (FlutterErrorDetails details) {
+    if (debug) {
+      previous?.call(details);
+      return;
+    }
+    hdxLogError(
+      'FlutterError',
+      details.exception,
+      details.stack ?? StackTrace.empty,
+    );
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    if (debug) return false; // engine default: report as before
+    hdxLogError('Uncaught error', error, stack);
+    return true;
+  };
+}
