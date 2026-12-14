@@ -41,8 +41,8 @@
 | Transitive `validator` | 13.15.35 (was 13.15.15) | Used by `class-validator`: DTO validation incl. Cube submission (2026-12-14, `npm audit fix`) |
 | Transitive `axios` | 1.22.0 (was 1.13.2) | PayPal SDK path via `@apimatic/axios-client-adapter`; `proxy-from-env` dropped, `https-proxy-agent` 5.0.1 / `agent-base` 6.0.2 now nested under axios; `follow-redirects` 1.16.3 (was 1.15.11), `form-data` 4.0.7 (was 4.0.5) |
 | Transitive `websocket-driver` / `websocket-extensions` | 0.8.3 / 0.3.0 (were 0.7.5 / 0.1.4) | Via `firebase-admin` (push notifications); critical advisory fix |
-| Transitive `fast-xml-parser` | 5.12.1 (was 5.9.3) | Via Google/AWS SDK chain; new dependency majors: `@nodable/entities` 3.1.0 (was 2.2.0), `is-unsafe` 2.0.3 (was 1.0.1), `xml-naming` 0.3.1 (was 0.1.0); patch/minor: `fast-xml-builder` 1.3.2, `strnum` 2.5.1, `path-expression-matcher` 1.6.2 |
-| Transitive `@grpc/grpc-js` / `protobufjs` / `@google-cloud/storage` / `@fastify/busboy` | 1.14.7 / 7.6.6 / 7.22.0 / 3.2.7 (were 1.14.4 / 7.6.4 / 7.21.0 / 3.2.0) | Firebase/Google Cloud client chain and multipart parsing (patch/minor, `npm audit fix`) |
+| Transitive `fast-xml-parser` | 5.12.1 (was 5.9.3) | Via `@google-cloud/storage` (firebase-admin); new dependency majors: `@nodable/entities` 3.1.0 (was 2.2.0), `is-unsafe` 2.0.3 (was 1.0.1), `xml-naming` 0.3.1 (was 0.1.0); patch/minor: `fast-xml-builder` 1.3.2 (was 1.2.0), `strnum` 2.5.1 (was 2.4.1), `path-expression-matcher` 1.6.2 (was 1.6.0) |
+| Transitive `@grpc/grpc-js` / `protobufjs` / `@google-cloud/storage` / `@fastify/busboy` | 1.14.7 / 7.6.6 / 7.22.0 / 3.2.7 (were 1.14.4 / 7.6.4 / 7.21.0 / 3.2.0) | Firebase/Google Cloud client chain (patch/minor, `npm audit fix`). `@fastify/busboy` comes only via `firebase-admin`; it is not on the API upload path (uploads use multer/busboy) |
 | `class-validator`, `class-transformer` | ^0.14.2 / ^0.5.1 | Input validation (incl. Cube/RapidTest DTOs) |
 | `cookie-parser` | ^1.4.7 | Auth cookie handling |
 | `reflect-metadata`, `rxjs`, `tslib` | — | Framework runtime deps |
