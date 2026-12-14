@@ -1,4 +1,12 @@
-import { IsEmail, IsIn, IsOptional, IsString, MinLength, ValidateIf } from 'class-validator';
+import {
+  IsEmail,
+  IsIn,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
 import { IsStrongPassword } from '../../auth/is-strong-password.decorator';
 import { PASSWORD_MIN_LENGTH } from '../../auth/password-policy';
 import { MEDICAL_SPECIALIZATIONS } from '../../utils/medical-specializations';
@@ -102,6 +110,14 @@ export class VerifyEmailDto extends LangBodyDto {
   @IsString()
   @MinLength(1)
   token: string;
+}
+
+export class DeleteAccountDto extends LangBodyDto {
+  /** Current password (re-authentication before an irreversible action). */
+  @IsString()
+  @MinLength(1)
+  @MaxLength(256)
+  password: string;
 }
 
 export class ResendVerificationEmailDto extends LangBodyDto {

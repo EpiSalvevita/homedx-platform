@@ -279,6 +279,23 @@ describe('Media upload endpoints (e2e)', () => {
     expect(stored('photos').length).toBe(before);
   });
 
+  it('deletes the replaced file when an ID photo is uploaded again', async () => {
+    fs.mkdirSync(path.join(tmpRoot, 'uploads', 'identification'), { recursive: true });
+    const oldName = 'identification_00000000-0000-4000-8000-000000000000.png';
+    fs.writeFileSync(path.join(tmpRoot, 'uploads', 'identification', oldName), PNG);
+    (mobileTestService.attachIdentificationPhoto as jest.Mock).mockResolvedValueOnce(
+      `identification/${oldName}`,
+    );
+    const res = await request(app.getHttpServer())
+      .post(`${API}/add-identification-photo`)
+      .field('type', 'front')
+      .field('rapidTestId', 'rt-1')
+      .attach('media', PNG, { filename: 'i.png', contentType: 'image/png' });
+    expect(res.body.success).toBe(true);
+    expect(stored('identification')).toContain(res.body.objectName);
+    expect(stored('identification')).not.toContain(oldName);
+  });
+
   it('removes the partial temp file when the client aborts mid-upload', async () => {
     await app.listen(0, '127.0.0.1');
     const { port } = app.getHttpServer().address() as AddressInfo;

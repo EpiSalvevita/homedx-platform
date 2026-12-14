@@ -60,7 +60,7 @@ export class AuthService {
 
   async validateUser(email: string, password: string): Promise<any> {
     const user = await this.prisma.user.findUnique({ where: { email } });
-    if (user && await bcrypt.compare(password, user.password)) {
+    if (user && !user.deletedAt && await bcrypt.compare(password, user.password)) {
       const { password, ...result } = user;
       return result;
     }
@@ -75,7 +75,8 @@ export class AuthService {
     const hashToCompare = user?.password ?? AuthService.DUMMY_PASSWORD_HASH;
     const passwordMatches = await bcrypt.compare(password, hashToCompare);
 
-    if (!user || !passwordMatches) {
+    // Deleted (anonymised) accounts can never sign in again.
+    if (!user || user.deletedAt || !passwordMatches) {
       throw new UnauthorizedException(loginInvalidCredentialsMessage(lang));
     }
 
@@ -107,7 +108,7 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({ where: { email } });
     const message = passwordResetSentMessage(lang);
 
-    if (!user) {
+    if (!user || user.deletedAt) {
       return { message };
     }
 
@@ -149,6 +150,7 @@ export class AuthService {
       where: {
         passwordResetTokenHash: tokenHash,
         passwordResetExpiresAt: { gt: new Date() },
+        deletedAt: null,
       },
     });
 
@@ -255,6 +257,7 @@ export class AuthService {
       where: {
         emailVerificationTokenHash: tokenHash,
         emailVerificationExpiresAt: { gt: new Date() },
+        deletedAt: null,
       },
     });
 
@@ -278,7 +281,7 @@ export class AuthService {
     const message = emailVerificationSentMessage(lang);
     const user = await this.prisma.user.findUnique({ where: { email } });
 
-    if (!user || user.emailVerified) {
+    if (!user || user.deletedAt || user.emailVerified) {
       return { message };
     }
 

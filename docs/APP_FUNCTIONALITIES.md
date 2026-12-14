@@ -8,10 +8,11 @@ Snapshot of what exists today in the backend vs the Flutter app, plus a short ba
 
 ### Authentication & user management
 
-- **Backend:** `login`, `register-account`, `verify-email`, `resend-verification-email`, `request-password-reset`, `reset-password`, `get-user-data`, `update-user-data`, `init-authentication` (web session probe), `unset-authentication` (clear auth cookie)
-- **App:** login/signup (patient + doctor) with confirmation + resend; `/verify-email` from the mail link; forgot/reset password; profile view/edit; global 401 → logout; web uses cookie + `init-authentication`
+- **Backend:** `login`, `register-account`, `verify-email`, `resend-verification-email`, `request-password-reset`, `reset-password`, `get-user-data`, `update-user-data`, `init-authentication` (web session probe), `unset-authentication` (clear auth cookie), `delete-account` (current password required, throttled 5/min; anonymises the account, see below)
+- **App:** login/signup (patient + doctor) with confirmation + resend; `/verify-email` from the mail link; forgot/reset password; profile view/edit; "Konto löschen" in the profile → `/profile/delete-account` (explains deleted vs retained data, password + confirmation, then logout → `/login`); global 401 → logout; web uses cookie + `init-authentication`
 - **Mail:** SMTP (`SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM`); links use `WEB_APP_URL` / `FRONTEND_URL`. Signup and password-reset send mail when SMTP is configured. Tokens are stored hashed.
-- **Gap:** account deletion, profile image upload; login is not gated on `emailVerified` (existing accounts are mostly unverified)
+- **Account deletion (anonymise):** one transaction overwrites profile PII (email → `deleted-<userId>@deleted.invalid`, unusable password hash), sets `User.deletedAt` and status `INACTIVE`, bumps `tokenVersion`, clears push token and reset/verification tokens, deletes notifications and all questionnaire submissions (the catalogue has free-text answers), clears appointment notes, cancels the patient's future appointments (doctor gets a notification without patient data), and writes a metadata-only `AuditLog` entry. After commit, ID photos, test videos and certificate PDFs are deleted from `uploads/`. RapidTest, Certificate (row), Payment and AuditLog rows are kept, linked to the anonymised user, for `ACCOUNT_RETENTION_YEARS` (TBD by legal/PRRC; nothing purges automatically yet). Doctors with upcoming appointments are refused ("contact support"). Login, password reset and email verification reject deleted users.
+- **Gap:** profile image upload; automatic purge after the retention period; login is not gated on `emailVerified` (existing accounts are mostly unverified)
 
 ### Rapid test & Cube flow
 

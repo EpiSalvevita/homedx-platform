@@ -33,6 +33,10 @@ model User {
   passwordResetExpiresAt   DateTime?
   emailVerificationTokenHash String?
   emailVerificationExpiresAt DateTime?
+  /// Set when the account was deleted in-app (GDPR Art. 17). The row is kept
+  /// anonymised so retained records (tests, certificates, payments, audit logs)
+  /// stay linked pseudonymously. See AccountDeletionService.
+  deletedAt     DateTime?
   auditLogs     AuditLog[]
   certificates  Certificate[]
   /// Reserved: License domain has no active API path (GraphQL-era leftover).

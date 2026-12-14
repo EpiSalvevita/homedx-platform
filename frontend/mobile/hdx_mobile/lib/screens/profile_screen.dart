@@ -455,6 +455,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  Widget _buildDeleteAccountButton() {
+    return Center(
+      child: TextButton.icon(
+        key: const Key('profileDeleteAccount'),
+        onPressed: _isSaving ? null : () => context.push('/profile/delete-account'),
+        icon: const Icon(Icons.delete_outline, color: AppTheme.textColorSecondary),
+        label: Text(
+          context.l10n.profileDeleteAccount,
+          style: FigmaUi.rubik(fontSize: 15, fontWeight: FontWeight.w500, color: AppTheme.textColorSecondary),
+        ),
+      ),
+    );
+  }
+
   Widget _buildMobileForm() {
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -472,6 +486,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _buildProfileFields(pairedRows: pairedRows, metrics: metrics),
             const SizedBox(height: 32),
             _buildSaveButton(),
+            const SizedBox(height: 24),
+            _buildDeleteAccountButton(),
             const SizedBox(height: 16),
           ],
         );
@@ -498,6 +514,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 _buildProfileFields(pairedRows: pairedRows, metrics: metrics),
                 const SizedBox(height: 32),
                 _buildSaveButton(),
+                const SizedBox(height: 24),
+                _buildDeleteAccountButton(),
               ],
             ),
           ),

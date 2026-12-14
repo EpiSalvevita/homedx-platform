@@ -3475,6 +3475,102 @@ abstract class AppLocalizations {
   /// In de, this message translates to:
   /// **'Zurück zur Liste'**
   String get questResumeBack;
+
+  /// No description provided for @profileDeleteAccount.
+  ///
+  /// In de, this message translates to:
+  /// **'Konto löschen'**
+  String get profileDeleteAccount;
+
+  /// No description provided for @deleteAccountTitle.
+  ///
+  /// In de, this message translates to:
+  /// **'Konto löschen'**
+  String get deleteAccountTitle;
+
+  /// No description provided for @deleteAccountIntro.
+  ///
+  /// In de, this message translates to:
+  /// **'Wenn Sie Ihr Konto löschen, können Sie sich danach nicht mehr anmelden. Dieser Schritt kann nicht rückgängig gemacht werden.'**
+  String get deleteAccountIntro;
+
+  /// No description provided for @deleteAccountDeletedHeading.
+  ///
+  /// In de, this message translates to:
+  /// **'Was gelöscht wird'**
+  String get deleteAccountDeletedHeading;
+
+  /// No description provided for @deleteAccountDeletedBody.
+  ///
+  /// In de, this message translates to:
+  /// **'Ihre Profildaten (Name, E-Mail-Adresse, Telefonnummer, Adresse, Geburtsdatum, Geschlecht), Ihre Benachrichtigungen und Fragebögen, hochgeladene Ausweisfotos und Testvideos sowie gespeicherte Zertifikat-PDFs. Bevorstehende Termine werden storniert.'**
+  String get deleteAccountDeletedBody;
+
+  /// No description provided for @deleteAccountRetainedHeading.
+  ///
+  /// In de, this message translates to:
+  /// **'Was aufbewahrt wird'**
+  String get deleteAccountRetainedHeading;
+
+  /// No description provided for @deleteAccountRetainedBody.
+  ///
+  /// In de, this message translates to:
+  /// **'Testergebnisse (einschließlich der Messdaten des Cube und der Fotos des Testgeräts), Zertifikatsdaten, Zahlungen und Protokolleinträge bleiben ohne Ihren Namen und Ihre Kontaktdaten (pseudonymisiert) gespeichert, solange Aufbewahrungspflichten dies erfordern.'**
+  String get deleteAccountRetainedBody;
+
+  /// No description provided for @deleteAccountPasswordLabel.
+  ///
+  /// In de, this message translates to:
+  /// **'Aktuelles Passwort'**
+  String get deleteAccountPasswordLabel;
+
+  /// No description provided for @deleteAccountPasswordRequired.
+  ///
+  /// In de, this message translates to:
+  /// **'Bitte geben Sie Ihr Passwort ein'**
+  String get deleteAccountPasswordRequired;
+
+  /// No description provided for @deleteAccountConfirmCheckbox.
+  ///
+  /// In de, this message translates to:
+  /// **'Ich habe verstanden, dass mein Konto endgültig gelöscht wird.'**
+  String get deleteAccountConfirmCheckbox;
+
+  /// No description provided for @deleteAccountConfirmRequired.
+  ///
+  /// In de, this message translates to:
+  /// **'Bitte bestätigen Sie die Löschung.'**
+  String get deleteAccountConfirmRequired;
+
+  /// No description provided for @deleteAccountSubmit.
+  ///
+  /// In de, this message translates to:
+  /// **'Konto endgültig löschen'**
+  String get deleteAccountSubmit;
+
+  /// No description provided for @deleteAccountDeleting.
+  ///
+  /// In de, this message translates to:
+  /// **'Wird gelöscht…'**
+  String get deleteAccountDeleting;
+
+  /// No description provided for @deleteAccountCancel.
+  ///
+  /// In de, this message translates to:
+  /// **'Abbrechen'**
+  String get deleteAccountCancel;
+
+  /// No description provided for @deleteAccountSuccess.
+  ///
+  /// In de, this message translates to:
+  /// **'Ihr Konto wurde gelöscht.'**
+  String get deleteAccountSuccess;
+
+  /// No description provided for @deleteAccountFailed.
+  ///
+  /// In de, this message translates to:
+  /// **'Das Konto konnte nicht gelöscht werden. Bitte versuchen Sie es erneut.'**
+  String get deleteAccountFailed;
 }
 
 class _AppLocalizationsDelegate

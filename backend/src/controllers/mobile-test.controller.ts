@@ -221,11 +221,18 @@ export class MobileTestController {
           error: uploadResult.validation || 'Failed to upload file',
         };
       }
+      let previous: unknown;
       try {
-        await attach(userId, body.rapidTestId, uploadResult.objectName);
+        previous = await attach(userId, body.rapidTestId, uploadResult.objectName);
       } catch (attachError) {
         await this.fileUploadService.deleteStored(folder, uploadResult.objectName);
         throw attachError;
+      }
+      // A re-upload replaces the reference; delete the replaced file so no
+      // unreferenced personal media stays on disk (it could not be found again,
+      // e.g. on account deletion).
+      if (typeof previous === 'string' && previous !== `${folder}/${uploadResult.objectName}`) {
+        await this.fileUploadService.deleteStoredPaths([previous], [folder]);
       }
       return { success: true, objectName: uploadResult.objectName };
     } catch (error) {

@@ -853,5 +853,21 @@
   "questResumePromptTitle": "Saved draft found",
   "questResumePromptBody": "Do you want to continue your saved draft? It is only loaded once you confirm.",
   "questResumeConfirm": "Continue draft",
-  "questResumeBack": "Back to the list"
+  "questResumeBack": "Back to the list",
+  "profileDeleteAccount": "Delete account",
+  "deleteAccountTitle": "Delete account",
+  "deleteAccountIntro": "If you delete your account, you can no longer sign in afterwards. This step cannot be undone.",
+  "deleteAccountDeletedHeading": "What is deleted",
+  "deleteAccountDeletedBody": "Your profile data (name, email address, phone number, address, date of birth, gender), your notifications and questionnaires, uploaded ID photos and test videos, and stored certificate PDFs. Upcoming appointments are cancelled.",
+  "deleteAccountRetainedHeading": "What is retained",
+  "deleteAccountRetainedBody": "Test results (including the Cube measurement data and photos of the test device), certificate records, payments and log entries stay stored without your name and contact details (pseudonymised) for as long as retention obligations require.",
+  "deleteAccountPasswordLabel": "Current password",
+  "deleteAccountPasswordRequired": "Please enter your password",
+  "deleteAccountConfirmCheckbox": "I understand that my account will be deleted permanently.",
+  "deleteAccountConfirmRequired": "Please confirm the deletion.",
+  "deleteAccountSubmit": "Delete account permanently",
+  "deleteAccountDeleting": "Deleting…",
+  "deleteAccountCancel": "Cancel",
+  "deleteAccountSuccess": "Your account has been deleted.",
+  "deleteAccountFailed": "The account could not be deleted. Please try again."
 }

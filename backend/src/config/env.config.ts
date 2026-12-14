@@ -83,3 +83,18 @@ export function getSmtpConfig(): SmtpConfig | null {
 export function isProductionEnv(): boolean {
   return process.env.NODE_ENV === 'production';
 }
+
+/**
+ * Retention period (years) for pseudonymised records of deleted accounts
+ * (test results, certificates, payments, audit logs). TO BE CONFIRMED BY
+ * LEGAL/PRRC. Informational only: nothing purges automatically yet. Returns
+ * null when unset or not a positive integer.
+ */
+export function getAccountRetentionYears(): number | null {
+  const raw = process.env.ACCOUNT_RETENTION_YEARS?.trim();
+  if (!raw || !/^\d+$/.test(raw)) {
+    return null;
+  }
+  const years = Number.parseInt(raw, 10);
+  return years > 0 ? years : null;
+}

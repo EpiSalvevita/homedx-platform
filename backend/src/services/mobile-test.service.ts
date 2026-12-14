@@ -68,20 +68,27 @@ export class MobileTestService {
     return `${subdirectory}/${objectName}`;
   }
 
-  async attachPhoto(userId: string, rapidTestId: string, objectName: string) {
-    await this.assertTestOwner(rapidTestId, userId);
-    return this.prisma.rapidTest.update({
+  /**
+   * The attach methods return the previously stored "<folder>/<objectName>"
+   * (or null) so the caller can delete the replaced file instead of leaving an
+   * unreferenced personal media file on disk.
+   */
+  async attachPhoto(userId: string, rapidTestId: string, objectName: string): Promise<string | null> {
+    const test = await this.assertTestOwner(rapidTestId, userId);
+    await this.prisma.rapidTest.update({
       where: { id: rapidTestId },
       data: { photoUrl: this.mediaPath('photos', objectName) },
     });
+    return test.photoUrl;
   }
 
-  async attachVideo(userId: string, rapidTestId: string, objectName: string) {
-    await this.assertTestOwner(rapidTestId, userId);
-    return this.prisma.rapidTest.update({
+  async attachVideo(userId: string, rapidTestId: string, objectName: string): Promise<string | null> {
+    const test = await this.assertTestOwner(rapidTestId, userId);
+    await this.prisma.rapidTest.update({
       where: { id: rapidTestId },
       data: { videoUrl: this.mediaPath('videos', objectName) },
     });
+    return test.videoUrl;
   }
 
   async attachIdentificationPhoto(
@@ -89,17 +96,16 @@ export class MobileTestService {
     rapidTestId: string,
     objectName: string,
     type: string,
-  ) {
-    await this.assertTestOwner(rapidTestId, userId);
+  ): Promise<string | null> {
+    const test = await this.assertTestOwner(rapidTestId, userId);
     const path = this.mediaPath('identification', objectName);
-    const data =
-      type === 'back' || type === 'identityCard2'
-        ? { identityCard2Url: path }
-        : { identityCard1Url: path };
-    return this.prisma.rapidTest.update({
+    const isBack = type === 'back' || type === 'identityCard2';
+    const data = isBack ? { identityCard2Url: path } : { identityCard1Url: path };
+    await this.prisma.rapidTest.update({
       where: { id: rapidTestId },
       data,
     });
+    return isBack ? test.identityCard2Url : test.identityCard1Url;
   }
 
   async finalizeSubmission(

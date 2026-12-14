@@ -1874,4 +1874,59 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get questResumeBack => 'Zurück zur Liste';
+
+  @override
+  String get profileDeleteAccount => 'Konto löschen';
+
+  @override
+  String get deleteAccountTitle => 'Konto löschen';
+
+  @override
+  String get deleteAccountIntro =>
+      'Wenn Sie Ihr Konto löschen, können Sie sich danach nicht mehr anmelden. Dieser Schritt kann nicht rückgängig gemacht werden.';
+
+  @override
+  String get deleteAccountDeletedHeading => 'Was gelöscht wird';
+
+  @override
+  String get deleteAccountDeletedBody =>
+      'Ihre Profildaten (Name, E-Mail-Adresse, Telefonnummer, Adresse, Geburtsdatum, Geschlecht), Ihre Benachrichtigungen und Fragebögen, hochgeladene Ausweisfotos und Testvideos sowie gespeicherte Zertifikat-PDFs. Bevorstehende Termine werden storniert.';
+
+  @override
+  String get deleteAccountRetainedHeading => 'Was aufbewahrt wird';
+
+  @override
+  String get deleteAccountRetainedBody =>
+      'Testergebnisse (einschließlich der Messdaten des Cube und der Fotos des Testgeräts), Zertifikatsdaten, Zahlungen und Protokolleinträge bleiben ohne Ihren Namen und Ihre Kontaktdaten (pseudonymisiert) gespeichert, solange Aufbewahrungspflichten dies erfordern.';
+
+  @override
+  String get deleteAccountPasswordLabel => 'Aktuelles Passwort';
+
+  @override
+  String get deleteAccountPasswordRequired =>
+      'Bitte geben Sie Ihr Passwort ein';
+
+  @override
+  String get deleteAccountConfirmCheckbox =>
+      'Ich habe verstanden, dass mein Konto endgültig gelöscht wird.';
+
+  @override
+  String get deleteAccountConfirmRequired =>
+      'Bitte bestätigen Sie die Löschung.';
+
+  @override
+  String get deleteAccountSubmit => 'Konto endgültig löschen';
+
+  @override
+  String get deleteAccountDeleting => 'Wird gelöscht…';
+
+  @override
+  String get deleteAccountCancel => 'Abbrechen';
+
+  @override
+  String get deleteAccountSuccess => 'Ihr Konto wurde gelöscht.';
+
+  @override
+  String get deleteAccountFailed =>
+      'Das Konto konnte nicht gelöscht werden. Bitte versuchen Sie es erneut.';
 }

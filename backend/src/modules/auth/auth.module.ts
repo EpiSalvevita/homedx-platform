@@ -4,6 +4,7 @@ import { PassportModule } from '@nestjs/passport';
 import { AuthService } from '../../services/auth.service';
 import { EmailService } from '../../services/email.service';
 import { UserService } from '../../services/user.service';
+import { AccountDeletionService } from '../../services/account-deletion.service';
 import { JwtStrategy } from '../../auth/jwt.strategy';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { RolesGuard } from '../../auth/roles.guard';
@@ -20,7 +21,7 @@ import { getJwtSecret } from '../../config/env.config';
     }),
   ],
   controllers: [MobileAuthController],
-  providers: [AuthService, EmailService, UserService, JwtStrategy, JwtAuthGuard, RolesGuard],
+  providers: [AuthService, AccountDeletionService, EmailService, UserService, JwtStrategy, JwtAuthGuard, RolesGuard],
   exports: [AuthService, EmailService, UserService, JwtModule, PassportModule, JwtStrategy, JwtAuthGuard, RolesGuard],
 })
 export class AuthModule {}

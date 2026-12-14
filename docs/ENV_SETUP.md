@@ -56,6 +56,10 @@ APP_URL=http://localhost:4000
 
 # Optional: push notifications (FCM)
 # FIREBASE_SERVICE_ACCOUNT_JSON={"type":"service_account",...}
+
+# Account deletion: retention period in years for pseudonymised records of deleted
+# accounts (tests, certificates, payments, audit logs). To be confirmed by legal/PRRC.
+# ACCOUNT_RETENTION_YEARS=
 ```
 
 `JWT_SECRET` is **required** — the server refuses to start without it.
@@ -63,6 +67,8 @@ APP_URL=http://localhost:4000
 Without `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS`, the backend still starts but **does not send** signup or password-reset mail (it logs that SMTP is missing). After changing SMTP vars in Docker, recreate the container so `env_file` reloads (`docker compose up -d --force-recreate backend`).
 
 Push delivery is optional: without `FIREBASE_SERVICE_ACCOUNT_JSON`, the backend stores in-app notifications and logs push skips.
+
+`ACCOUNT_RETENTION_YEARS` is a placeholder until legal/PRRC confirm the retention period for records of deleted accounts. It is only recorded in the deletion audit entry; nothing is purged automatically yet.
 
 ## Flutter App Environment Variables
 
