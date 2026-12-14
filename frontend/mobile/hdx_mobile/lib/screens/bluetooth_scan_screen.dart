@@ -377,7 +377,7 @@ class _BluetoothScanScreenState extends State<BluetoothScanScreen> {
             .turnOnBluetooth();
 
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24.0),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -417,7 +417,7 @@ class _BluetoothScanScreenState extends State<BluetoothScanScreen> {
 
   Widget _buildErrorView() {
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24.0),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -471,7 +471,7 @@ class _BluetoothScanScreenState extends State<BluetoothScanScreen> {
 
   Widget _buildEmptyView() {
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24.0),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,

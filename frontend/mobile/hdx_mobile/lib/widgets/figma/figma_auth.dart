@@ -10,7 +10,14 @@ class LoginHeroBanner extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
-        final heroHeight = (width * 0.85).clamp(280.0, 412.0);
+        var heroHeight = (width * 0.85).clamp(280.0, 412.0);
+        // Landscape (tablets only; phones are portrait-locked): keep the hero
+        // to ~40% of the screen height so the form starts above the fold.
+        if (MediaQuery.orientationOf(context) == Orientation.landscape) {
+          final maxHero =
+              (MediaQuery.sizeOf(context).height * 0.4).clamp(280.0, 412.0);
+          if (heroHeight > maxHero) heroHeight = maxHero;
+        }
 
         return ClipRRect(
           borderRadius: const BorderRadius.only(

@@ -71,12 +71,17 @@ class CubeResultData {
   final String resultClass;
   final int validity;
 
+  /// UID of the Cube measurement this row belongs to (SDK `ResultData.measureLink`).
+  /// Used to verify results match the selected measurement; never sent to the API.
+  final String? measureLink;
+
   CubeResultData({
     required this.name,
     required this.value,
     required this.unit,
     required this.resultClass,
     required this.validity,
+    this.measureLink,
   });
 
   factory CubeResultData.fromJson(Map<String, dynamic> json) {
@@ -86,6 +91,7 @@ class CubeResultData {
       unit: json['unit'] ?? '',
       resultClass: json['class'] ?? '',
       validity: _toInt(json['validity']),
+      measureLink: json['measureLink']?.toString(),
     );
   }
 
@@ -328,6 +334,7 @@ class CubeService {
               unit: rm['unit']?.toString() ?? '',
               resultClass: rm['class']?.toString() ?? '',
               validity: CubeResultData._toInt(rm['validity']),
+              measureLink: rm['measureLink']?.toString(),
             );
           }).toList();
           for (var i = 0; i < results.length && i < 8; i++) {
@@ -437,8 +444,13 @@ class CubeService {
     return ok ?? false;
   }
 
-  Future<List<CubeMeasurementInfo>> getMeasurements() async {
-    final raw = await _invokeCube<List<dynamic>>('getMeasurements');
+  /// With [requireLoaded], Android throws if the SDK list has not loaded yet
+  /// (instead of returning an empty list).
+  Future<List<CubeMeasurementInfo>> getMeasurements({bool requireLoaded = false}) async {
+    final raw = await _invokeCube<List<dynamic>>(
+      'getMeasurements',
+      requireLoaded ? const {'requireLoaded': true} : null,
+    );
     if (raw == null) return [];
     return raw.map((item) {
       final m = Map<String, dynamic>.from(item as Map);
@@ -453,9 +465,49 @@ class CubeService {
     }).toList();
   }
 
-  Future<bool> selectMeasurement(int index) async {
-    final ok = await _invokeCube<bool>('selectMeasurement', {'index': index});
+  /// Selects a measurement on the SDK. With [uid] the bridge looks it up by
+  /// UID (stable while the device DB read is still adding rows); [index] is
+  /// the fallback for older callers.
+  Future<bool> selectMeasurement(int index, {String? uid}) async {
+    final ok = await _invokeCube<bool>('selectMeasurement', {
+      'index': index,
+      'uid': ?uid,
+    });
     return ok ?? false;
+  }
+
+  /// Parses the Android Cube device timestamp (`DeviceDateTime.toString()`,
+  /// `YYYY-MM-DD HH:MM:SS`) as local time; the SDK syncs the Cube clock to
+  /// phone local time (`checkUpdateDateTime`). Anything else returns null.
+  /// Returns null for anything else, so callers fail closed.
+  @visibleForTesting
+  static DateTime? parseDeviceDateTime(String raw) {
+    final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$')
+        .firstMatch(raw.trim());
+    if (m == null) return null;
+    final p = [for (var i = 1; i <= 6; i++) int.parse(m.group(i)!)];
+    if (p[1] < 1 || p[1] > 12 || p[2] < 1 || p[2] > 31 || p[3] > 23 || p[4] > 59 || p[5] > 59) {
+      return null;
+    }
+    return DateTime(p[0], p[1], p[2], p[3], p[4], p[5]);
+  }
+
+  /// Tolerance for the Cube clock vs the phone clock.
+  static const Duration freshMeasurementSkew = Duration(minutes: 2);
+
+  /// True when [m] was recorded during this evaluation: its device timestamp
+  /// is not earlier than [evalStartedAt] (minus clock skew) and not in the
+  /// future (plus skew). Unparseable timestamps are never fresh.
+  @visibleForTesting
+  static bool isFreshMeasurement(
+    CubeMeasurementInfo m,
+    DateTime evalStartedAt,
+    DateTime now,
+  ) {
+    final t = parseDeviceDateTime(m.dateTime);
+    if (t == null) return false;
+    return !t.isBefore(evalStartedAt.subtract(freshMeasurementSkew)) &&
+        !t.isAfter(now.add(freshMeasurementSkew));
   }
 
   Future<List<CubeResultData>> getResults() async {
@@ -469,6 +521,7 @@ class CubeService {
         unit: m['unit']?.toString() ?? '',
         resultClass: m['class']?.toString() ?? '',
         validity: CubeResultData._toInt(m['validity']),
+        measureLink: m['measureLink']?.toString(),
       );
     }).toList();
   }
@@ -641,8 +694,23 @@ class CubeService {
     };
 
     try {
+      // 1b. Snapshot the measurements the SDK already knows. Its local
+      // database persists across sessions and is not ordered, so the new
+      // measurement is identified as a UID that is not in this snapshot.
+      // If the snapshot fails, knownUids stays null ("unknown"): then only a
+      // single fresh measurement can be selected, never "the only one listed".
+      Set<String>? knownUids;
+      try {
+        knownUids = (await getMeasurements(requireLoaded: true)).map((m) => m.uid).toSet();
+      } catch (e) {
+        ft('PHASE-1b snapshot failed: $e');
+      }
+      ft('PHASE-1b snapshot knownUids=${knownUids?.length ?? 'unknown'}');
+
       // 2. Start evaluation on the Cube device
       ft('PHASE-2 startEvaluation…');
+      // Lower bound for identifying the new measurement by its device timestamp.
+      final evalStartedAt = DateTime.now();
       final evalOk = await startEvaluation(
         useTimer: useTimer,
         configAssetName: configAssetName,
@@ -688,58 +756,95 @@ class CubeService {
       }
       ft('PHASE-3 OK proceeding to read device DB');
 
-      // 4. Read measurements from device database
+      // 4. Read measurements from device database.
+      //
+      // The SDK only supports a FULL read of every measurement stored on the
+      // device, and only sends IM_MEASURE_COUNT once that read has finished
+      // (Cube SDK manual 4.5; DeviceInterface.finishReadMeasureData). On a Cube
+      // with many stored records that takes longer than our timeout, although
+      // the new measurement arrives almost immediately. So we proceed as soon
+      // as the new measurement is unambiguous (exactly one record whose device
+      // timestamp falls inside this evaluation, stable over two polls), and
+      // otherwise keep the original behaviour of waiting for the full read.
       emitStep(CubeMeasureStep.readingResults, 'Messdaten werden geladen...');
       dbReadCompleter = Completer<bool>();
       ft('PHASE-4 readDeviceDatabase…');
       await readDeviceDatabase();
-      final dbReadOk = await dbReadCompleter.future.timeout(
-        const Duration(seconds: 20),
-        onTimeout: () {
-          ft('PHASE-4 TIMEOUT waiting IM_MEASURE_COUNT / dbReadCompleter');
-          return false;
-        },
+      final pick = await _waitForNewMeasurementOrFullRead(
+        dbReadDone: dbReadCompleter.future,
+        allowEarlyPick: _dartIdentifiesMeasurement,
+        knownUids: knownUids,
+        evalStartedAt: evalStartedAt,
+        timeout: const Duration(seconds: 20),
       );
-      if (!dbReadOk) {
-        ft('PHASE-4 failed dbReadOk=false lastSdkError=$lastSdkError');
+      if (pick.failed) {
+        ft('PHASE-4 failed (timeout or dbReadOk=false) lastSdkError=$lastSdkError');
         return CubeTestResult(
           success: false,
           error: lastSdkError ?? 'Auslesen der Messdaten hat zu lange gedauert',
         );
       }
-      ft('PHASE-4 OK polling getMeasurements expectedIndex=$measurementDoneIndex');
-      final measurements = await _waitForMeasurements(
-        expectedIndex: measurementDoneIndex,
-        flowWatch: flowWatch,
-      );
-      ft(
-        'PHASE-4 measurements count=${measurements.length} '
-        '${measurements.map((m) => '[#${m.index} ${m.cfgName} ser=${m.deviceSerial}]').join(' ')}',
-      );
-      if (measurements.isEmpty) {
-        ft('PHASE-4 ABORT empty measurements list');
-        return CubeTestResult(
-          success: false,
-          error: lastSdkError ?? 'Keine Messdaten auf dem Gerät gefunden',
-        );
-      }
 
-      // 5. Select the measurement announced by SDK, fallback to most recent.
-      CubeMeasurementInfo selected = measurements.last;
-      if (measurementDoneIndex != null) {
-        for (final m in measurements) {
-          if (m.index == measurementDoneIndex) {
-            selected = m;
-            break;
-          }
+      final CubeMeasurementInfo selected;
+      final bool selectedEarly = pick.freshMeasurement != null;
+      if (selectedEarly) {
+        selected = pick.freshMeasurement!;
+        ft('PHASE-4 OK new measurement identified before full DB read (fresh timestamp)');
+      } else {
+        ft('PHASE-4 OK full DB read; polling getMeasurements for a new UID');
+        final measurements = await _waitForMeasurements(
+          knownUids: knownUids,
+          flowWatch: flowWatch,
+        );
+        ft(
+          'PHASE-4 measurements count=${measurements.length} '
+          '${measurements.map((m) => '[#${m.index} ${m.cfgName} ser=${m.deviceSerial}]').join(' ')}',
+        );
+        if (measurements.isEmpty) {
+          ft('PHASE-4 ABORT empty measurements list');
+          return CubeTestResult(
+            success: false,
+            error: lastSdkError ?? 'Keine Messdaten auf dem Gerät gefunden',
+          );
         }
+
+        // 5. Select the new measurement.
+        // iOS: unchanged. The bridge pins the run's measurement itself
+        // (CubeBridgeCore "wrong-measurement guard"), reports its index in
+        // IM_MEASUREMENT_DONE and rejects selecting any other row.
+        // Android: IM_MEASUREMENT_DONE always carries 0 and the SDK list is
+        // unordered, so neither an index nor "last" is reliable; select the
+        // one UID that is new since the snapshot, and fail closed otherwise.
+        final CubeMeasurementInfo? identified;
+        if (_dartIdentifiesMeasurement) {
+          identified = identifyNewMeasurement(measurements, knownUids, evalStartedAt, DateTime.now());
+        } else {
+          var byIndex = measurements.last;
+          if (measurementDoneIndex != null) {
+            for (final m in measurements) {
+              if (m.index == measurementDoneIndex) {
+                byIndex = m;
+                break;
+              }
+            }
+          }
+          identified = byIndex;
+        }
+        if (identified == null) {
+          ft('PHASE-5 ABORT new measurement not identifiable (known=${knownUids?.length ?? 'unknown'} listed=${measurements.length})');
+          return CubeTestResult(
+            success: false,
+            error: 'Messung konnte nicht ausgewählt werden',
+          );
+        }
+        selected = identified;
       }
       ft(
-        'PHASE-5 selectMeasurement index=${selected.index} uid=${selected.uid} serial=${selected.deviceSerial}',
+        'PHASE-5 selectMeasurement index=${selected.index} uid=${selected.uid} serial=${selected.deviceSerial} early=$selectedEarly',
       );
 
       emitStep(CubeMeasureStep.readingResults, 'Ergebnisse werden geladen...');
-      final selectedOk = await selectMeasurement(selected.index);
+      final selectedOk = await selectMeasurement(selected.index, uid: selected.uid);
       if (!selectedOk) {
         ft('PHASE-5 FAILED selectMeasurement');
         return CubeTestResult(
@@ -757,6 +862,20 @@ class CubeService {
         return CubeTestResult(
           success: false,
           error: lastSdkError ?? 'Keine Ergebnisse für diese Messung verfügbar',
+        );
+      }
+      // Fail closed unless every row belongs to the selected measurement. On
+      // the early path the link is required (rows must be attributable while
+      // the SDK is still reading other, older measurements).
+      final foreignRows = results.where((r) =>
+          (r.measureLink == null || r.measureLink!.isEmpty)
+              ? selectedEarly
+              : r.measureLink != selected.uid);
+      if (foreignRows.isNotEmpty) {
+        ft('PHASE-6 ABORT ${foreignRows.length} result row(s) not linked to the selected measurement');
+        return CubeTestResult(
+          success: false,
+          error: 'Keine Ergebnisse für diese Messung verfügbar',
         );
       }
 
@@ -844,8 +963,58 @@ class CubeService {
     return 'INCONCLUSIVE';
   }
 
+  /// Waits until either the full device DB read reports done/failed, or the
+  /// newly recorded measurement can be identified unambiguously: exactly one
+  /// record that was not in [knownUids] before the evaluation, has a fresh
+  /// device timestamp ([isFreshMeasurement]) and the same UID on two
+  /// consecutive polls. Anything ambiguous keeps waiting.
+  /// Android: Dart identifies the run's measurement (UID snapshot, freshness,
+  /// `measureLink`). iOS: the native bridge does (see CubeBridgeCore).
+  static bool get _dartIdentifiesMeasurement =>
+      defaultTargetPlatform != TargetPlatform.iOS;
+
+  Future<_MeasurementPick> _waitForNewMeasurementOrFullRead({
+    required Future<bool> dbReadDone,
+    required bool allowEarlyPick,
+    required Set<String>? knownUids,
+    required DateTime evalStartedAt,
+    required Duration timeout,
+    Duration pollInterval = const Duration(milliseconds: 300),
+  }) async {
+    bool? dbReadOk;
+    unawaited(dbReadDone.then((ok) => dbReadOk = ok, onError: (_) => dbReadOk = false));
+    final deadline = DateTime.now().add(timeout);
+    String? previousFreshUid;
+    while (DateTime.now().isBefore(deadline)) {
+      if (dbReadOk == true) return const _MeasurementPick.fullRead();
+      if (dbReadOk == false) return const _MeasurementPick.failed();
+      if (allowEarlyPick) {
+        final now = DateTime.now();
+        final fresh = (await getMeasurements())
+            .where((m) =>
+                m.uid.isNotEmpty &&
+                !(knownUids?.contains(m.uid) ?? false) &&
+                isFreshMeasurement(m, evalStartedAt, now))
+            .toList();
+        if (fresh.length == 1) {
+          if (fresh.single.uid == previousFreshUid) {
+            return _MeasurementPick.fresh(fresh.single);
+          }
+          previousFreshUid = fresh.single.uid;
+        } else {
+          previousFreshUid = null;
+        }
+      }
+      await Future<void>.delayed(pollInterval);
+    }
+    if (dbReadOk == true) return const _MeasurementPick.fullRead();
+    return const _MeasurementPick.failed();
+  }
+
+  /// After the full read: polls until a measurement that is not in
+  /// [knownUids] is listed (or [timeout]); returns the last list seen.
   Future<List<CubeMeasurementInfo>> _waitForMeasurements({
-    int? expectedIndex,
+    required Set<String>? knownUids,
     Duration timeout = const Duration(seconds: 20),
     Duration pollInterval = const Duration(milliseconds: 300),
     Stopwatch? flowWatch,
@@ -860,20 +1029,42 @@ class CubeService {
           (poll == 1 || poll % 6 == 0 || latest.isNotEmpty)) {
         final ms = flowWatch?.elapsedMilliseconds;
         _cubeTracePoll(
-          '+${ms ?? '?'}ms getMeasurements poll#$poll n=${latest.length} '
-          'expectedIdx=$expectedIndex '
-          '${latest.map((m) => '[${m.index}:${m.cfgName}]').take(4).join(' ')}',
+          '+${ms ?? '?'}ms getMeasurements poll#$poll n=${latest.length} known=${knownUids?.length ?? '?'}',
         );
       }
-      if (latest.isNotEmpty) {
-        if (expectedIndex == null) return latest;
-        for (final m in latest) {
-          if (m.index == expectedIndex) return latest;
-        }
+      if (latest.any((m) => m.uid.isNotEmpty && !(knownUids?.contains(m.uid) ?? false))) {
+        return latest;
       }
       await Future.delayed(pollInterval);
     }
     return latest;
+  }
+
+  /// Picks the measurement recorded by this evaluation from [listed], or
+  /// returns null when that is not unambiguous (callers fail closed):
+  /// exactly one UID not in [knownUids]; if several are new (e.g. the local
+  /// list was empty before) or [knownUids] is unknown (null), exactly one of
+  /// the candidates must be fresh.
+  @visibleForTesting
+  static CubeMeasurementInfo? identifyNewMeasurement(
+    List<CubeMeasurementInfo> listed,
+    Set<String>? knownUids,
+    DateTime evalStartedAt,
+    DateTime now,
+  ) {
+    final newOnes = listed
+        .where((m) => m.uid.isNotEmpty && !(knownUids?.contains(m.uid) ?? false))
+        .toList();
+    if (knownUids != null && newOnes.length == 1) {
+      // A full read can import Cube-stored records the phone never saw, so a
+      // single new UID with a readable timestamp must also be fresh.
+      final only = newOnes.single;
+      final readable = parseDeviceDateTime(only.dateTime) != null;
+      return !readable || isFreshMeasurement(only, evalStartedAt, now) ? only : null;
+    }
+    if (newOnes.isEmpty) return null;
+    final fresh = newOnes.where((m) => isFreshMeasurement(m, evalStartedAt, now)).toList();
+    return fresh.length == 1 ? fresh.single : null;
   }
 
   Future<List<CubeResultData>> _waitForResults({
@@ -883,6 +1074,7 @@ class CubeService {
   }) async {
     final deadline = DateTime.now().add(timeout);
     List<CubeResultData> latest = [];
+    List<CubeResultData>? previous;
     var poll = 0;
     while (DateTime.now().isBefore(deadline)) {
       poll++;
@@ -894,9 +1086,42 @@ class CubeService {
           '+${ms ?? '?'}ms getResults poll#$poll n=${latest.length}',
         );
       }
-      if (latest.isNotEmpty) return latest;
+      // Rows are written one by one while the SDK stores a measurement; only
+      // accept a non-empty set that is unchanged on two consecutive polls.
+      if (latest.isNotEmpty && previous != null && _sameResultRows(previous, latest)) {
+        return latest;
+      }
+      previous = latest.isNotEmpty ? latest : null;
       await Future.delayed(pollInterval);
     }
-    return latest;
+    // Never stable within the timeout: fail closed (caller reports no results).
+    return const <CubeResultData>[];
   }
+
+  static bool _sameResultRows(List<CubeResultData> a, List<CubeResultData> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final x = a[i], y = b[i];
+      if (x.name != y.name ||
+          x.value != y.value ||
+          x.unit != y.unit ||
+          x.resultClass != y.resultClass ||
+          x.validity != y.validity ||
+          x.measureLink != y.measureLink) {
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
+/// Outcome of [CubeService._waitForNewMeasurementOrFullRead].
+class _MeasurementPick {
+  /// Set when the new measurement was identified before the full read ended.
+  final CubeMeasurementInfo? freshMeasurement;
+  final bool failed;
+
+  const _MeasurementPick.fullRead() : freshMeasurement = null, failed = false;
+  const _MeasurementPick.failed() : freshMeasurement = null, failed = true;
+  const _MeasurementPick.fresh(CubeMeasurementInfo m) : freshMeasurement = m, failed = false;
 }

@@ -42,25 +42,31 @@ class OrderSuccessScreen extends StatelessWidget {
                   borderRadius: BorderRadius.circular(16),
                   boxShadow: AppTheme.neumorphicRaised,
                 ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      width: 88,
-                      height: 88,
-                      decoration: BoxDecoration(color: AppTheme.successColor.withValues(alpha: 0.25), shape: BoxShape.circle),
-                      child: const Icon(Icons.check_circle_outline, size: 52, color: AppTheme.textColor),
+                // Scrolls if the text does not fit (tablet landscape, large
+                // font scale); centred otherwise.
+                child: Center(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 88,
+                          height: 88,
+                          decoration: BoxDecoration(color: AppTheme.successColor.withValues(alpha: 0.25), shape: BoxShape.circle),
+                          child: const Icon(Icons.check_circle_outline, size: 52, color: AppTheme.textColor),
+                        ),
+                        const SizedBox(height: 24),
+                        Text(headingText, textAlign: TextAlign.center, style: FigmaUi.rubik(fontSize: 24, fontWeight: FontWeight.w500, color: AppTheme.textColor)),
+                        const SizedBox(height: 12),
+                        Text(subtitleText, textAlign: TextAlign.center, style: FigmaUi.rubik(fontSize: 16, fontWeight: FontWeight.w300, color: AppTheme.textColorSecondary, height: 1.4)),
+                        const SizedBox(height: 24),
+                        Text(
+                          context.l10n.orderTotal(amount.toStringAsFixed(2), currency),
+                          style: FigmaUi.rubik(fontSize: 18, fontWeight: FontWeight.w500, color: AppTheme.textColor),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 24),
-                    Text(headingText, textAlign: TextAlign.center, style: FigmaUi.rubik(fontSize: 24, fontWeight: FontWeight.w500, color: AppTheme.textColor)),
-                    const SizedBox(height: 12),
-                    Text(subtitleText, textAlign: TextAlign.center, style: FigmaUi.rubik(fontSize: 16, fontWeight: FontWeight.w300, color: AppTheme.textColorSecondary, height: 1.4)),
-                    const SizedBox(height: 24),
-                    Text(
-                      context.l10n.orderTotal(amount.toStringAsFixed(2), currency),
-                      style: FigmaUi.rubik(fontSize: 18, fontWeight: FontWeight.w500, color: AppTheme.textColor),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),

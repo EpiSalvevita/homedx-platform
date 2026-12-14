@@ -67,6 +67,48 @@ android {
     }
 }
 
+// NAS / remote-demo builds: allow cleartext HTTP to the listed LAN hosts (opt-in, any build type).
+// Set HDX_LAN_CLEARTEXT_HOSTS=192.168.178.88[,salvenas.fritz.box] (deploy/nas/build-artifacts.sh does this).
+// Unset (store/normal builds): src/main/res/xml/network_security_config.xml applies unchanged.
+val hdxLanCleartextHosts = (System.getenv("HDX_LAN_CLEARTEXT_HOSTS") ?: "")
+    .split(",").map { it.trim() }.filter { it.isNotEmpty() }
+if (hdxLanCleartextHosts.isNotEmpty()) {
+    // Private LAN targets only: RFC1918 IPv4 or *.fritz.box. Never a public host.
+    val privateIp = Regex("^(10\\.\\d{1,3}|192\\.168|172\\.(1[6-9]|2\\d|3[01]))(\\.\\d{1,3}){2}$")
+    val fritzName = Regex("^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.fritz\\.box$")
+    val bad = hdxLanCleartextHosts.filterNot { privateIp.matches(it) || fritzName.matches(it) }
+    require(bad.isEmpty()) {
+        "HDX_LAN_CLEARTEXT_HOSTS allows only RFC1918 IPv4 or *.fritz.box hosts, got: ${bad.joinToString()}"
+    }
+    val nscResDir = layout.buildDirectory.dir("generated/hdx_nsc/res").get().asFile
+    val nscFile = File(nscResDir, "xml/network_security_config.xml")
+    nscFile.parentFile.mkdirs()
+    val lanDomains = hdxLanCleartextHosts.joinToString("\n") {
+        "        <domain includeSubdomains=\"false\">$it</domain>"
+    }
+    nscFile.writeText(
+        """<?xml version="1.0" encoding="utf-8"?>
+<!-- GENERATED from HDX_LAN_CLEARTEXT_HOSTS (android/app/build.gradle.kts). Do not edit. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">localhost</domain>
+        <domain includeSubdomains="true">10.0.2.2</domain>
+        <domain includeSubdomains="true">127.0.0.1</domain>
+$lanDomains
+    </domain-config>
+</network-security-config>
+"""
+    )
+    // Build-type source sets override src/main resources, so no duplicate-resource clash.
+    listOf("debug", "profile", "release").forEach { android.sourceSets.getByName(it).res.srcDir(nscResDir) }
+    logger.warn("HDX: WARNING — not a store build. Cleartext allowed for LAN hosts: ${hdxLanCleartextHosts.joinToString()}")
+}
+
 flutter {
     source = "../.."
 }

@@ -8,6 +8,7 @@ import '../services/auth_service.dart';
 import '../utils/app_assets.dart';
 import '../widgets/auth_ui.dart';
 import '../widgets/figma_ui.dart';
+import '../widgets/responsive_layout.dart';
 
 /// Opens from the signup confirmation email and activates the account.
 class VerifyEmailScreen extends StatefulWidget {
@@ -239,9 +240,12 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
 
     return Scaffold(
       backgroundColor: AppTheme.background,
-      body: SafeArea(
-        top: false,
-        child: SingleChildScrollView(child: _buildContent(context, isWideWeb: false)),
+      // Tablets: same centred 800dp column as FigmaScreen; no-op on phones.
+      body: NativeContentWidth(
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(child: _buildContent(context, isWideWeb: false)),
+        ),
       ),
     );
   }

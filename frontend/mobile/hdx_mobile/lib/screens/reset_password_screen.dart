@@ -9,6 +9,7 @@ import '../utils/app_assets.dart';
 import '../utils/password_validation.dart';
 import '../widgets/auth_ui.dart';
 import '../widgets/figma_ui.dart';
+import '../widgets/responsive_layout.dart';
 
 class ResetPasswordScreen extends StatefulWidget {
   final String? token;
@@ -309,13 +310,16 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
 
     return Scaffold(
       backgroundColor: AppTheme.background,
-      body: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          child: Form(
-            key: _formKey,
-            autovalidateMode: _autovalidate ? AutovalidateMode.onUserInteraction : AutovalidateMode.disabled,
-            child: _buildForm(context, isWideWeb: false),
+      // Tablets: same centred 800dp column as FigmaScreen; no-op on phones.
+      body: NativeContentWidth(
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            child: Form(
+              key: _formKey,
+              autovalidateMode: _autovalidate ? AutovalidateMode.onUserInteraction : AutovalidateMode.disabled,
+              child: _buildForm(context, isWideWeb: false),
+            ),
           ),
         ),
       ),

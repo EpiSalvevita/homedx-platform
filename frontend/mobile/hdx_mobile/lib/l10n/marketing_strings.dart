@@ -11,14 +11,14 @@ class MarketingStrings {
 
   String get navHome => isGerman ? 'App' : 'App';
   String get navSignIn => isGerman ? 'Anmelden' : 'Sign in';
-  String get navAbout => isGerman ? 'Über HomeDX' : 'About HomeDX';
+  String get navAbout => isGerman ? 'Über RheumaCheck' : 'About RheumaCheck';
 
   String get heroTitle =>
       isGerman ? 'Gesundheit beginnt\nbei Ihnen zu Hause' : 'Health starts\nat home';
 
   String get heroSubtitle => isGerman
-      ? 'HomeDX verbindet Schnelltests mit dem Cube-Gerät, Online-Termine und sichere Video-Konsultationen — für Patienten und Ärzte.'
-      : 'HomeDX connects rapid tests with the Cube device, online appointments, and secure video consultations — for patients and doctors.';
+      ? 'RheumaCheck verbindet Schnelltests mit dem Cube-Gerät, Online-Termine und sichere Video-Konsultationen — für Patienten und Ärzte.'
+      : 'RheumaCheck connects rapid tests with the Cube device, online appointments, and secure video consultations — for patients and doctors.';
 
   String get patientsTitle => isGerman ? 'Für Patienten' : 'For patients';
 
@@ -52,8 +52,8 @@ class MarketingStrings {
       : 'We believe modern diagnostics should be accessible, understandable, and personal.';
 
   String get storyBody => isGerman
-      ? 'HomeDX wurde gegründet, um die Lücke zwischen Schnelltests zu Hause und professioneller medizinischer Betreuung zu schließen. Mit dem Cube-Gerät erhalten Patienten zuverlässige Ergebnisse in Minuten — und können direkt im Anschluss einen Arzttermin buchen und per Video beraten werden. Für Ärzte bietet HomeDX ein webbasiertes Portal zur Terminverwaltung und sicheren Videokommunikation.'
-      : 'HomeDX was founded to bridge the gap between at-home rapid testing and professional medical care. With the Cube device, patients get reliable results in minutes — and can book a doctor appointment and receive video consultation right away. For doctors, HomeDX offers a web-based portal for appointment management and secure video communication.';
+      ? 'RheumaCheck wurde gegründet, um die Lücke zwischen Schnelltests zu Hause und professioneller medizinischer Betreuung zu schließen. Mit dem Cube-Gerät erhalten Patienten zuverlässige Ergebnisse in Minuten — und können direkt im Anschluss einen Arzttermin buchen und per Video beraten werden. Für Ärzte bietet RheumaCheck ein webbasiertes Portal zur Terminverwaltung und sicheren Videokommunikation.'
+      : 'RheumaCheck was founded to bridge the gap between at-home rapid testing and professional medical care. With the Cube device, patients get reliable results in minutes — and can book a doctor appointment and receive video consultation right away. For doctors, RheumaCheck offers a web-based portal for appointment management and secure video communication.';
 
   String get imageComingSoon => isGerman ? 'Bild folgt in Kürze' : 'Image coming soon';
 
@@ -66,8 +66,8 @@ class MarketingStrings {
   String get productCubeTitle => isGerman ? 'Cube Schnelltests' : 'Cube rapid tests';
 
   String get productCubeBody => isGerman
-      ? 'Schnelle, zuverlässige Diagnostik mit dem HomeDX Cube — per Bluetooth verbunden und direkt in der App ausgewertet.'
-      : 'Fast, reliable diagnostics with the HomeDX Cube — connected via Bluetooth and evaluated directly in the app.';
+      ? 'Schnelle, zuverlässige Diagnostik mit dem RheumaCheck Cube — per Bluetooth verbunden und direkt in der App ausgewertet.'
+      : 'Fast, reliable diagnostics with the RheumaCheck Cube — connected via Bluetooth and evaluated directly in the app.';
 
   String get productAppointmentTitle =>
       isGerman ? 'Termin buchen' : 'Book appointments';
@@ -125,7 +125,7 @@ class MarketingStrings {
   String get doctorsCta => isGerman ? 'Arzt-Login' : 'Doctor login';
 
   String get footerCtaTitle =>
-      isGerman ? 'Bereit für HomeDX?' : 'Ready for HomeDX?';
+      isGerman ? 'Bereit für RheumaCheck?' : 'Ready for RheumaCheck?';
 
   String get footerCtaBody => isGerman
       ? 'Registrieren Sie sich und starten Sie mit Gesundheitstests und Online-Versorgung.'
@@ -147,8 +147,8 @@ class MarketingStrings {
   String get heroHeadline =>
       isGerman ? 'Gesundheitstests\nund Online-Versorgung' : 'Health tests\nand online care';
   String get heroLead => isGerman
-      ? 'HomeDX verbindet Schnelltests mit Cube, Arztterminen und Video-Konsultationen — für Patienten und Ärzte.'
-      : 'HomeDX connects rapid tests with Cube, doctor appointments and video consultations — for patients and doctors.';
+      ? 'RheumaCheck verbindet Schnelltests mit Cube, Arztterminen und Video-Konsultationen — für Patienten und Ärzte.'
+      : 'RheumaCheck connects rapid tests with Cube, doctor appointments and video consultations — for patients and doctors.';
   String get startNow => isGerman ? 'Jetzt starten' : 'Get started';
   String get doctorDashboardTitle => 'Dashboard';
   String get doctorDashboardBody => isGerman

@@ -300,7 +300,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get apptConsultationType => 'Consultation type';
 
   @override
-  String get apptVideoViaHomeDx => 'Video call via HomeDX';
+  String get apptVideoViaHomeDx => 'Video call via RheumaCheck';
 
   @override
   String get apptAvailable => 'Available appointments';
@@ -1629,7 +1629,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get certPdfDownloadHint =>
-      'Open the HomeDX app on your smartphone to share this document as a PDF.';
+      'Open the RheumaCheck app on your smartphone to share this document as a PDF.';
 
   @override
   String certPdfSaved(String path) {
@@ -1665,11 +1665,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get questHubIntroDoctor =>
-      'As part of RheumaCheck, these questionnaires collect structured information from the perspective of the rheumatology network and on how well the approach can be implemented in practice. Your answers support the accompanying research and the further development of HomeDX. They do not replace a diagnosis and do not provide treatment recommendations.';
+      'As part of RheumaCheck, these questionnaires collect structured information from the perspective of the rheumatology network and on how well the approach can be implemented in practice. Your answers support the accompanying research and the further development of RheumaCheck. They do not replace a diagnosis and do not provide treatment recommendations.';
 
   @override
   String get questHubIntroPatient =>
-      'As part of RheumaCheck, these questionnaires help us record your details before the test and your feedback after use in a structured way. This helps us improve HomeDX and better understand care. The questionnaires do not replace a medical diagnosis.';
+      'As part of RheumaCheck, these questionnaires help us record your details before the test and your feedback after use in a structured way. This helps us improve RheumaCheck and better understand care. The questionnaires do not replace a medical diagnosis.';
 
   @override
   String get questBadgeBeforeTest => 'Before the test';

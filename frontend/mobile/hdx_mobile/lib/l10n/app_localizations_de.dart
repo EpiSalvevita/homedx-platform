@@ -303,7 +303,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get apptConsultationType => 'Beratungstyp';
 
   @override
-  String get apptVideoViaHomeDx => 'Videoanruf über HomeDX';
+  String get apptVideoViaHomeDx => 'Videoanruf über RheumaCheck';
 
   @override
   String get apptAvailable => 'Verfügbare Termine';
@@ -1647,7 +1647,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get certPdfDownloadHint =>
-      'Öffnen Sie die HomeDX-App auf Ihrem Smartphone, um dieses Dokument als PDF zu teilen.';
+      'Öffnen Sie die RheumaCheck-App auf Ihrem Smartphone, um dieses Dokument als PDF zu teilen.';
 
   @override
   String certPdfSaved(String path) {
@@ -1683,11 +1683,11 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get questHubIntroDoctor =>
-      'Im Rahmen von RheumaCheck erfassen diese Fragebögen strukturierte Angaben aus Sicht des Rheumanetzwerks und zur Implementierbarkeit in der Praxis. Ihre Antworten unterstützen die Begleitforschung und die Weiterentwicklung von HomeDX — sie ersetzen keine Diagnose und geben keine Behandlungsempfehlungen.';
+      'Im Rahmen von RheumaCheck erfassen diese Fragebögen strukturierte Angaben aus Sicht des Rheumanetzwerks und zur Implementierbarkeit in der Praxis. Ihre Antworten unterstützen die Begleitforschung und die Weiterentwicklung von RheumaCheck — sie ersetzen keine Diagnose und geben keine Behandlungsempfehlungen.';
 
   @override
   String get questHubIntroPatient =>
-      'Im Rahmen von RheumaCheck helfen diese Fragebögen, Ihre Angaben vor dem Test und Ihr Feedback nach der Nutzung strukturiert zu erfassen. So können wir HomeDX verbessern und die Versorgung besser verstehen. Die Fragebögen ersetzen keine ärztliche Diagnose.';
+      'Im Rahmen von RheumaCheck helfen diese Fragebögen, Ihre Angaben vor dem Test und Ihr Feedback nach der Nutzung strukturiert zu erfassen. So können wir RheumaCheck verbessern und die Versorgung besser verstehen. Die Fragebögen ersetzen keine ärztliche Diagnose.';
 
   @override
   String get questBadgeBeforeTest => 'Vor dem Test';

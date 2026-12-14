@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Release: deny cleartext by default. Debug builds override via debug manifest. -->
+<!-- Deny cleartext by default (debug too: on Android 7+ this file overrides usesCleartextTraffic).
+     Physical device over USB: adb reverse + API_BASE_URL=http://127.0.0.1:4000.
+     NAS / WireGuard demo build: HDX_LAN_CLEARTEXT_HOSTS swaps in a generated copy at build time
+     (see android/app/build.gradle.kts and docs/NAS_DEPLOY.md). -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>

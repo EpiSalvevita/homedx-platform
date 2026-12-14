@@ -44,7 +44,7 @@ class _CreditCardPaymentScreenState extends State<CreditCardPaymentScreen> {
       await stripe.Stripe.instance.initPaymentSheet(
         paymentSheetParameters: stripe.SetupPaymentSheetParameters(
           paymentIntentClientSecret: clientSecret,
-          merchantDisplayName: 'HomeDX',
+          merchantDisplayName: 'RheumaCheck',
         ),
       );
 

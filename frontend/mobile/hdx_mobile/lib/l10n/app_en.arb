@@ -132,7 +132,7 @@
     }
   },
   "apptConsultationType": "Consultation type",
-  "apptVideoViaHomeDx": "Video call via HomeDX",
+  "apptVideoViaHomeDx": "Video call via RheumaCheck",
   "apptAvailable": "Available appointments",
   "apptNoSlots": "No appointments available",
   "apptNoSlotsRetry": "Please try again later.",
@@ -730,7 +730,7 @@
   "certLoading": "Loading…",
   "certNotFound": "Document not found",
   "certPdfDownload": "PDF download",
-  "certPdfDownloadHint": "Open the HomeDX app on your smartphone to share this document as a PDF.",
+  "certPdfDownloadHint": "Open the RheumaCheck app on your smartphone to share this document as a PDF.",
   "certPdfSaved": "PDF saved: {path}",
   "@certPdfSaved": {
     "placeholders": {
@@ -754,8 +754,8 @@
   "questLoadError": "Questionnaires could not be loaded",
   "questEmpty": "No questionnaires available",
   "questEmptyMessage": "Questionnaires will appear here once they are unlocked.",
-  "questHubIntroDoctor": "As part of RheumaCheck, these questionnaires collect structured information from the perspective of the rheumatology network and on how well the approach can be implemented in practice. Your answers support the accompanying research and the further development of HomeDX. They do not replace a diagnosis and do not provide treatment recommendations.",
-  "questHubIntroPatient": "As part of RheumaCheck, these questionnaires help us record your details before the test and your feedback after use in a structured way. This helps us improve HomeDX and better understand care. The questionnaires do not replace a medical diagnosis.",
+  "questHubIntroDoctor": "As part of RheumaCheck, these questionnaires collect structured information from the perspective of the rheumatology network and on how well the approach can be implemented in practice. Your answers support the accompanying research and the further development of RheumaCheck. They do not replace a diagnosis and do not provide treatment recommendations.",
+  "questHubIntroPatient": "As part of RheumaCheck, these questionnaires help us record your details before the test and your feedback after use in a structured way. This helps us improve RheumaCheck and better understand care. The questionnaires do not replace a medical diagnosis.",
   "questBadgeBeforeTest": "Before the test",
   "questBadgeNetwork": "Rheumatology network",
   "questBadgeAfterUse": "After use",

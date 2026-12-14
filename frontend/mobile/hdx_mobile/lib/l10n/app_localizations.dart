@@ -641,7 +641,7 @@ abstract class AppLocalizations {
   /// No description provided for @apptVideoViaHomeDx.
   ///
   /// In de, this message translates to:
-  /// **'Videoanruf über HomeDX'**
+  /// **'Videoanruf über RheumaCheck'**
   String get apptVideoViaHomeDx;
 
   /// No description provided for @apptAvailable.
@@ -3089,7 +3089,7 @@ abstract class AppLocalizations {
   /// No description provided for @certPdfDownloadHint.
   ///
   /// In de, this message translates to:
-  /// **'Öffnen Sie die HomeDX-App auf Ihrem Smartphone, um dieses Dokument als PDF zu teilen.'**
+  /// **'Öffnen Sie die RheumaCheck-App auf Ihrem Smartphone, um dieses Dokument als PDF zu teilen.'**
   String get certPdfDownloadHint;
 
   /// No description provided for @certPdfSaved.
@@ -3149,13 +3149,13 @@ abstract class AppLocalizations {
   /// No description provided for @questHubIntroDoctor.
   ///
   /// In de, this message translates to:
-  /// **'Im Rahmen von RheumaCheck erfassen diese Fragebögen strukturierte Angaben aus Sicht des Rheumanetzwerks und zur Implementierbarkeit in der Praxis. Ihre Antworten unterstützen die Begleitforschung und die Weiterentwicklung von HomeDX — sie ersetzen keine Diagnose und geben keine Behandlungsempfehlungen.'**
+  /// **'Im Rahmen von RheumaCheck erfassen diese Fragebögen strukturierte Angaben aus Sicht des Rheumanetzwerks und zur Implementierbarkeit in der Praxis. Ihre Antworten unterstützen die Begleitforschung und die Weiterentwicklung von RheumaCheck — sie ersetzen keine Diagnose und geben keine Behandlungsempfehlungen.'**
   String get questHubIntroDoctor;
 
   /// No description provided for @questHubIntroPatient.
   ///
   /// In de, this message translates to:
-  /// **'Im Rahmen von RheumaCheck helfen diese Fragebögen, Ihre Angaben vor dem Test und Ihr Feedback nach der Nutzung strukturiert zu erfassen. So können wir HomeDX verbessern und die Versorgung besser verstehen. Die Fragebögen ersetzen keine ärztliche Diagnose.'**
+  /// **'Im Rahmen von RheumaCheck helfen diese Fragebögen, Ihre Angaben vor dem Test und Ihr Feedback nach der Nutzung strukturiert zu erfassen. So können wir RheumaCheck verbessern und die Versorgung besser verstehen. Die Fragebögen ersetzen keine ärztliche Diagnose.'**
   String get questHubIntroPatient;
 
   /// No description provided for @questBadgeBeforeTest.

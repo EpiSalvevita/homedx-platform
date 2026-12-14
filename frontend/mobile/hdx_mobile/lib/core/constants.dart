@@ -41,7 +41,7 @@ class AppConstants {
   static const String keyUserRole = 'user_role';
 
   // App Configuration
-  static const String appName = 'HomeDX';
+  static const String appName = 'RheumaCheck';
   // Keep in sync with the `version:` field in pubspec.yaml (marketing
   // version only, no build number — see CHANGELOG.md for release notes).
   static const String appVersion = '1.1.1';
