@@ -168,8 +168,6 @@ class _PaymentCard extends StatelessWidget {
     }
   }
 
-
-
   static String _formatDate(String? iso) {
     if (iso == null || iso.isEmpty) return '';
     final dt = DateTime.tryParse(iso);

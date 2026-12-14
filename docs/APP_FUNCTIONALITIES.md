@@ -39,7 +39,7 @@ Snapshot of what exists today in the backend vs the Flutter app, plus a short ba
 
 ### Payments
 
-- **Backend:** `get-product-list`, `get-payment-amount`, `create-payment`, `get-payment`, `list-payments`, Stripe intent/confirm, PayPal create/capture, `update-payment`, `refund-payment` (ADMIN); webhooks `/webhooks/stripe`, `/webhooks/paypal` (incl. refund events)
+- **Backend:** `get-product-list`, `get-payment-amount`, `create-payment`, `get-payment`, `list-payments`, Stripe intent/confirm, PayPal create/capture, `update-payment`, `refund-payment` and `reconcile-refund` (ADMIN); webhooks `/webhooks/stripe`, `/webhooks/paypal` (incl. refund events)
 - **Catalogue:** `Product` table, prices in `backend/src/config/product-catalogue.ts` (`npm run seed:products`). `create-payment` prices carts and the rapid-test fee server-side; client prices are ignored
 - **Refunds:** full or partial, idempotent, never above the captured amount; statuses `PARTIALLY_REFUNDED` / `REFUNDED` derived from `Refund` rows and converged by webhooks
 - **App:** shop loads the catalogue from the backend (loading/error/retry states); checkout via `PaymentService` (Stripe SDK, PayPal WebView); payment history and detail show refunded / partially refunded and the refunded amount

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import Stripe from 'stripe';
+import { describeProviderError } from '../utils/provider-error.util';
 
 @Injectable()
 export class StripeService {
@@ -55,7 +56,7 @@ export class StripeService {
         paymentIntentId: paymentIntent.id,
       };
     } catch (error) {
-      console.error('Stripe payment intent creation error:', error);
+      console.error(`Stripe payment intent creation error: ${describeProviderError(error)}`);
       throw new Error(`Failed to create payment intent: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }
@@ -115,6 +116,14 @@ export class StripeService {
       },
       { idempotencyKey: params.idempotencyKey },
     );
+  }
+
+  /** Current state of a refund (reconciliation, webhook re-fetch). */
+  async retrieveRefund(refundId: string): Promise<Stripe.Refund> {
+    if (!this.stripe) {
+      throw new Error('Stripe is not configured.');
+    }
+    return await this.stripe.refunds.retrieve(refundId);
   }
 
   /** All refunds of a PaymentIntent (used to converge on charge.refunded). */

@@ -34,6 +34,9 @@ export interface ServerPricing {
   lineItems: ResolvedLineItem[];
 }
 
+/** Only these metadata keys are exposed by get-product-list. */
+const PUBLIC_METADATA_KEYS = ['packSize', 'testType', 'bluetooth', 'battery'];
+
 /** Upper bound per line; protects against absurd totals from a tampered client. */
 const MAX_QUANTITY_PER_LINE = 100;
 
@@ -116,6 +119,15 @@ export class ProductService {
     return fee;
   }
 
+  private static publicMetadata(raw: unknown): Record<string, unknown> | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const source = raw as Record<string, unknown>;
+    const picked = Object.fromEntries(
+      PUBLIC_METADATA_KEYS.filter((k) => k in source).map((k) => [k, source[k]]),
+    );
+    return Object.keys(picked).length ? picked : null;
+  }
+
   private toMobileProduct(p: Product): MobileProduct {
     return {
       id: p.id,
@@ -129,10 +141,7 @@ export class ProductService {
       category: p.category,
       imageUrl: p.imageUrl ?? '',
       testTypeId: p.testTypeId,
-      metadata:
-        p.metadata && typeof p.metadata === 'object' && !Array.isArray(p.metadata)
-          ? (p.metadata as Record<string, unknown>)
-          : null,
+      metadata: ProductService.publicMetadata(p.metadata),
     };
   }
 }

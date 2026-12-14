@@ -14,14 +14,15 @@ Base path: `/gg-homedx-json/gg-api/v1`
 
 - **Server computes charge amount** — clients cannot set arbitrary prices. `create-payment` prices the cart from the `Product` table; only `productId` (Product id or sku) and `quantity` are read from each item. Client-sent `name` / `unitPrice` are ignored, and a top-level `amount` is rejected by validation. Unknown, inactive or unlisted products fail the request (no fallback price).
 - **Only the server marks payments `COMPLETED`, `PARTIALLY_REFUNDED` or `REFUNDED`** — via Stripe webhook / `confirm-stripe-payment`, PayPal `capture-paypal-order` / verified webhook, or an admin `refund-payment`. Refund status is always recomputed from `Refund` rows, so a late `payment_intent.succeeded` cannot reset a refunded payment.
-- **`update-payment` does not accept `status`** — only links provider IDs before capture.
+- **Provider ids are server-set.** `stripePaymentIntentId` / `paypalOrderId` are written only by `create-stripe-payment-intent` / `create-paypal-order` (payment must be `PENDING`), are unique per payment, and are frozen once the payment is settled. `update-payment` never writes them.
+- **Completion is verified against the payment.** Stripe (confirm and webhook): `intent.metadata.paymentId` must be the payment id, `amount_received` must equal the amount in cents, currency must match. PayPal (capture and webhook): only the server-stored order is captured; the captured amount, currency and (when present) `custom_id` must match. A mismatch leaves the payment `PENDING` with `failureReason` `PROVIDER_<reason>`.
 
 ## Shop catalogue
 
 Products live in the `Product` table (`sku` unique, `priceCents`, `currency`, `active`, `listedInShop`, `sortOrder`, `type`, `category`, optional `testTypeId`, `metadata`).
 
 - Source of truth for prices: `backend/src/config/product-catalogue.ts`. Apply with `cd backend && npm run seed:products` (idempotent upsert by sku).
-- The migration `20261214120000_add_products_and_refunds` inserts the same rows once, so a fresh `prisma migrate deploy` can take payments before the seed runs.
+- The migration `20261214120300_add_products_and_refunds` inserts the same rows once, so a fresh `prisma migrate deploy` can take payments before the seed runs.
 - `rapid-test-fee` (24.99 EUR, list price 29.99) is charged when `create-payment` has no items and backs `get-payment-amount`. It is `listedInShop: false`, so it is not in `get-product-list` and cannot be put in a cart. If it is missing or inactive, payments without items fail with `PRICE_NOT_CONFIGURED` (fail closed).
 - To change a price: edit the catalogue file, run the seed. Never in the app.
 
@@ -60,9 +61,9 @@ STRIPE_PUBLISHABLE_KEY=pk_test_...
 **Flow:**
 
 1. App calls `POST create-payment`
-2. App calls `POST create-paypal-order` with `paymentId`, optional `returnUrl` / `cancelUrl`
+2. App calls `POST create-paypal-order` with `paymentId`, optional `returnUrl` / `cancelUrl` (without `paymentId` the server creates a rapid-test-fee payment and returns its `paymentId`; orders are never unbound)
 3. User completes checkout in PayPal WebView
-4. App calls `POST capture-paypal-order` with `paymentId` (server captures funds)
+4. App calls `POST capture-paypal-order` with `paymentId` (server captures the stored order and checks the amount)
 5. PayPal webhook (`CHECKOUT.ORDER.APPROVED`) can also complete after signature verification
 
 **Setup:**
@@ -161,7 +162,7 @@ Payment records returned by `get-payment` / `list-payments` include `refundedAmo
 }
 ```
 
-### Update payment (metadata only)
+### Update payment (legacy, read-only)
 
 `POST /gg-homedx-json/gg-api/v1/update-payment`
 
@@ -172,6 +173,8 @@ Payment records returned by `get-payment` / `list-payments` include `refundedAmo
   "paypalOrderId": "optional"
 }
 ```
+
+Provider ids are server-managed. A value that differs from the stored one returns `PROVIDER_ID_SERVER_MANAGED`; nothing is written.
 
 ### Refund payment (ADMIN only)
 
@@ -189,12 +192,19 @@ Payment records returned by `get-payment` / `list-payments` include `refundedAmo
 - Omit `amountCents` for a full refund of the remaining amount.
 - Allowed only for `COMPLETED` / `PARTIALLY_REFUNDED` payments paid by card (Stripe) or PayPal.
 - The amount never exceeds captured minus already pending/succeeded refunds (`REFUND_EXCEEDS_CAPTURED`). Requests for one payment are serialised with a row lock.
-- `idempotencyKey` is required (8-128 chars, `[A-Za-z0-9_:.-]`). The same key returns the same refund with `replayed: true` and no second provider call; reusing it for another payment or amount returns `IDEMPOTENCY_KEY_REUSED`. The provider call also carries an idempotency key (Stripe `Idempotency-Key`, PayPal `PayPal-Request-Id`).
-- Stripe: `refunds.create` on the PaymentIntent. PayPal: `refundCapturedPayment` on the capture (capture id stored at capture time in `Payment.paypalCaptureId`; looked up from the order for older payments).
-- A provider error marks the refund `FAILED` and returns `REFUND_PROVIDER_FAILED`; the payment is unchanged.
+- `idempotencyKey` is required (8-128 chars, `[A-Za-z0-9_.-]`; `:` is reserved for webhook-created keys). The same key with the same request (`paymentId` and `amountCents`, or "full") returns the same refund with `replayed: true` and no second provider call; any other reuse returns `IDEMPOTENCY_KEY_REUSED`. Replaying a failed refund returns `REFUND_FAILED`. The provider call also carries an idempotency key (Stripe `Idempotency-Key`, PayPal `PayPal-Request-Id`).
+- The provider comes from the server-stored id that completed the payment (`transactionId` = intent id or order id), not `payment.method`.
+- Stripe: `refunds.create` on the PaymentIntent with `metadata.refundId`. PayPal: `refundCapturedPayment` on the capture with `custom_id` / `invoice_id` = Refund id (capture id stored at capture time in `Payment.paypalCaptureId`; looked up from the order for older payments).
+- A definitive provider rejection (4xx) marks the refund `FAILED` and returns `REFUND_PROVIDER_FAILED`. An ambiguous error (timeout, 5xx, network) keeps it `PENDING` and still reserving its amount, and returns `REFUND_PENDING_RECONCILIATION`.
 - A provider `pending` state leaves the refund `PENDING` until the webhook converges it.
 - `AuditLog` gets metadata only (refund id, amount, currency, provider, status). The reason text is stored on the `Refund` row and never logged.
 - Response: `{ success, refund: { id, amountCents, status, provider, … }, payment: { id, status, refundedAmountCents, … }, replayed }`.
+
+### Reconcile refund (ADMIN only)
+
+`POST /gg-homedx-json/gg-api/v1/reconcile-refund` with `{ "refundId": "..." }`
+
+Re-reads the refund from the provider and applies it. Stripe: by refund id, else by `metadata.refundId` among the intent's refunds (a `PENDING` refund not found after 15 minutes becomes `FAILED`). PayPal: by refund id, else the refund call is repeated with the same `PayPal-Request-Id` (PayPal returns the original refund if it exists).
 
 ## Webhooks (backend)
 
@@ -215,7 +225,7 @@ Handled events:
 | PayPal | `CHECKOUT.ORDER.APPROVED` | Captures and marks `COMPLETED` |
 | PayPal | `PAYMENT.CAPTURE.REFUNDED` | Upserts the `Refund` (by PayPal refund id, capture id from the `up` link), recomputes the payment |
 
-All refund handlers are idempotent: replays converge on one `Refund` row per provider refund id, and a late `pending` event never moves a finished refund backwards. Subscribe the Stripe endpoint to the refund events and the PayPal webhook to `PAYMENT.CAPTURE.REFUNDED`.
+All refund handlers are idempotent: replays converge on one `Refund` row per provider refund id. Transitions run under the payment row lock: a late `pending` never overwrites a finished refund, and a webhook cannot move `FAILED` to `SUCCEEDED` without the server re-fetching the refund from the provider. Our own refunds are matched by Stripe `metadata.refundId` or PayPal `custom_id`; PayPal refunds of payments captured before `paypalCaptureId` existed are matched via capture -> order. Refunds in another currency than the payment are ignored. Subscribe the Stripe endpoint to the refund events and the PayPal webhook to `PAYMENT.CAPTURE.REFUNDED`.
 
 ## Testing
 

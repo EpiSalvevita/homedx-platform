@@ -51,7 +51,7 @@ export class WebhooksController {
 
     if (event.type === 'payment_intent.succeeded') {
       const intent = event.data.object as Stripe.PaymentIntent;
-      await this.mobilePaymentService.markPaymentCompletedFromStripeIntent(intent.id);
+      await this.mobilePaymentService.markPaymentCompletedFromStripeIntent(intent);
       this.logger.log(`Stripe payment_intent.succeeded handled for ${intent.id}`);
     } else if (
       event.type === 'refund.created' ||
@@ -86,14 +86,14 @@ export class WebhooksController {
 
     const eventType = body?.event_type as string | undefined;
     const resource = body?.resource as Record<string, unknown> | undefined;
-    const orderId = resource?.id as string | undefined;
+    const resourceId = resource?.id as string | undefined;
 
-    if (eventType === 'CHECKOUT.ORDER.APPROVED' && orderId) {
-      await this.mobilePaymentService.markPaymentCompletedFromPayPalOrder(orderId);
-      this.logger.log(`PayPal order approved handled for ${orderId}`);
+    if (eventType === 'CHECKOUT.ORDER.APPROVED' && resourceId) {
+      await this.mobilePaymentService.markPaymentCompletedFromPayPalOrder(resourceId);
+      this.logger.log(`PayPal order approved handled for order ${resourceId}`);
     } else if (eventType === 'PAYMENT.CAPTURE.REFUNDED' && resource) {
       await this.refundService.syncPayPalRefund(resource);
-      this.logger.log(`PayPal capture refund handled for ${orderId ?? 'unknown'}`);
+      this.logger.log(`PayPal PAYMENT.CAPTURE.REFUNDED handled for refund ${resourceId ?? 'unknown'}`);
     }
 
     return { received: true };

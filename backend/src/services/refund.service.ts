@@ -2,23 +2,30 @@ import {
   BadGatewayException,
   BadRequestException,
   ConflictException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, Refund, RefundStatus } from '@prisma/client';
+import { Payment, Prisma, Refund, RefundProvider, RefundStatus } from '@prisma/client';
 import { PrismaService } from './prisma.service';
 import { StripeService } from './stripe.service';
 import { PayPalService } from './paypal.service';
 import { AuditLogService } from './audit-log.service';
+import { SETTLED_PAYMENT_STATUSES, toCents } from './payment-guards';
+import {
+  DefinitiveRefundError,
+  describeProviderError,
+  isDefinitiveProviderRejection,
+} from '../utils/provider-error.util';
 
 /** Payment statuses from which a refund may be requested. */
 const REFUNDABLE_STATUSES = ['COMPLETED', 'PARTIALLY_REFUNDED'];
-/** Payment statuses whose refund state the server derives from Refund rows. */
-const SETTLED_STATUSES = ['COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED'];
 /** Refunds that count against the captured amount when a new one is requested. */
 const RESERVING_STATUSES: RefundStatus[] = ['PENDING', 'SUCCEEDED'];
-const TERMINAL_STATUSES: RefundStatus[] = ['SUCCEEDED', 'FAILED', 'CANCELLED'];
+/** A PENDING Stripe refund not found at Stripe after this long is treated as never created. */
+const RECONCILE_NOT_FOUND_MS = 15 * 60 * 1000;
 
 export interface MobileRefundRecord {
   id: string;
@@ -54,6 +61,15 @@ export interface StripeRefundLike {
   metadata?: Record<string, string> | null;
 }
 
+interface RefundUpdate {
+  status: RefundStatus;
+  providerRefundId?: string | null;
+  failureReason?: string | null;
+}
+
+/** An untrusted source asked to revive a FAILED/CANCELLED refund; re-fetch from the provider first. */
+class RefundNeedsRefetch extends Error {}
+
 export function mapStripeRefundStatus(status: string | null | undefined): RefundStatus {
   switch (status) {
     case 'succeeded':
@@ -82,10 +98,27 @@ export function mapPayPalRefundStatus(status: string | null | undefined): Refund
 }
 
 /**
- * Admin refunds and provider refund webhooks. The server alone decides refund
- * amounts and payment status; Payment.refundedAmountCents and the
- * PARTIALLY_REFUNDED / REFUNDED status are always recomputed from Refund rows,
- * so replays and out-of-order webhooks converge on the same state.
+ * Allowed refund status transitions:
+ * - never back to PENDING once finished (late "pending" events are ignored);
+ * - FAILED/CANCELLED -> SUCCEEDED only from a trusted source (provider call or
+ *   provider re-fetch), never from a webhook payload alone;
+ * - SUCCEEDED -> FAILED is allowed (providers report refunds that fail later).
+ */
+export function nextRefundStatus(current: RefundStatus, requested: RefundStatus, trusted: boolean): RefundStatus {
+  if (current === requested) return current;
+  if (requested === 'PENDING') return current;
+  if ((current === 'FAILED' || current === 'CANCELLED') && requested === 'SUCCEEDED' && !trusted) {
+    throw new RefundNeedsRefetch();
+  }
+  return requested;
+}
+
+/**
+ * Admin refunds, reconciliation and provider refund webhooks. The server alone
+ * decides refund amounts and payment status. Every refund status change runs in
+ * a transaction holding the payment row lock and recomputes
+ * Payment.refundedAmountCents and PARTIALLY_REFUNDED / REFUNDED from the
+ * SUCCEEDED Refund rows, so replays and out-of-order events converge.
  */
 @Injectable()
 export class RefundService {
@@ -103,93 +136,136 @@ export class RefundService {
     input: { paymentId: string; amountCents?: number; reason?: string; idempotencyKey: string },
   ): Promise<RefundResult> {
     const idempotencyKey = input.idempotencyKey.trim();
+    const fingerprint = `${input.paymentId}:${input.amountCents ?? 'full'}`;
     const reason = input.reason?.trim() || null;
 
-    const reservation = await this.reserveRefund(adminUserId, input.paymentId, input.amountCents, reason, idempotencyKey);
-    if (reservation.replayed) {
-      return this.buildResult(reservation.refund, true);
+    const { refund, payment, replayed } = await this.reserveRefund(
+      adminUserId,
+      input.paymentId,
+      input.amountCents,
+      reason,
+      idempotencyKey,
+      fingerprint,
+    );
+    if (replayed) {
+      if (refund.status === 'FAILED' || refund.status === 'CANCELLED') {
+        throw new BadRequestException('REFUND_FAILED');
+      }
+      return this.buildResult(refund, true);
     }
 
-    let refund = reservation.refund;
-    const payment = await this.prisma.payment.findUnique({ where: { id: refund.paymentId } });
+    let outcome: RefundUpdate;
+    try {
+      outcome = await this.callProvider(refund, payment);
+    } catch (error) {
+      if (isDefinitiveProviderRejection(error)) {
+        this.logger.warn(`Refund ${refund.id} rejected by ${refund.provider}: ${describeProviderError(error)}`);
+        const failed = await this.transition(refund.id, { status: 'FAILED', failureReason: 'PROVIDER_REJECTED' }, true);
+        await this.safeAudit(adminUserId, failed, 'REFUND_REJECTED');
+        throw new BadGatewayException('REFUND_PROVIDER_FAILED');
+      }
+      // Timeout, 5xx, network: the provider may have refunded. Keep the refund
+      // PENDING (it keeps reserving its amount) until a webhook or
+      // reconcile-refund settles it.
+      this.logger.warn(
+        `Refund ${refund.id} unconfirmed at ${refund.provider}: ${describeProviderError(error)}; stays PENDING`,
+      );
+      await this.safeAudit(adminUserId, refund, 'REFUND_UNCONFIRMED');
+      throw new HttpException('REFUND_PENDING_RECONCILIATION', HttpStatus.ACCEPTED);
+    }
+
+    // Outside the provider try: a DB failure here leaves the refund PENDING
+    // (still reserving) and the webhook or reconciliation completes it.
+    const updated = await this.transition(refund.id, outcome, true);
+    await this.safeAudit(adminUserId, updated, 'REFUND_REQUESTED');
+    return this.buildResult(updated, false);
+  }
+
+  /**
+   * Re-reads a refund's state from the provider and applies it (trusted).
+   * Stripe: by refund id, else by metadata.refundId among the intent's refunds.
+   * PayPal: by refund id, else the refund call is repeated with the same
+   * PayPal-Request-Id, which returns the original refund if PayPal has it.
+   */
+  async reconcileRefund(adminUserId: string, refundId: string): Promise<RefundResult> {
+    const refund = await this.prisma.refund.findUnique({ where: { id: refundId } });
+    if (!refund) {
+      throw new NotFoundException('Refund not found');
+    }
+    const payment = await this.prisma.payment.findUniqueOrThrow({ where: { id: refund.paymentId } });
+
+    let update: RefundUpdate | null = null;
     try {
       if (refund.provider === 'STRIPE') {
-        if (!payment?.stripePaymentIntentId) {
-          throw new Error('No Stripe payment intent on payment');
+        if (refund.providerRefundId) {
+          const found = await this.stripeService.retrieveRefund(refund.providerRefundId);
+          update = { status: mapStripeRefundStatus(found.status), providerRefundId: found.id };
+        } else if (payment.stripePaymentIntentId) {
+          const all = await this.stripeService.listRefunds(payment.stripePaymentIntentId);
+          const found = all.find((r) => r.metadata?.refundId === refund.id);
+          if (found) {
+            update = { status: mapStripeRefundStatus(found.status), providerRefundId: found.id };
+          } else if (refund.status === 'PENDING' && Date.now() - refund.createdAt.getTime() > RECONCILE_NOT_FOUND_MS) {
+            update = { status: 'FAILED', failureReason: 'NOT_FOUND_AT_PROVIDER' };
+          }
         }
-        const stripeRefund = await this.stripeService.createRefund({
-          paymentIntentId: payment.stripePaymentIntentId,
-          amountCents: refund.amountCents,
-          idempotencyKey: `hdx-refund-${refund.id}`,
-          metadata: { refundId: refund.id, paymentId: refund.paymentId },
-        });
-        refund = await this.applyProviderState(refund, stripeRefund.id, mapStripeRefundStatus(stripeRefund.status));
-      } else {
-        const captureId = payment?.paypalCaptureId ?? (await this.lookupPayPalCaptureId(payment?.paypalOrderId));
-        if (!captureId) {
-          throw new Error('No PayPal capture on payment');
-        }
-        if (!payment?.paypalCaptureId) {
-          await this.prisma.payment.update({ where: { id: refund.paymentId }, data: { paypalCaptureId: captureId } });
-        }
-        const paypalRefund = await this.paypalService.refundCapture({
-          captureId,
-          amountCents: refund.amountCents,
-          currency: refund.currency,
-          requestId: `hdx-refund-${refund.id}`,
-        });
-        refund = await this.applyProviderState(refund, paypalRefund.id ?? null, mapPayPalRefundStatus(paypalRefund.status));
+      } else if (refund.providerRefundId) {
+        const found = await this.paypalService.getRefund(refund.providerRefundId);
+        update = { status: mapPayPalRefundStatus(found.status), providerRefundId: refund.providerRefundId };
+      } else if (refund.status === 'PENDING') {
+        update = await this.callProvider(refund, payment);
       }
     } catch (error) {
-      // Log ids and the error class only; provider messages can echo payer data.
-      this.logger.warn(`Refund ${refund.id} failed at provider ${refund.provider}: ${(error as Error)?.name ?? 'Error'}`);
-      refund = await this.prisma.refund.update({
-        where: { id: refund.id },
-        data: { status: 'FAILED', failureReason: 'PROVIDER_ERROR' },
-      });
-      await this.recomputePayment(refund.paymentId);
-      await this.audit(adminUserId, refund, 'REFUND_FAILED');
-      throw new BadGatewayException('REFUND_PROVIDER_FAILED');
+      if (refund.status === 'PENDING' && !refund.providerRefundId && isDefinitiveProviderRejection(error)) {
+        update = { status: 'FAILED', failureReason: 'PROVIDER_REJECTED' };
+      } else {
+        this.logger.warn(`Reconcile of refund ${refund.id} failed: ${describeProviderError(error)}`);
+        throw new BadGatewayException('REFUND_RECONCILE_FAILED');
+      }
     }
 
-    await this.recomputePayment(refund.paymentId);
-    await this.audit(adminUserId, refund, 'REFUND_REQUESTED');
-    return this.buildResult(refund, false);
+    const updated = update ? await this.transition(refund.id, update, true) : refund;
+    await this.safeAudit(adminUserId, updated, 'REFUND_RECONCILED');
+    return this.buildResult(updated, false);
   }
 
   /** Stripe refund.created / refund.updated / refund.failed. */
   async syncStripeRefund(stripeRefund: StripeRefundLike): Promise<void> {
     const status = mapStripeRefundStatus(stripeRefund.status);
+    const intentId =
+      typeof stripeRefund.payment_intent === 'string' ? stripeRefund.payment_intent : stripeRefund.payment_intent?.id;
+
     let refund = await this.prisma.refund.findUnique({ where: { providerRefundId: stripeRefund.id } });
     const ownId = stripeRefund.metadata?.refundId;
     if (!refund && ownId) {
-      refund = await this.prisma.refund.findUnique({ where: { id: ownId } });
+      const candidate = await this.prisma.refund.findUnique({ where: { id: ownId }, include: { payment: true } });
+      if (candidate?.provider === 'STRIPE' && candidate.payment.stripePaymentIntentId === intentId) {
+        refund = candidate;
+      }
     }
 
     if (refund) {
-      await this.applyProviderState(refund, stripeRefund.id, status);
-      await this.recomputePayment(refund.paymentId);
+      await this.applyFromWebhook(refund.id, { status, providerRefundId: stripeRefund.id }, async () => {
+        const fresh = await this.stripeService.retrieveRefund(stripeRefund.id);
+        return { status: mapStripeRefundStatus(fresh.status), providerRefundId: fresh.id };
+      });
       return;
     }
 
     // Refund created outside the app (Stripe dashboard): record it so the status converges.
-    const intentId =
-      typeof stripeRefund.payment_intent === 'string'
-        ? stripeRefund.payment_intent
-        : stripeRefund.payment_intent?.id;
     if (!intentId) return;
-    const payment = await this.prisma.payment.findFirst({ where: { stripePaymentIntentId: intentId } });
-    if (!payment) return;
-
-    await this.createExternalRefund({
-      paymentId: payment.id,
+    const payment = await this.prisma.payment.findUnique({ where: { stripePaymentIntentId: intentId } });
+    if (!payment) {
+      this.logger.warn(`Stripe refund ${stripeRefund.id}: no payment for intent ${intentId}`);
+      return;
+    }
+    await this.recordExternalRefund(payment, {
       amountCents: stripeRefund.amount,
-      currency: stripeRefund.currency.toUpperCase(),
+      currency: stripeRefund.currency,
       provider: 'STRIPE',
       providerRefundId: stripeRefund.id,
       status,
     });
-    await this.recomputePayment(payment.id);
   }
 
   /** Stripe charge.refunded: converge on every refund of the PaymentIntent. */
@@ -199,13 +275,11 @@ export class RefundService {
   }): Promise<void> {
     const intentId = typeof charge.payment_intent === 'string' ? charge.payment_intent : charge.payment_intent?.id;
     if (!intentId) return;
-    const payment = await this.prisma.payment.findFirst({ where: { stripePaymentIntentId: intentId } });
+    const payment = await this.prisma.payment.findUnique({ where: { stripePaymentIntentId: intentId } });
     if (!payment) return;
 
     // charge.refunds is not expanded by default on current API versions.
-    const refunds = charge.refunds?.data?.length
-      ? charge.refunds.data
-      : await this.stripeService.listRefunds(intentId);
+    const refunds = charge.refunds?.data?.length ? charge.refunds.data : await this.stripeService.listRefunds(intentId);
     for (const r of refunds) {
       await this.syncStripeRefund({ ...r, payment_intent: r.payment_intent ?? intentId });
     }
@@ -216,74 +290,42 @@ export class RefundService {
     const refundId = typeof resource.id === 'string' ? resource.id : undefined;
     if (!refundId) return;
     const status = mapPayPalRefundStatus(resource.status as string | undefined);
+    const ownId = [resource.custom_id, resource.invoice_id].find((v): v is string => typeof v === 'string');
 
-    const existing = await this.prisma.refund.findUnique({ where: { providerRefundId: refundId } });
-    if (existing) {
-      await this.applyProviderState(existing, refundId, status);
-      await this.recomputePayment(existing.paymentId);
+    let refund = await this.prisma.refund.findUnique({ where: { providerRefundId: refundId } });
+    if (!refund && ownId) {
+      const candidate = await this.prisma.refund.findUnique({ where: { id: ownId } });
+      if (candidate?.provider === 'PAYPAL') refund = candidate;
+    }
+
+    if (refund) {
+      await this.applyFromWebhook(refund.id, { status, providerRefundId: refundId }, async () => {
+        const fresh = await this.paypalService.getRefund(refundId);
+        return { status: mapPayPalRefundStatus(fresh.status), providerRefundId: refundId };
+      });
       return;
     }
 
     const captureId = RefundService.captureIdFromLinks(resource.links);
-    if (!captureId) return;
-    const payment = await this.prisma.payment.findFirst({ where: { paypalCaptureId: captureId } });
-    if (!payment) return;
+    if (!captureId) {
+      this.logger.warn(`PayPal refund ${refundId}: no capture link`);
+      return;
+    }
+    const payment = await this.findPaymentForCapture(captureId);
+    if (!payment) {
+      this.logger.warn(`PayPal refund ${refundId}: no payment for capture ${captureId}`);
+      return;
+    }
 
     const amount = resource.amount as { value?: string; currency_code?: string } | undefined;
     const amountCents = Math.round(parseFloat(amount?.value ?? '') * 100);
     if (!Number.isFinite(amountCents) || amountCents <= 0) return;
-
-    // Our own refund whose provider id was not stored yet (response lost): match the
-    // newest PENDING refund of the same amount without a provider id.
-    const pendingOwn = await this.prisma.refund.findFirst({
-      where: { paymentId: payment.id, provider: 'PAYPAL', providerRefundId: null, amountCents, status: 'PENDING' },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (pendingOwn) {
-      await this.applyProviderState(pendingOwn, refundId, status);
-    } else {
-      await this.createExternalRefund({
-        paymentId: payment.id,
-        amountCents,
-        currency: (amount?.currency_code ?? payment.currency).toUpperCase(),
-        provider: 'PAYPAL',
-        providerRefundId: refundId,
-        status,
-      });
-    }
-    await this.recomputePayment(payment.id);
-  }
-
-  /**
-   * Derives refundedAmountCents and the refund status of a payment from its
-   * SUCCEEDED refunds. Never touches payments that were not captured.
-   */
-  async recomputePayment(paymentId: string): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${paymentId} FOR UPDATE`;
-      const payment = await tx.payment.findUnique({ where: { id: paymentId } });
-      if (!payment || !SETTLED_STATUSES.includes(payment.status)) return;
-
-      const captured = Math.round(payment.amount * 100);
-      const agg = await tx.refund.aggregate({
-        where: { paymentId, status: 'SUCCEEDED' },
-        _sum: { amountCents: true },
-      });
-      const succeeded = agg._sum.amountCents ?? 0;
-      if (succeeded > captured) {
-        this.logger.error(`Payment ${paymentId}: succeeded refunds exceed captured amount`);
-      }
-      const refundedAmountCents = Math.min(succeeded, captured);
-      const status =
-        refundedAmountCents >= captured && captured > 0
-          ? 'REFUNDED'
-          : refundedAmountCents > 0
-            ? 'PARTIALLY_REFUNDED'
-            : 'COMPLETED';
-
-      if (payment.status !== status || payment.refundedAmountCents !== refundedAmountCents) {
-        await tx.payment.update({ where: { id: paymentId }, data: { status, refundedAmountCents } });
-      }
+    await this.recordExternalRefund(payment, {
+      amountCents,
+      currency: amount?.currency_code ?? '',
+      provider: 'PAYPAL',
+      providerRefundId: refundId,
+      status,
     });
   }
 
@@ -293,22 +335,23 @@ export class RefundService {
     amountCents: number | undefined,
     reason: string | null,
     idempotencyKey: string,
-  ): Promise<{ refund: Refund; replayed: boolean }> {
+    fingerprint: string,
+  ): Promise<{ refund: Refund; payment: Payment; replayed: boolean }> {
+    const replay = async (existing: Refund) => {
+      if (existing.paymentId !== paymentId || existing.requestFingerprint !== fingerprint) {
+        throw new ConflictException('IDEMPOTENCY_KEY_REUSED');
+      }
+      const payment = await this.prisma.payment.findUniqueOrThrow({ where: { id: paymentId } });
+      return { refund: existing, payment, replayed: true };
+    };
+
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      const reserved = await this.prisma.$transaction(async (tx) => {
         // Serialises concurrent refund requests for the same payment.
         await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${paymentId} FOR UPDATE`;
 
         const existing = await tx.refund.findUnique({ where: { idempotencyKey } });
-        if (existing) {
-          if (existing.paymentId !== paymentId) {
-            throw new ConflictException('IDEMPOTENCY_KEY_REUSED');
-          }
-          if (amountCents !== undefined && existing.amountCents !== amountCents) {
-            throw new ConflictException('IDEMPOTENCY_KEY_REUSED');
-          }
-          return { refund: existing, replayed: true };
-        }
+        if (existing) return { existing };
 
         const payment = await tx.payment.findUnique({ where: { id: paymentId } });
         if (!payment) {
@@ -317,13 +360,12 @@ export class RefundService {
         if (!REFUNDABLE_STATUSES.includes(payment.status)) {
           throw new BadRequestException('PAYMENT_NOT_REFUNDABLE');
         }
-        const provider =
-          payment.method === 'PAYPAL' ? 'PAYPAL' : payment.method === 'CREDIT_CARD' ? 'STRIPE' : null;
+        const provider = RefundService.providerOf(payment);
         if (!provider) {
-          throw new BadRequestException('PROVIDER_NOT_SUPPORTED');
+          throw new BadRequestException('PROVIDER_UNKNOWN');
         }
 
-        const captured = Math.round(payment.amount * 100);
+        const captured = toCents(payment.amount);
         const agg = await tx.refund.aggregate({
           where: { paymentId, status: { in: RESERVING_STATUSES } },
           _sum: { amountCents: true },
@@ -348,66 +390,205 @@ export class RefundService {
             provider,
             status: 'PENDING',
             idempotencyKey,
+            requestFingerprint: fingerprint,
             reason,
             requestedById: adminUserId,
           },
         });
-        return { refund, replayed: false };
+        return { refund, payment };
       });
+      if ('existing' in reserved) return replay(reserved.existing);
+      return { refund: reserved.refund, payment: reserved.payment, replayed: false };
     } catch (error) {
       // Two requests with the same new key raced past the lookup: the loser replays.
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         const existing = await this.prisma.refund.findUnique({ where: { idempotencyKey } });
-        if (existing && existing.paymentId === paymentId) {
-          return { refund: existing, replayed: true };
-        }
+        if (existing) return replay(existing);
         throw new ConflictException('IDEMPOTENCY_KEY_REUSED');
       }
       throw error;
     }
   }
 
-  private async applyProviderState(refund: Refund, providerRefundId: string | null, status: RefundStatus): Promise<Refund> {
-    // A late "pending" event must not move a finished refund backwards.
-    const nextStatus =
-      TERMINAL_STATUSES.includes(refund.status) && status === 'PENDING' ? refund.status : status;
-    const nextProviderId = refund.providerRefundId ?? providerRefundId;
-    if (nextStatus === refund.status && nextProviderId === refund.providerRefundId) {
-      return refund;
+  /**
+   * The provider is taken from the server-stored id that completed the payment
+   * (transactionId), never from client input or payment.method.
+   */
+  private static providerOf(payment: Payment): RefundProvider | null {
+    if (!payment.transactionId) return null;
+    if (payment.transactionId === payment.stripePaymentIntentId) return 'STRIPE';
+    if (payment.transactionId === payment.paypalOrderId) return 'PAYPAL';
+    return null;
+  }
+
+  private async callProvider(refund: Refund, payment: Payment): Promise<RefundUpdate> {
+    const requestKey = `hdx-refund-${refund.id}`;
+    if (refund.provider === 'STRIPE') {
+      if (!payment.stripePaymentIntentId) throw new DefinitiveRefundError('NO_STRIPE_INTENT');
+      const created = await this.stripeService.createRefund({
+        paymentIntentId: payment.stripePaymentIntentId,
+        amountCents: refund.amountCents,
+        idempotencyKey: requestKey,
+        metadata: { refundId: refund.id, paymentId: refund.paymentId },
+      });
+      return { status: mapStripeRefundStatus(created.status), providerRefundId: created.id };
     }
-    return this.prisma.refund.update({
-      where: { id: refund.id },
-      data: { status: nextStatus, providerRefundId: nextProviderId },
+
+    const captureId = await this.resolvePayPalCaptureId(payment);
+    const created = await this.paypalService.refundCapture({
+      captureId,
+      amountCents: refund.amountCents,
+      currency: refund.currency,
+      requestId: requestKey,
+      refundId: refund.id,
+    });
+    return { status: mapPayPalRefundStatus(created.status), providerRefundId: created.id ?? null };
+  }
+
+  private async resolvePayPalCaptureId(payment: Payment): Promise<string> {
+    if (payment.paypalCaptureId) return payment.paypalCaptureId;
+    if (!payment.paypalOrderId) throw new DefinitiveRefundError('NO_PAYPAL_ORDER');
+    const order = await this.paypalService.getOrder(payment.paypalOrderId);
+    const captureId = PayPalService.extractCapture(order)?.id;
+    if (!captureId) throw new DefinitiveRefundError('NO_PAYPAL_CAPTURE');
+    await this.prisma.payment.updateMany({
+      where: { id: payment.id, paypalCaptureId: null },
+      data: { paypalCaptureId: captureId },
+    });
+    return captureId;
+  }
+
+  /** For payments captured before paypalCaptureId was stored: capture -> order -> payment. */
+  private async findPaymentForCapture(captureId: string): Promise<Payment | null> {
+    const byCapture = await this.prisma.payment.findUnique({ where: { paypalCaptureId: captureId } });
+    if (byCapture) return byCapture;
+
+    let orderId: string | undefined;
+    try {
+      orderId = await this.paypalService.getCaptureOrderId(captureId);
+    } catch (error) {
+      this.logger.warn(`PayPal capture ${captureId} lookup failed: ${describeProviderError(error)}`);
+      return null;
+    }
+    if (!orderId) return null;
+    const payment = await this.prisma.payment.findUnique({ where: { paypalOrderId: orderId } });
+    if (!payment) return null;
+    if (!payment.paypalCaptureId) {
+      await this.prisma.payment.updateMany({
+        where: { id: payment.id, paypalCaptureId: null },
+        data: { paypalCaptureId: captureId },
+      });
+    }
+    return this.prisma.payment.findUnique({ where: { id: payment.id } });
+  }
+
+  private async applyFromWebhook(
+    refundId: string,
+    update: RefundUpdate,
+    refetch: () => Promise<RefundUpdate>,
+  ): Promise<void> {
+    try {
+      await this.transition(refundId, update, false);
+    } catch (error) {
+      if (!(error instanceof RefundNeedsRefetch)) throw error;
+      await this.transition(refundId, await refetch(), true);
+    }
+  }
+
+  /** Atomic, ordered refund status change under the payment row lock. */
+  private async transition(refundId: string, update: RefundUpdate, trusted: boolean): Promise<Refund> {
+    return this.prisma.$transaction(async (tx) => {
+      const head = await tx.refund.findUnique({ where: { id: refundId }, select: { paymentId: true } });
+      if (!head) throw new NotFoundException('Refund not found');
+      await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${head.paymentId} FOR UPDATE`;
+
+      const current = await tx.refund.findUniqueOrThrow({ where: { id: refundId } });
+      const status = nextRefundStatus(current.status, update.status, trusted);
+      const providerRefundId = current.providerRefundId ?? update.providerRefundId ?? null;
+      const failureReason =
+        status === 'FAILED' || status === 'CANCELLED'
+          ? update.failureReason ?? current.failureReason ?? 'PROVIDER_FAILED'
+          : status === 'SUCCEEDED'
+            ? null
+            : current.failureReason;
+
+      let refund = current;
+      if (
+        status !== current.status ||
+        providerRefundId !== current.providerRefundId ||
+        failureReason !== current.failureReason
+      ) {
+        refund = await tx.refund.update({
+          where: { id: refundId },
+          data: { status, providerRefundId, failureReason },
+        });
+      }
+      await this.recomputeInTx(tx, head.paymentId);
+      return refund;
     });
   }
 
-  private async createExternalRefund(data: {
-    paymentId: string;
-    amountCents: number;
-    currency: string;
-    provider: 'STRIPE' | 'PAYPAL';
-    providerRefundId: string;
-    status: RefundStatus;
-  }): Promise<void> {
+  /** Creates a Refund row for a provider-side refund we did not initiate. */
+  private async recordExternalRefund(
+    payment: Payment,
+    data: { amountCents: number; currency: string; provider: RefundProvider; providerRefundId: string; status: RefundStatus },
+  ): Promise<void> {
+    if (data.currency.toUpperCase() !== payment.currency.toUpperCase()) {
+      this.logger.warn(`Refund ${data.providerRefundId}: currency does not match payment ${payment.id}; ignored`);
+      return;
+    }
     try {
-      await this.prisma.refund.create({
-        data: { ...data, idempotencyKey: `${data.provider.toLowerCase()}:${data.providerRefundId}` },
+      await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${payment.id} FOR UPDATE`;
+        await tx.refund.create({
+          data: {
+            paymentId: payment.id,
+            amountCents: data.amountCents,
+            currency: payment.currency.toUpperCase(),
+            provider: data.provider,
+            providerRefundId: data.providerRefundId,
+            status: data.status,
+            idempotencyKey: `${data.provider.toLowerCase()}:${data.providerRefundId}`,
+          },
+        });
+        await this.recomputeInTx(tx, payment.id);
       });
     } catch (error) {
       // Concurrent delivery of the same event: the other one created the row.
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         const existing = await this.prisma.refund.findUnique({ where: { providerRefundId: data.providerRefundId } });
-        if (existing) await this.applyProviderState(existing, data.providerRefundId, data.status);
+        if (existing) await this.transition(existing.id, { status: data.status }, false).catch(() => undefined);
         return;
       }
       throw error;
     }
   }
 
-  private async lookupPayPalCaptureId(orderId?: string | null): Promise<string | undefined> {
-    if (!orderId) return undefined;
-    const order = await this.paypalService.getOrder(orderId);
-    return PayPalService.extractCaptureId(order);
+  /** Derives refundedAmountCents and the refund status. Caller holds the payment lock. */
+  private async recomputeInTx(tx: Prisma.TransactionClient, paymentId: string): Promise<void> {
+    const payment = await tx.payment.findUnique({ where: { id: paymentId } });
+    if (!payment || !SETTLED_PAYMENT_STATUSES.includes(payment.status)) return;
+
+    const captured = toCents(payment.amount);
+    const agg = await tx.refund.aggregate({
+      where: { paymentId, status: 'SUCCEEDED' },
+      _sum: { amountCents: true },
+    });
+    const succeeded = agg._sum.amountCents ?? 0;
+    if (succeeded > captured) {
+      this.logger.error(`Payment ${paymentId}: succeeded refunds exceed captured amount`);
+    }
+    const refundedAmountCents = Math.min(succeeded, captured);
+    const status =
+      refundedAmountCents >= captured && captured > 0
+        ? 'REFUNDED'
+        : refundedAmountCents > 0
+          ? 'PARTIALLY_REFUNDED'
+          : 'COMPLETED';
+
+    if (payment.status !== status || payment.refundedAmountCents !== refundedAmountCents) {
+      await tx.payment.update({ where: { id: paymentId }, data: { status, refundedAmountCents } });
+    }
   }
 
   private static captureIdFromLinks(links: unknown): string | undefined {
@@ -419,26 +600,30 @@ export class RefundService {
     return match?.[1];
   }
 
-  private async audit(adminUserId: string, refund: Refund, description: string): Promise<void> {
-    // Metadata only: no reason text, no payer data.
-    await this.auditLogService.create({
-      userId: adminUserId,
-      action: 'UPDATE',
-      entityType: 'PAYMENT',
-      entityId: refund.paymentId,
-      description,
-      newValues: JSON.stringify({
-        refundId: refund.id,
-        amountCents: refund.amountCents,
-        currency: refund.currency,
-        provider: refund.provider,
-        status: refund.status,
-      }),
-    });
+  /** Metadata only (no reason text, no payer data). A failed audit write never fails the refund. */
+  private async safeAudit(adminUserId: string, refund: Refund, description: string): Promise<void> {
+    try {
+      await this.auditLogService.create({
+        userId: adminUserId,
+        action: 'UPDATE',
+        entityType: 'PAYMENT',
+        entityId: refund.paymentId,
+        description,
+        newValues: JSON.stringify({
+          refundId: refund.id,
+          amountCents: refund.amountCents,
+          currency: refund.currency,
+          provider: refund.provider,
+          status: refund.status,
+        }),
+      });
+    } catch (error) {
+      this.logger.error(`Audit write failed for refund ${refund.id}: ${(error as Error)?.name ?? 'Error'}`);
+    }
   }
 
   private async buildResult(refund: Refund, replayed: boolean): Promise<RefundResult> {
-    const payment = await this.prisma.payment.findUnique({ where: { id: refund.paymentId } });
+    const payment = await this.prisma.payment.findUniqueOrThrow({ where: { id: refund.paymentId } });
     return {
       refund: {
         id: refund.id,
@@ -451,11 +636,11 @@ export class RefundService {
         updatedAt: refund.updatedAt.toISOString(),
       },
       payment: {
-        id: payment!.id,
-        status: payment!.status,
-        amount: payment!.amount,
-        currency: payment!.currency,
-        refundedAmountCents: payment!.refundedAmountCents,
+        id: payment.id,
+        status: payment.status,
+        amount: payment.amount,
+        currency: payment.currency,
+        refundedAmountCents: payment.refundedAmountCents,
       },
       replayed,
     };

@@ -127,8 +127,10 @@ model Payment {
   currency              String
   transactionId         String?
   rapidTestId           String?
-  stripePaymentIntentId String?
-  paypalOrderId         String?
+  /// Server-set only (create-stripe-payment-intent / webhook). Unique: one intent pays one payment.
+  stripePaymentIntentId String?       @unique
+  /// Server-set only (create-paypal-order). Unique: one order pays one payment.
+  paypalOrderId         String?       @unique
   createdAt             DateTime      @default(now())
   updatedAt             DateTime      @updatedAt
   completedAt           DateTime?
@@ -139,16 +141,12 @@ model Payment {
   method                PaymentMethod
   status                PaymentStatus @default(PENDING)
   /// PayPal capture id, stored at capture time; needed to refund a PayPal payment.
-  paypalCaptureId       String?
+  paypalCaptureId       String?       @unique
   /// Sum of SUCCEEDED refunds in cents. Derived from Refund rows by the server only.
   refundedAmountCents   Int           @default(0)
   user                  User          @relation(fields: [userId], references: [id])
   rapidTest             RapidTest?    @relation(fields: [rapidTestId], references: [id])
   refunds               Refund[]
-
-  @@index([stripePaymentIntentId])
-  @@index([paypalOrderId])
-  @@index([paypalCaptureId])
 }
 
 /// One refund attempt against a captured payment. Created only by the server
@@ -164,6 +162,8 @@ model Refund {
   providerRefundId String?        @unique
   /// Caller-supplied key (admin) or "stripe:<id>" / "paypal:<id>" (webhook-created).
   idempotencyKey   String         @unique
+  /// "<paymentId>:<amountCents|full>" of the original request; a replay must match it.
+  requestFingerprint String?
   /// Free text from the admin. Never logged or written to AuditLog.
   reason           String?
   failureReason    String?

@@ -101,6 +101,8 @@ export interface StripeIntentResponse extends MobileResponse {
 export interface PayPalOrderResponse extends MobileResponse {
   orderId?: string;
   approvalUrl?: string;
+  /** Payment the order is bound to (created server-side when none was given). */
+  paymentId?: string;
 }
 
 export interface SubmitCubeDataResponse extends MobileResponse {

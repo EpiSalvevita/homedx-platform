@@ -23,7 +23,7 @@ class _ShopScreenState extends State<ShopScreen> {
   late final ShopService _shopService;
   List<Product> _products = [];
   bool _isLoading = true;
-  String? _error;
+  bool _loadFailed = false;
   ProductCategory? _selectedCategory;
 
   @override
@@ -34,14 +34,15 @@ class _ShopScreenState extends State<ShopScreen> {
   }
 
   Future<void> _loadProducts() async {
-    setState(() { _isLoading = true; _error = null; });
+    setState(() { _isLoading = true; _loadFailed = false; });
     try {
       final products = await _shopService.getProducts();
       if (!mounted) return;
       setState(() { _products = products; _isLoading = false; });
-    } catch (e) {
+    } catch (_) {
+      // Shown as the localized generic error state; no raw exception text.
       if (!mounted) return;
-      setState(() { _error = e.toString(); _isLoading = false; });
+      setState(() { _loadFailed = true; _isLoading = false; });
     }
   }
 
@@ -90,7 +91,7 @@ class _ShopScreenState extends State<ShopScreen> {
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
-                : _error != null
+                : _loadFailed
                     ? FigmaEmptyState(
                         icon: Icons.error_outline,
                         title: context.l10n.shopLoadError,

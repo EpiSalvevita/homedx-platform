@@ -9,6 +9,7 @@ import {
   CreatePaymentDto,
   PayPalOrderDto,
   PaymentIdDto,
+  ReconcileRefundDto,
   RefundPaymentDto,
   StripeIntentDto,
   UpdatePaymentDto,
@@ -191,6 +192,26 @@ export class MobilePaymentController {
       return { success: true, ...result };
     } catch (error) {
       return sanitizeMobileError(error, 'Failed to refund payment');
+    }
+  }
+
+  /** ADMIN only. Re-reads a refund from Stripe/PayPal and applies the provider state. */
+  @Post('reconcile-refund')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  async reconcileRefund(
+    @Request() req: { user?: { sub: string } },
+    @Body() body: ReconcileRefundDto,
+  ): Promise<RefundPaymentResponse> {
+    try {
+      const userId = req.user?.sub;
+      if (!userId) {
+        return { success: false, error: 'Invalid token' };
+      }
+      const result = await this.refundService.reconcileRefund(userId, body.refundId);
+      return { success: true, ...result };
+    } catch (error) {
+      return sanitizeMobileError(error, 'Failed to reconcile refund');
     }
   }
 

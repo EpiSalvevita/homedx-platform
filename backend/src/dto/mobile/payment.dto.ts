@@ -110,8 +110,14 @@ export class RefundPaymentDto {
   @IsString()
   @MinLength(8)
   @MaxLength(128)
-  @Matches(/^[A-Za-z0-9_:.-]+$/)
+  @Matches(/^[A-Za-z0-9_.-]+$/)
   idempotencyKey: string;
+}
+
+export class ReconcileRefundDto {
+  @IsString()
+  @MinLength(1)
+  refundId: string;
 }
 
 export class UpdatePaymentDto {
