@@ -15,10 +15,21 @@
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     
+    <!-- HdxApplication: adds RECEIVER_NOT_EXPORTED to the Cube SDK's flag-less
+         registerReceiver() calls on Android 14+ (targetSdk 34+ requirement).
+         enableOnBackInvokedCallback="false": targetSdk 36 would otherwise turn on
+         predictive back on Android 16 devices; opt out to keep today's back
+         behaviour in the Cube measurement flow until it is migrated and tested.
+         PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY (below): targetSdk 36 makes Android 16
+         ignore orientation/resizability restrictions on sw600dp+ displays (tablets,
+         foldables), which would defeat the app's portrait lock. Temporary opt-out at
+         application level (covers all activities, incl. library ones); Google says it no
+         longer applies once the app targets API 37. -->
     <application
         android:label="@string/app_name"
-        android:name="${applicationName}"
+        android:name=".HdxApplication"
         android:icon="@mipmap/ic_launcher"
+        android:enableOnBackInvokedCallback="false"
         android:networkSecurityConfig="@xml/network_security_config">
         <activity
             android:name=".MainActivity"
@@ -42,6 +53,9 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <property
+            android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
+            android:value="true" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

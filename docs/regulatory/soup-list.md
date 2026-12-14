@@ -1,7 +1,7 @@
 # SOUP List (Software of Unknown Provenance)
 
 **Date generated:** 2026-07-02  
-**Updated:** 2026-10-07 (`proxy-addr` 2.0.8 override); 2026-11-17 (iOS CubeReader SDK); 2026-11-19 (Nest 11.2.11, `@nestjs/jwt` 11.0.2, resolved transitive runtime upgrades incl. express, multer, jsonwebtoken/jws/jwa); 2026-12-14 (nodemailer 10.6.7, `npm audit fix` transitive runtime upgrades)  
+**Updated:** 2026-10-07 (`proxy-addr` 2.0.8 override); 2026-11-17 (iOS CubeReader SDK); 2026-11-19 (Nest 11.2.11, `@nestjs/jwt` 11.0.2, resolved transitive runtime upgrades incl. express, multer, jsonwebtoken/jws/jwa); 2026-12-14 (nodemailer 10.6.7, `npm audit fix` transitive runtime upgrades); 2026-12-14 (Android targetSdk/compileSdk 36, FTDI D2xx driver and BLESSED rows)  
 **Scope:** direct dependencies of `backend/` and `frontend/mobile/hdx_mobile/`.
 
 > Per IEC 62304, SOUP items are third-party components not developed for
@@ -63,6 +63,7 @@
 | `file_picker` | ^8.1.6 | Test photo/video/ID upload |
 | `flutter_stripe` | ^11.1.0 | Payments |
 | `com.google.android.material:material` (Android, Gradle) | 1.6.0 | Android UI theme (Theme.MaterialComponents), pulled in for Stripe PaymentSheet; not result logic |
+| `com.github.weliem:blessed-android-coroutines` (Android, Gradle) | 0.5.0 (AAR SHA-256 `47575b1f2e5b72628677c928b8827eb8e6274c89cac7900be55bd8068b47a1e2`) | BLE library required by the Cube SDK (`cubelib`): scan, connect, GATT transfer of the Cube result (regulated data path). Registers dynamic receivers only for protected Bluetooth system broadcasts (`adapter.action.STATE_CHANGED`, `device.action.BOND_STATE_CHANGED`, `device.action.PAIRING_REQUEST`), so unaffected by the targetSdk 34+ receiver-flag rule. Validation status / known anomalies: TBD |
 | `androidx.appcompat:appcompat` (Android, Gradle, transitive via stripe_android) | 1.4.1 | Android UI base theme, pulled in for Stripe PaymentSheet; not result logic |
 | `webview_flutter` | ^4.9.0 | PayPal checkout |
 | `firebase_core`, `firebase_messaging` | ^3.8.1 / ^15.1.6 | Push notifications |
@@ -80,7 +81,9 @@ Cube device integration agreement, not inferred from this repo.
 
 | Component | Platform | Version | Vendor | Provenance | Notes |
 |---|---|---|---|---|---|
-| Cube analysis SDK (`cubelib`, AAR) | Android | TBD | TBD (Cube manufacturer) | `android/app/libs/cubelib-release.aar` (committed) | Bridge: `CubeAnalysisMethodChannel.kt` |
+| Cube analysis SDK (`cubelib`, AAR) | Android | TBD | TBD (Cube manufacturer) | `android/app/libs/cubelib-release.aar` (committed), SHA-256 `eec8a3d592a16ba98bf000b1d6df7fadbcc1fe14df5a4e87bd40142cbad53e00`. AAR manifest: minSdk 26, targetSdk 33 | Bridge: `CubeAnalysisMethodChannel.kt`. The app targets API 36 (see platform row below) while the AAR declares targetSdk 33; whether that matches the SDK's validated configuration is an open question for the Cube manufacturer |
+| FTDI D2xx driver (`com.ftdi.j2xx`, `d2xx.jar`) | Android | `D2xxManager.getLibraryVersion()` returns `0x21000000` (FTDI encoding, presumably 2.10; to confirm) | Future Technology Devices International (FTDI), bundled by the Cube manufacturer | Inside the Cube AAR as `libs/d2xx.jar`, SHA-256 `cec37958c9d2fe68c79b8b3cad27bfc1b77425b2ca62c8563c086ba6db40969f`. Not a separate dependency, not updatable by us | USB serial (FTDI) connection to the Cube; created eagerly by the Cube SDK (`DeviceInterface` → `FTDISerialInterface` → `D2xxManager.getInstance`) also for BLE-only use. Known anomaly: calls `registerReceiver(receiver, filter)` without an export flag for its USB permission action `com.ftdi.j2xx`, which throws on targetSdk 34+; worked around without vendor changes by `HdxApplication` / `ReceiverExportPolicy` (adds `RECEIVER_NOT_EXPORTED`). Its permission PendingIntent is immutable, so `EXTRA_PERMISSION_GRANTED` is never filled in (pre-existing; the driver re-checks `hasPermission()`) |
+| Android platform target | Android | targetSdk 36, compileSdk 36 (was targetSdk 33), minSdk 26 | Google | `android/app/build.gradle.kts` | Raised for the Google Play requirement (new apps and updates must target API 36 since 2026-08-31). Temporary opt-outs in `AndroidManifest.xml`: predictive back (`enableOnBackInvokedCallback="false"`) and large-screen orientation/resizability (`PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY`, no longer honoured once targeting API 37). Edge-to-edge enforced on Android 15+ |
 | `CubeReader.xcframework` | iOS (min. iOS 17) | 1.3.0 | BIOSYNEX Technologies GmbH | Vendor zip `iOS-CubeReader-1.3.0.xcframework.zip` delivered 2026-11-12, SHA-256 `55f780b2d9dfd003d88afcd07451bd7334ec7825cbe2c8f5f0bc240e81fafec5`. **Not in git** (proprietary, "All Rights Reserved"); placed locally in `ios/CubeSDK/` and linked through the local `CubeReader` pod (`ios/CubeSDK/CubeReader.podspec`). CI builds without it. | Purpose: on-device test evaluation by the Cube, BLE communication, license handling, local measurement store (SwiftData). Bridge: `ios/Runner/Cube/` (`CubeReaderAdapter.swift`). Validation status: TBD. Known anomalies: TBD. Update process: TBD with BIOSYNEX. No CE status is claimed here. |
 
 ## Known gaps in this process (not just this list)
