@@ -140,8 +140,10 @@ export class StripeService {
       throw new Error('Stripe is not configured.');
     }
 
-    const page = await this.stripe.refunds.list({ payment_intent: paymentIntentId, limit: 100 });
-    return page.data;
+    // Auto-pagination: every refund of the intent, not only the first page.
+    return await this.stripe.refunds
+      .list({ payment_intent: paymentIntentId, limit: 100 })
+      .autoPagingToArray({ limit: 10000 });
   }
 
   constructWebhookEvent(payload: Buffer | string, signature: string): Stripe.Event {

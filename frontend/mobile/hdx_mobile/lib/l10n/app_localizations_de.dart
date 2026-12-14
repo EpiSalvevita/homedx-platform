@@ -40,6 +40,14 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get paypalProcessing =>
+      'Ihre Zahlung wird verarbeitet. Bitte warten Sie einen Moment.';
+
+  @override
+  String get paypalStillProcessing =>
+      'Ihre PayPal-Zahlung wird noch verarbeitet. Wir benachrichtigen Sie, sobald sie bestätigt ist.';
+
+  @override
   String get paypalOrderFailed =>
       'PayPal-Bestellung konnte nicht erstellt werden';
 

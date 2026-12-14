@@ -3,6 +3,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:provider/provider.dart';
 import '../services/payment_service.dart';
 import '../l10n/l10n_ext.dart';
+import '../utils/payment_status_labels.dart';
+import '../config/app_theme.dart';
 
 class PayPalPaymentScreen extends StatefulWidget {
   final double amount;
@@ -30,6 +32,7 @@ class _PayPalPaymentScreenState extends State<PayPalPaymentScreen> {
   late final WebViewController _controller;
   bool _isLoading = true;
   bool _handledReturn = false;
+  bool _processing = false;
   String? _paypalOrderId;
 
   static const _paypalHosts = ['paypal.com', 'paypalobjects.com'];
@@ -60,18 +63,25 @@ class _PayPalPaymentScreenState extends State<PayPalPaymentScreen> {
 
     final paymentService = Provider.of<PaymentService>(context, listen: false);
     try {
-      await paymentService.capturePayPalOrder(
+      final payment = await paymentService.capturePayPalOrder(
         paymentId: widget.paymentId,
         paypalOrderId: _paypalOrderId,
       );
-      await widget.onPaymentComplete();
-    } catch (_) {
-      try {
-        await paymentService.waitForPaymentCompleted(widget.paymentId);
+      if (isPaymentCompletedStatus(payment['status']?.toString())) {
         await widget.onPaymentComplete();
-      } catch (e) {
-        widget.onPaymentFailed(l10n.paypalNotConfirmed);
+        return;
       }
+      // PENDING (e.g. capture under review): not a success yet.
+    } catch (_) {
+      // Capture failed or was done by the webhook: fall through and poll.
+    }
+
+    if (mounted) setState(() => _processing = true);
+    try {
+      await paymentService.waitForPaymentCompleted(widget.paymentId);
+      await widget.onPaymentComplete();
+    } catch (e) {
+      widget.onPaymentFailed(l10n.paypalStillProcessing);
     }
   }
 
@@ -154,7 +164,29 @@ class _PayPalPaymentScreenState extends State<PayPalPaymentScreen> {
       body: Stack(
         children: [
           WebViewWidget(controller: _controller),
-          if (_isLoading)
+          if (_processing)
+            Positioned.fill(
+              child: ColoredBox(
+                color: AppTheme.background,
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const CircularProgressIndicator(),
+                        const SizedBox(height: 16),
+                        Text(
+                          context.l10n.paypalProcessing,
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else if (_isLoading)
             const Center(
               child: CircularProgressIndicator(),
             ),

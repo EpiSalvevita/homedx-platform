@@ -152,6 +152,18 @@ abstract class AppLocalizations {
   /// **'WebView-Fehler: {description}'**
   String paypalWebViewError(String description);
 
+  /// No description provided for @paypalProcessing.
+  ///
+  /// In de, this message translates to:
+  /// **'Ihre Zahlung wird verarbeitet. Bitte warten Sie einen Moment.'**
+  String get paypalProcessing;
+
+  /// No description provided for @paypalStillProcessing.
+  ///
+  /// In de, this message translates to:
+  /// **'Ihre PayPal-Zahlung wird noch verarbeitet. Wir benachrichtigen Sie, sobald sie bestätigt ist.'**
+  String get paypalStillProcessing;
+
   /// No description provided for @paypalOrderFailed.
   ///
   /// In de, this message translates to:

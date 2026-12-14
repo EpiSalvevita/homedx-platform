@@ -37,4 +37,20 @@ void main() {
       expect(paymentRefundedAmount({}), 0);
     });
   });
+
+  group('isPaymentCompletedStatus', () {
+    test('only COMPLETED counts as success; PENDING stays pending', () {
+      expect(isPaymentCompletedStatus('COMPLETED'), isTrue);
+      expect(isPaymentCompletedStatus('PENDING'), isFalse);
+      expect(isPaymentCompletedStatus('FAILED'), isFalse);
+      expect(isPaymentCompletedStatus(null), isFalse);
+    });
+
+    test('processing messages exist in DE and EN', () {
+      expect(de.paypalProcessing, isNotEmpty);
+      expect(en.paypalProcessing, contains('processed'));
+      expect(de.paypalStillProcessing, isNotEmpty);
+      expect(en.paypalStillProcessing, contains('still being processed'));
+    });
+  });
 }

@@ -16,6 +16,8 @@
       }
     }
   },
+  "paypalProcessing": "Ihre Zahlung wird verarbeitet. Bitte warten Sie einen Moment.",
+  "paypalStillProcessing": "Ihre PayPal-Zahlung wird noch verarbeitet. Wir benachrichtigen Sie, sobald sie bestätigt ist.",
   "paypalOrderFailed": "PayPal-Bestellung konnte nicht erstellt werden",
   "paypalTitle": "PayPal-Zahlung",
   "paySuccess": "Zahlung erfolgreich",

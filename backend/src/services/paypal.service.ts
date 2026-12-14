@@ -132,6 +132,8 @@ export class PayPalService {
     try {
       const response = await this.ordersController.captureOrder({
         id: orderId,
+        // Full order in the response (captures with status, amount, custom_id).
+        prefer: 'return=representation',
         body: {},
       });
 

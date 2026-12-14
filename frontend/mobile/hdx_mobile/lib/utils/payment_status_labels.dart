@@ -50,3 +50,7 @@ double paymentRefundedAmount(Map<String, dynamic> payment) {
   if (amount is num) return amount.toDouble();
   return 0;
 }
+
+/// true only for a confirmed payment. PENDING (for example a PayPal capture
+/// under review) is never shown as a success.
+bool isPaymentCompletedStatus(String? status) => status == 'COMPLETED';

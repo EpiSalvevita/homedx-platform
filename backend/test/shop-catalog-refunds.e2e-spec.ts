@@ -1227,7 +1227,11 @@ describe('Shop catalogue and refunds (e2e)', () => {
       await stripeWebhook({ type: 'charge.dispute.created', data: { object: dispute('needs_response') } }).expect(200);
       expect(await load(paid.id)).toMatchObject({ status: 'COMPLETED', providerAlert: 'STRIPE_DISPUTE_NEEDS_RESPONSE' });
       await stripeWebhook({ type: 'charge.dispute.closed', data: { object: dispute('lost') } }).expect(200);
-      expect(await load(paid.id)).toMatchObject({ status: 'COMPLETED', providerAlert: 'STRIPE_DISPUTE_LOST' });
+      // Alerts accumulate (bounded list), they are not last-write-wins.
+      expect(await load(paid.id)).toMatchObject({
+        status: 'COMPLETED',
+        providerAlert: 'STRIPE_DISPUTE_NEEDS_RESPONSE;STRIPE_DISPUTE_LOST',
+      });
     });
 
     // nits
@@ -1395,6 +1399,115 @@ describe('Shop catalogue and refunds (e2e)', () => {
       paypalMock.refundCapture.mockResolvedValueOnce({ id: 'PPR-LEG-' + legacy.id, status: 'COMPLETED' });
       const ok = await post('refund-payment', adminToken, { paymentId: legacy.id, idempotencyKey: key() }).expect(201);
       expect(ok.body.payment.status).toBe('REFUNDED');
+    });
+    // final verification: blocked or in-flight payments are never charged again
+    async function pendingCapturePayment() {
+      const pending = await completedPayment({ amount: 24.99, method: 'PAYPAL', status: 'PENDING', customIdSet: true });
+      paypalMock.captureOrder.mockResolvedValueOnce({
+        purchaseUnits: [
+          {
+            customId: pending.id,
+            payments: { captures: [{ id: 'CAP-INFLIGHT-' + pending.id, status: 'PENDING', amount: { currencyCode: 'EUR', value: '24.99' } }] },
+          },
+        ],
+      });
+      const res = await post('capture-paypal-order', userToken, { paymentId: pending.id }).expect(201);
+      expect(res.body.payment.status).toBe('PENDING');
+      return pending;
+    }
+
+    it('a payment with a PENDING PayPal capture cannot get a Stripe intent', async () => {
+      const pending = await pendingCapturePayment();
+      const res = await post('create-stripe-payment-intent', userToken, { paymentId: pending.id }).expect(201);
+      expect(res.body.validation).toEqual(['PAYMENT_CAPTURE_PENDING']);
+      expect(stripeMock.createPaymentIntent).not.toHaveBeenCalled();
+      expect((await load(pending.id)).stripePaymentIntentId).toBeNull();
+    });
+
+    it('a payment with a PENDING PayPal capture cannot get a new PayPal order', async () => {
+      const pending = await pendingCapturePayment();
+      const res = await post('create-paypal-order', userToken, { paymentId: pending.id }).expect(201);
+      expect(res.body.validation).toEqual(['PAYMENT_CAPTURE_PENDING']);
+      expect(paypalMock.createOrder).not.toHaveBeenCalled();
+      expect((await load(pending.id)).paypalOrderId).toBe(pending.paypalOrderId);
+    });
+
+    it('a payment refunded while pending, or carrying a provider alert, is blocked from new charges', async () => {
+      const refunded = await completedPayment({ amount: 24.99, status: 'PENDING' });
+      await stripeWebhook({
+        type: 'refund.created',
+        data: {
+          object: { id: 're_blk_' + refunded.id, amount: 2499, currency: 'eur', status: 'succeeded', payment_intent: refunded.stripePaymentIntentId },
+        },
+      }).expect(200);
+      const intent = await post('create-stripe-payment-intent', userToken, { paymentId: refunded.id }).expect(201);
+      expect(intent.body.validation).toEqual(['PAYMENT_BLOCKED']);
+      const order = await post('create-paypal-order', userToken, { paymentId: refunded.id }).expect(201);
+      expect(order.body.validation).toEqual(['PAYMENT_BLOCKED']);
+
+      const disputed = await completedPayment({ amount: 24.99, status: 'PENDING' });
+      await prisma.payment.update({ where: { id: disputed.id }, data: { failureReason: 'PROVIDER_DISPUTED' } });
+      const d = await post('create-stripe-payment-intent', userToken, { paymentId: disputed.id }).expect(201);
+      expect(d.body.validation).toEqual(['PAYMENT_BLOCKED']);
+
+      const alerted = await completedPayment({ amount: 24.99, method: 'PAYPAL', status: 'PENDING' });
+      await paypalWebhook({
+        event_type: 'PAYMENT.CAPTURE.DENIED',
+        resource: captureResource(alerted, 'CAP-DENB-' + alerted.id, { status: 'DECLINED' }),
+      }).expect(200);
+      const a = await post('create-paypal-order', userToken, { paymentId: alerted.id }).expect(201);
+      expect(a.body.validation).toEqual(['PAYMENT_BLOCKED']);
+      expect(stripeMock.createPaymentIntent).not.toHaveBeenCalled();
+      expect(paypalMock.createOrder).not.toHaveBeenCalled();
+    });
+
+    it('a late PayPal capture on a settled payment raises DUPLICATE_CAPTURE', async () => {
+      const paid = await completedPayment({ amount: 24.99, method: 'PAYPAL' });
+      const late = 'CAP-LATE-' + paid.id;
+      await paypalWebhook({ event_type: 'PAYMENT.CAPTURE.COMPLETED', resource: captureResource(paid, late) }).expect(200);
+      expect(await load(paid.id)).toMatchObject({ status: 'COMPLETED', providerAlert: 'DUPLICATE_CAPTURE:' + late });
+
+      // Replay of the capture that settled it: no alert.
+      const same = await completedPayment({ amount: 24.99, method: 'PAYPAL' });
+      await paypalWebhook({
+        event_type: 'PAYMENT.CAPTURE.COMPLETED',
+        resource: captureResource(same, same.paypalCaptureId!),
+      }).expect(200);
+      expect((await load(same.id)).providerAlert).toBeNull();
+    });
+
+    it('a completed capture of an unbound order is alerted on the payment named by custom_id', async () => {
+      const paid = await completedPayment({ amount: 24.99 });
+      const cap = 'CAP-UNBOUND-' + paid.id;
+      await paypalWebhook({
+        event_type: 'PAYMENT.CAPTURE.COMPLETED',
+        resource: captureResource({ id: paid.id, paypalOrderId: 'ORDER-REPLACED-' + paid.id }, cap),
+      }).expect(200);
+      expect(await load(paid.id)).toMatchObject({ status: 'COMPLETED', providerAlert: 'DUPLICATE_CAPTURE:' + cap });
+    });
+
+    it('create-paypal-order forwards the normalised redirect URL', async () => {
+      paypalMock.createOrder.mockResolvedValueOnce({ orderId: 'ORD-NORM-' + Date.now(), approvalUrl: 'https://paypal.test/a' });
+      const ok = await post('create-paypal-order', userToken, { returnUrl: 'https://HOMEDX.app/paypal/return' }).expect(201);
+      expect(ok.body.success).toBe(true);
+      expect(paypalMock.createOrder).toHaveBeenCalledWith(24.99, 'EUR', 'https://homedx.app/paypal/return', undefined, {
+        paymentId: ok.body.paymentId,
+      });
+    });
+
+    it('reconcile: a failed capture-id read before the PayPal re-issue keeps the refund PENDING', async () => {
+      const payment = await completedPayment({ amount: 24.99, method: 'PAYPAL', captureId: null });
+      paypalMock.getOrder.mockRejectedValueOnce(Object.assign(new Error('timeout'), { name: 'TimeoutError' }));
+      const res = await post('refund-payment', adminToken, { paymentId: payment.id, idempotencyKey: key() }).expect(201);
+      expect(res.body.error).toBe('REFUND_PENDING_RECONCILIATION');
+
+      paypalMock.getOrder
+        .mockResolvedValueOnce({ purchaseUnits: [] }) // order refunds lookup
+        .mockRejectedValueOnce(http(404)); // capture id resolution
+      const rec = await post('reconcile-refund', adminToken, { refundId: res.body.refundId }).expect(201);
+      expect(rec.body.error).toBe('REFUND_RECONCILE_FAILED');
+      expect((await prisma.refund.findUniqueOrThrow({ where: { id: res.body.refundId } })).status).toBe('PENDING');
+      expect(paypalMock.refundCapture).not.toHaveBeenCalled();
     });
   });
 });

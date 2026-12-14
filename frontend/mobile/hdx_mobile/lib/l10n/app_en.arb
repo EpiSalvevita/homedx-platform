@@ -16,6 +16,8 @@
       }
     }
   },
+  "paypalProcessing": "Your payment is being processed. Please wait a moment.",
+  "paypalStillProcessing": "Your PayPal payment is still being processed. We will notify you once it is confirmed.",
   "paypalOrderFailed": "The PayPal order could not be created",
   "paypalTitle": "PayPal payment",
   "paySuccess": "Payment successful",

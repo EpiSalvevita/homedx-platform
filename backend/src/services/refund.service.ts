@@ -269,8 +269,10 @@ export class RefundService {
       if (existing) {
         update = { status: mapPayPalRefundStatus(existing.status), providerRefundId: existing.id };
       } else if (Date.now() - refund.createdAt.getTime() < PAYPAL_REQUEST_ID_RETENTION_MS) {
+        // Resolving the capture id may read the order: a read failure keeps the refund PENDING.
+        const captureId = await read(() => this.resolvePayPalCaptureId(payment));
         try {
-          update = await this.callProvider(refund, payment);
+          update = await this.callProvider(refund, payment, captureId);
         } catch (error) {
           if (!isDefinitiveProviderRejection(error)) {
             this.logger.warn(`Reconcile of refund ${refund.id}: re-issue unconfirmed: ${describeProviderError(error)}`);
@@ -516,7 +518,7 @@ export class RefundService {
     return null;
   }
 
-  private async callProvider(refund: Refund, payment: Payment): Promise<RefundUpdate> {
+  private async callProvider(refund: Refund, payment: Payment, paypalCaptureId?: string): Promise<RefundUpdate> {
     const requestKey = `hdx-refund-${refund.id}`;
     if (refund.provider === 'STRIPE') {
       if (!payment.stripePaymentIntentId) throw new DefinitiveRefundError('NO_STRIPE_INTENT');
@@ -529,7 +531,7 @@ export class RefundService {
       return { status: mapStripeRefundStatus(created.status), providerRefundId: created.id };
     }
 
-    const captureId = await this.resolvePayPalCaptureId(payment);
+    const captureId = paypalCaptureId ?? (await this.resolvePayPalCaptureId(payment));
     const created = await this.paypalService.refundCapture({
       captureId,
       amountCents: refund.amountCents,

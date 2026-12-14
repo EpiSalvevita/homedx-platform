@@ -15,6 +15,19 @@ import {
   stripeIntentMismatch,
 } from './payment-guards';
 
+/** failureReason values that block new charge attempts until finance resolves them. */
+const BLOCKING_FAILURE_REASONS = ['PROVIDER_REFUNDED_WHILE_PENDING', 'PROVIDER_DISPUTED'];
+/** Distinct alerts kept in Payment.providerAlert (older ones remain in the error log). */
+const PROVIDER_ALERT_LIMIT = 10;
+/** Bind condition matching assertChargeable, re-checked atomically at write time. */
+const CHARGEABLE_WHERE = (id: string) => ({
+  id,
+  status: 'PENDING' as const,
+  paypalCaptureId: null,
+  providerAlert: null,
+  OR: [{ failureReason: null }, { failureReason: { notIn: BLOCKING_FAILURE_REASONS } }],
+});
+
 /** Redirect targets accepted for PayPal orders when PAYPAL_REDIRECT_URL_ALLOWLIST is unset. */
 const DEFAULT_PAYPAL_REDIRECT_ALLOWLIST = ['https://homedx.app/paypal/'];
 
@@ -163,7 +176,7 @@ export class MobilePaymentService {
     body: { paymentId: string },
   ): Promise<{ clientSecret: string; paymentIntentId: string }> {
     const payment = await this.assertPaymentOwner(body.paymentId, userId);
-    this.assertPending(payment.status);
+    this.assertChargeable(payment);
 
     const { clientSecret, paymentIntentId } = await this.stripeService.createPaymentIntent(
       payment.amount,
@@ -172,7 +185,7 @@ export class MobilePaymentService {
     );
 
     const bound = await this.prisma.payment.updateMany({
-      where: { id: payment.id, status: 'PENDING' },
+      where: CHARGEABLE_WHERE(payment.id),
       data: { stripePaymentIntentId: paymentIntentId },
     });
     if (bound.count !== 1) {
@@ -209,8 +222,8 @@ export class MobilePaymentService {
       cancelUrl?: string;
     },
   ): Promise<{ orderId: string; approvalUrl: string; paymentId: string }> {
-    this.assertRedirectUrl(body.returnUrl);
-    this.assertRedirectUrl(body.cancelUrl);
+    const returnUrl = this.assertRedirectUrl(body.returnUrl);
+    const cancelUrl = this.assertRedirectUrl(body.cancelUrl);
 
     let createdHere = false;
     let payment = body.paymentId ? await this.assertPaymentOwner(body.paymentId, userId) : null;
@@ -222,15 +235,15 @@ export class MobilePaymentService {
         createdHere = true;
       }
     }
-    this.assertPending(payment.status);
+    this.assertChargeable(payment);
 
     let order: { orderId: string; approvalUrl: string };
     try {
       order = await this.paypalService.createOrder(
         payment.amount,
         payment.currency,
-        body.returnUrl,
-        body.cancelUrl,
+        returnUrl,
+        cancelUrl,
         { paymentId: payment.id },
       );
     } catch (error) {
@@ -243,7 +256,7 @@ export class MobilePaymentService {
     }
 
     const bound = await this.prisma.payment.updateMany({
-      where: { id: payment.id, status: 'PENDING' },
+      where: CHARGEABLE_WHERE(payment.id),
       // createOrder always sets custom_id = payment id, so captures must carry it.
       data: { paypalOrderId: order.orderId, paypalCustomIdSet: true },
     });
@@ -279,8 +292,8 @@ export class MobilePaymentService {
    * separated; an entry ending in "/" is a prefix, otherwise an exact URL).
    * Stops the API from being used to send payers to arbitrary sites.
    */
-  private assertRedirectUrl(url: string | undefined): void {
-    if (url === undefined) return;
+  private assertRedirectUrl(url: string | undefined): string | undefined {
+    if (url === undefined) return undefined;
     const configured = (process.env.PAYPAL_REDIRECT_URL_ALLOWLIST ?? '')
       .split(',')
       .map((s) => s.trim())
@@ -295,6 +308,8 @@ export class MobilePaymentService {
     if (!allowlist.some((entry) => href === entry || (entry.endsWith('/') && href.startsWith(entry)))) {
       throw new BadRequestException('REDIRECT_URL_NOT_ALLOWED');
     }
+    // Forward the normalised URL that was checked, not the raw input.
+    return href;
   }
 
   /**
@@ -448,10 +463,25 @@ export class MobilePaymentService {
       (await this.prisma.payment.findUnique({ where: { paypalCaptureId: capture.id! } })) ??
       (capture.orderId ? await this.prisma.payment.findUnique({ where: { paypalOrderId: capture.orderId } }) : null);
     if (!payment) {
-      this.logger.warn(`PayPal capture ${capture.id}: no payment`);
+      // A completed capture we cannot bind (e.g. an order replaced before it
+      // was paid): the payer was charged. Alert on the payment it names.
+      const owner = capture.customId
+        ? await this.prisma.payment.findUnique({ where: { id: capture.customId } })
+        : null;
+      if (owner) {
+        await this.recordProviderAlert(owner.id, `DUPLICATE_CAPTURE:${capture.id}`);
+      } else {
+        this.logger.error(`PayPal capture ${capture.id}: completed but matches no payment; finance review required`);
+      }
       return;
     }
-    if (SETTLED_PAYMENT_STATUSES.includes(payment.status)) return;
+    if (SETTLED_PAYMENT_STATUSES.includes(payment.status)) {
+      if (payment.paypalCaptureId !== capture.id || payment.transactionId !== capture.orderId) {
+        // Settled by another capture or another provider: a second charge.
+        await this.recordProviderAlert(payment.id, `DUPLICATE_CAPTURE:${capture.id}`);
+      }
+      return;
+    }
 
     const source = `PayPal capture ${capture.id}`;
     if (!payment.paypalOrderId || payment.paypalOrderId !== capture.orderId) {
@@ -628,10 +658,45 @@ export class MobilePaymentService {
     return outcome;
   }
 
-  /** Stores a provider alert for finance review and logs ids only. Never changes the status. */
+  /**
+   * Stores a provider alert for finance review and logs ids only. Never
+   * changes the status. providerAlert keeps the last PROVIDER_ALERT_LIMIT
+   * distinct alerts, ";"-separated, under the payment lock; the error log
+   * holds the full history.
+   */
   private async recordProviderAlert(paymentId: string, alert: string): Promise<void> {
     this.logger.error(`Payment ${paymentId}: provider alert ${alert}; finance review required`);
-    await this.prisma.payment.update({ where: { id: paymentId }, data: { providerAlert: alert } });
+    await this.prisma.$transaction(async (tx) => {
+      await lockPayment(tx, paymentId);
+      const current = await tx.payment.findUnique({ where: { id: paymentId }, select: { providerAlert: true } });
+      const alerts = (current?.providerAlert ?? '').split(';').filter((a) => a && a !== alert);
+      alerts.push(alert);
+      await tx.payment.update({
+        where: { id: paymentId },
+        data: { providerAlert: alerts.slice(-PROVIDER_ALERT_LIMIT).join(';') },
+      });
+    });
+  }
+
+  /**
+   * A new intent or order may be created only for a PENDING payment that has
+   * no capture in flight and is not blocked: a payment refunded or disputed
+   * before completion, or carrying a provider alert, must not be charged again
+   * until finance has resolved it.
+   */
+  private assertChargeable(payment: {
+    status: string;
+    paypalCaptureId?: string | null;
+    failureReason?: string | null;
+    providerAlert?: string | null;
+  }): void {
+    this.assertPending(payment.status);
+    if (payment.paypalCaptureId) {
+      throw new BadRequestException('PAYMENT_CAPTURE_PENDING');
+    }
+    if (payment.providerAlert || BLOCKING_FAILURE_REASONS.includes(payment.failureReason ?? '')) {
+      throw new BadRequestException('PAYMENT_BLOCKED');
+    }
   }
 
   /** Leaves the payment PENDING, records why, and logs ids only (escalate to finance). */
