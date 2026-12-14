@@ -125,7 +125,22 @@ class AuthProvider with ChangeNotifier {
     }
   }
 
+  /// Runs while the session is still valid, before it is torn down (e.g. to
+  /// unregister the push token). Failures and slowness must not block logout.
+  Future<void> Function()? beforeLogout;
+  bool _loggingOut = false;
+
   Future<void> logout() async {
+    if (!_isAuthenticated || _loggingOut) return;
+    _loggingOut = true;
+
+    final hook = beforeLogout;
+    if (hook != null) {
+      try {
+        await hook().timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
+    _loggingOut = false;
     if (!_isAuthenticated) return;
 
     _isAuthenticated = false;

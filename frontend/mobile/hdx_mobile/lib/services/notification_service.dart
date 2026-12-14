@@ -1,7 +1,8 @@
 import '../models/app_notification.dart';
 import '../core/api_service.dart';
+import 'push_service.dart';
 
-class NotificationService {
+class NotificationService implements PushTokenApi {
   final ApiService _api;
 
   NotificationService(this._api);
@@ -44,6 +45,7 @@ class NotificationService {
     }
   }
 
+  @override
   Future<void> registerPushToken(String pushToken) async {
     final response = await _api.post(
       'register-push-token',
@@ -51,6 +53,17 @@ class NotificationService {
     );
     if (response['success'] != true) {
       throw Exception(response['error']?.toString() ?? 'Failed to register push token');
+    }
+  }
+
+  @override
+  Future<void> unregisterPushToken(String pushToken) async {
+    final response = await _api.post(
+      'unregister-push-token',
+      body: {'pushToken': pushToken},
+    );
+    if (response['success'] != true) {
+      throw Exception(response['error']?.toString() ?? 'Failed to unregister push token');
     }
   }
 }

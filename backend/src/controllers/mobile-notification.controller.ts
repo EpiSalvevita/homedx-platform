@@ -1,7 +1,7 @@
 import { Body, Controller, Post, Request, UseGuards } from '@nestjs/common';
 import { MobileNotificationService } from '../services/mobile-notification.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { NotificationIdDto, PushTokenDto } from '../dto/mobile/notification.dto';
+import { NotificationIdDto, PushTokenDto, UnregisterPushTokenDto } from '../dto/mobile/notification.dto';
 import { sanitizeMobileError } from '../utils/mobile-error.util';
 import { MOBILE_API_PATH, NotificationCountResponse } from './mobile.types';
 
@@ -92,6 +92,24 @@ export class MobileNotificationController {
       return { success: true };
     } catch (error) {
       return sanitizeMobileError(error, 'Failed to register push token');
+    }
+  }
+
+  @Post('unregister-push-token')
+  @UseGuards(JwtAuthGuard)
+  async unregisterPushToken(
+    @Request() req: { user?: { sub: string } },
+    @Body() body: UnregisterPushTokenDto,
+  ) {
+    try {
+      const userId = req.user?.sub;
+      if (!userId) {
+        return { success: false, error: 'Invalid token' };
+      }
+      await this.mobileNotificationService.unregisterPushToken(userId, body?.pushToken);
+      return { success: true };
+    } catch (error) {
+      return sanitizeMobileError(error, 'Failed to unregister push token');
     }
   }
 }

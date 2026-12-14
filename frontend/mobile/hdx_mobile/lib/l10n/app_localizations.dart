@@ -2600,6 +2600,18 @@ abstract class AppLocalizations {
   /// **'Sie sind auf dem neuesten Stand.'**
   String get notifEmptyMessage;
 
+  /// No description provided for @pushForegroundNotice.
+  ///
+  /// In de, this message translates to:
+  /// **'Sie haben eine neue Benachrichtigung'**
+  String get pushForegroundNotice;
+
+  /// No description provided for @pushForegroundView.
+  ///
+  /// In de, this message translates to:
+  /// **'Ansehen'**
+  String get pushForegroundView;
+
   /// No description provided for @profileSaved.
   ///
   /// In de, this message translates to:

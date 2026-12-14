@@ -604,6 +604,8 @@
   "notifTapHint": "Tap a notification to mark it as read.",
   "notifEmptyTitle": "No notifications",
   "notifEmptyMessage": "You're all caught up.",
+  "pushForegroundNotice": "You have a new notification",
+  "pushForegroundView": "View",
   "profileSaved": "Profile saved",
   "profileErrorWith": "Error: {message}",
   "@profileErrorWith": {

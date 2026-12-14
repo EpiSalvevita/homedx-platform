@@ -1,4 +1,4 @@
-import { IsString, MinLength } from 'class-validator';
+import { IsOptional, IsString, MinLength } from 'class-validator';
 
 export class NotificationIdDto {
   @IsString()
@@ -10,4 +10,11 @@ export class PushTokenDto {
   @IsString()
   @MinLength(1)
   pushToken: string;
+}
+
+export class UnregisterPushTokenDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  pushToken?: string;
 }

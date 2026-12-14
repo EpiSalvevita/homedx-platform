@@ -1,0 +1,160 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { INestApplication } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import * as request from 'supertest';
+
+const sendMock = jest.fn();
+jest.mock('firebase-admin', () => ({
+  apps: [{}],
+  initializeApp: jest.fn(),
+  credential: { cert: jest.fn() },
+  messaging: () => ({ send: (...args: unknown[]) => sendMock(...args) }),
+}));
+
+import { AppModule } from '../src/app.module';
+import { PrismaService } from '../src/services/prisma.service';
+import { MobileNotificationService } from '../src/services/mobile-notification.service';
+import { PUSH_BODY, PUSH_TITLE } from '../src/services/push.service';
+import { bootstrapTestApp } from './test-app';
+
+const API = '/gg-homedx-json/gg-api/v1';
+
+describe('Push notifications (e2e, firebase-admin mocked)', () => {
+  let app: INestApplication;
+  let moduleFixture: TestingModule;
+  let prisma: PrismaService;
+  let notifier: MobileNotificationService;
+  let tokenA: string;
+  let tokenB: string;
+  const userA = 'push-e2e-user-a';
+  const userB = 'push-e2e-user-b';
+  const prevEnv = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+
+  beforeAll(async () => {
+    process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-for-e2e';
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = '{"type":"service_account"}';
+
+    moduleFixture = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleFixture.createNestApplication({ rawBody: true });
+    bootstrapTestApp(app);
+    await app.init();
+
+    prisma = moduleFixture.get(PrismaService);
+    notifier = moduleFixture.get(MobileNotificationService);
+    for (const [id, last] of [
+      [userA, 'PushA'],
+      [userB, 'PushB'],
+    ]) {
+      await prisma.user.upsert({
+        where: { email: `${id}@homedx.local` },
+        create: { id, email: `${id}@homedx.local`, password: 'x', firstName: 'Pat', lastName: last, role: 'USER' },
+        update: { pushToken: null },
+      });
+    }
+    const jwt = moduleFixture.get(JwtService);
+    tokenA = jwt.sign({ sub: userA, email: `${userA}@homedx.local` });
+    tokenB = jwt.sign({ sub: userB, email: `${userB}@homedx.local` });
+  });
+
+  beforeEach(() => {
+    sendMock.mockReset();
+    sendMock.mockResolvedValue('msg-id');
+  });
+
+  afterAll(async () => {
+    if (prevEnv === undefined) delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    else process.env.FIREBASE_SERVICE_ACCOUNT_JSON = prevEnv;
+    await app.close();
+  });
+
+  const token = async (id: string) =>
+    (await prisma.user.findUnique({ where: { id } }))?.pushToken ?? null;
+
+  it('sends a generic payload without PHI', async () => {
+    await request(app.getHttpServer())
+      .post(`${API}/register-push-token`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ pushToken: 'fcm-token-a' })
+      .expect(201);
+
+    await notifier.notifyUser(userA, {
+      type: 'CERTIFICATE_READY',
+      title: 'Zertifikat bereit',
+      message: 'Ihr Testzertifikat HDX-123 ist verfügbar. Ergebnis POSITIV, Rheumatologie, Dr. Muster',
+      data: { certificateId: 'cert-1' },
+      push: { route: 'certificate', id: 'cert-1' },
+    });
+
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    const msg = sendMock.mock.calls[0][0];
+    expect(msg.token).toBe('fcm-token-a');
+    expect(msg.notification).toEqual({ title: PUSH_TITLE, body: PUSH_BODY });
+    expect(msg.data).toEqual({ route: 'certificate', id: 'cert-1' });
+    const serialized = JSON.stringify(msg);
+    for (const phi of ['POSITIV', 'Rheumatologie', 'Muster', 'HDX-123', 'PushA', 'Zertifikat']) {
+      expect(serialized).not.toContain(phi);
+    }
+  });
+
+  it('defaults to the notifications route', async () => {
+    await notifier.notifyUser(userA, { type: 'PAYMENT_SUCCESS', title: 't', message: 'm' });
+    expect(sendMock.mock.calls[0][0].data).toEqual({ route: 'notifications' });
+  });
+
+  it('removes tokens FCM reports as not registered', async () => {
+    sendMock.mockRejectedValue(
+      Object.assign(new Error('gone'), { code: 'messaging/registration-token-not-registered' }),
+    );
+    await notifier.notifyUser(userA, { type: 'PAYMENT_SUCCESS', title: 't', message: 'm' });
+    expect(await token(userA)).toBeNull();
+  });
+
+  it('keeps the token and does not throw on other push failures', async () => {
+    await prisma.user.update({ where: { id: userA }, data: { pushToken: 'fcm-token-a2' } });
+    sendMock.mockRejectedValue(Object.assign(new Error('boom'), { code: 'messaging/internal-error' }));
+    await expect(
+      notifier.notifyUser(userA, { type: 'PAYMENT_SUCCESS', title: 't', message: 'm' }),
+    ).resolves.toBeUndefined();
+    expect(await token(userA)).toBe('fcm-token-a2');
+    const stored = await prisma.notification.count({ where: { userId: userA, type: 'PAYMENT_SUCCESS' } });
+    expect(stored).toBeGreaterThan(0);
+  });
+
+  it('moves a device token to the newest account', async () => {
+    await request(app.getHttpServer())
+      .post(`${API}/register-push-token`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ pushToken: 'shared-device' })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post(`${API}/register-push-token`)
+      .set('Authorization', `Bearer ${tokenB}`)
+      .send({ pushToken: 'shared-device' })
+      .expect(201);
+    expect(await token(userA)).toBeNull();
+    expect(await token(userB)).toBe('shared-device');
+  });
+
+  it('unregister-push-token clears the token and requires auth', async () => {
+    await request(app.getHttpServer()).post(`${API}/unregister-push-token`).send({}).expect(401);
+
+    // Non-matching token leaves it alone.
+    await request(app.getHttpServer())
+      .post(`${API}/unregister-push-token`)
+      .set('Authorization', `Bearer ${tokenB}`)
+      .send({ pushToken: 'other' })
+      .expect(201);
+    expect(await token(userB)).toBe('shared-device');
+
+    const res = await request(app.getHttpServer())
+      .post(`${API}/unregister-push-token`)
+      .set('Authorization', `Bearer ${tokenB}`)
+      .send({})
+      .expect(201);
+    expect(res.body.success).toBe(true);
+    expect(await token(userB)).toBeNull();
+
+    await notifier.notifyUser(userB, { type: 'PAYMENT_SUCCESS', title: 't', message: 'm' });
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+});

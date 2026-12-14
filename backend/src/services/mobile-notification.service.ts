@@ -1,7 +1,7 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { NotificationService } from './notification.service';
 import { PrismaService } from './prisma.service';
-import { PushService } from './push.service';
+import { PushService, PushTarget } from './push.service';
 
 export interface MobileNotificationRecord {
   id: string;
@@ -17,6 +17,8 @@ export interface MobileNotificationRecord {
 
 @Injectable()
 export class MobileNotificationService {
+  private readonly logger = new Logger(MobileNotificationService.name);
+
   constructor(
     private readonly notificationService: NotificationService,
     private readonly prisma: PrismaService,
@@ -49,9 +51,23 @@ export class MobileNotificationService {
   }
 
   async registerPushToken(userId: string, pushToken: string): Promise<void> {
+    // A device token belongs to one account: drop it from any other user so a
+    // shared device never receives the previous account's notifications.
+    await this.prisma.user.updateMany({
+      where: { pushToken, id: { not: userId } },
+      data: { pushToken: null },
+    });
     await this.prisma.user.update({
       where: { id: userId },
       data: { pushToken },
+    });
+  }
+
+  /** Clears the push token (logout). If a token is given, only clears when it matches. */
+  async unregisterPushToken(userId: string, pushToken?: string): Promise<void> {
+    await this.prisma.user.updateMany({
+      where: pushToken ? { id: userId, pushToken } : { id: userId },
+      data: { pushToken: null },
     });
   }
 
@@ -62,6 +78,8 @@ export class MobileNotificationService {
       title: string;
       message: string;
       data?: Record<string, unknown>;
+      /** Whitelisted deep-link target sent with the (generic) push. */
+      push?: PushTarget;
     },
   ): Promise<void> {
     await this.notificationService.create({
@@ -74,12 +92,21 @@ export class MobileNotificationService {
       data: payload.data ? JSON.stringify(payload.data) : null,
     });
 
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (user?.pushToken) {
-      await this.pushService.sendToToken(user.pushToken, {
-        title: payload.title,
-        body: payload.message,
+    // Push is best effort and PHI-free: title/message stay in the in-app inbox only.
+    try {
+      const user = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { pushToken: true },
       });
+      if (user?.pushToken) {
+        await this.pushService.sendToUser(
+          userId,
+          user.pushToken,
+          payload.push ?? { route: 'notifications' },
+        );
+      }
+    } catch {
+      this.logger.warn(`Push dispatch failed userId=${userId}`);
     }
   }
 

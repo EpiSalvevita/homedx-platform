@@ -257,6 +257,7 @@ export class CubeService {
           title: 'Zertifikat bereit',
           message: `Ihr Testzertifikat ${certificate.certificateNumber} ist verfügbar.`,
           data: { certificateId: certificate.id, rapidTestId: rapidTest.id },
+          push: { route: 'certificate', id: certificate.id },
         });
       }
     } catch (error) {

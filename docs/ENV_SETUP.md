@@ -114,7 +114,11 @@ In-app notifications work without Firebase. For device push alerts:
 3. Set `FIREBASE_ENABLED=true` in `.env` and rebuild.
 4. On the backend, set `FIREBASE_SERVICE_ACCOUNT_JSON` to the service account JSON (single line or via deploy env).
 
-The app calls `register-push-token` when FCM returns a token. Without Firebase config, push registration is skipped.
+After login (and on session restore) the app asks for notification permission (iOS prompt, Android 13+ `POST_NOTIFICATIONS`), calls `register-push-token` with the FCM token and again on token refresh, and calls `unregister-push-token` on logout. Without Firebase config or with `FIREBASE_ENABLED` unset, push is skipped and the app starts normally. `google-services.json` and `GoogleService-Info.plist` are gitignored; the Android build applies the google-services plugin only when `android/app/google-services.json` exists.
+
+**Set `FIREBASE_ENABLED=true` only for builds that bundle the config file.** On iOS a missing `GoogleService-Info.plist` aborts natively and cannot be caught from Dart.
+
+Push payloads are deliberately generic ("Neue Benachrichtigung in RheumaCheck") plus `data: {route, id}`; no results, names, specialisations, test types or appointment details. Details are only shown in the authenticated in-app inbox. The app navigates only to whitelisted route keys (`appointment`, `certificate`, `payment`, `notifications`). Tokens that FCM reports as not registered are removed server-side.
 
 ## Cube Android test configuration (local only)
 

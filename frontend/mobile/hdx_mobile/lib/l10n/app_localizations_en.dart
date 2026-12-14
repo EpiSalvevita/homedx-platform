@@ -1369,6 +1369,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get notifEmptyMessage => 'You\'re all caught up.';
 
   @override
+  String get pushForegroundNotice => 'You have a new notification';
+
+  @override
+  String get pushForegroundView => 'View';
+
+  @override
   String get profileSaved => 'Profile saved';
 
   @override
