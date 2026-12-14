@@ -69,13 +69,16 @@ For TestFlight and App Store builds you need a paid Apple Developer Program memb
 
    `HDX_BUNDLE_ID` defaults to `com.homedx.app`; override it only for local testing. The Cube
    license is bound to the bundle id (see below).
-2. Register the App ID in the Developer portal with the Bluetooth capability; create the app in
-   App Store Connect with the same bundle id.
+2. Register the App ID in the Developer portal; create the app in App Store Connect with the same
+   bundle id. There is no Bluetooth capability to enable: the Bluetooth background mode
+   (`bluetooth-central`) and usage string are configured in `Info.plist`.
 3. Increase the build number in `pubspec.yaml` (`version: x.y.z+N`), then
    `flutter build ipa --release` (or Product > Archive in Xcode on `Runner.xcworkspace`).
 4. Upload via Xcode Organizer or Transporter. Check the archive's privacy report
    (Xcode Organizer > Generate Privacy Report): it merges `ios/Runner/PrivacyInfo.xcprivacy` with the
-   plugin manifests.
+   plugin manifests. Pre-submission: also check that the Cube SDK (`CubeReader.xcframework`) ships its own
+   `PrivacyInfo.xcprivacy` and required-reason API declarations (ask BIOSYNEX if not); the app manifest
+   does not cover third-party binaries, and Apple rejects uploads with missing SDK manifests.
 5. App Store Connect: App Privacy answers must match `PrivacyInfo.xcprivacy`: health, email, name,
    phone number, physical address (address, postal code, city, country), user id, other data
    (date of birth, gender), device id (push token), purchase history, payment info, audio (video

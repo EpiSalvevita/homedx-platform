@@ -69,9 +69,11 @@ Without a keystore, `HDX_CI_DEBUG_SIGN=1` signs the release with the **debug key
 loud warning. Used by `.github/workflows/android.yml` (compile evidence, artifact not published)
 and `deploy/nas/build-artifacts.sh` (LAN preview APK). Such builds must never be distributed
 through a store or to end users. The debug-sign warning is printed with Gradle error level so it shows
-under `flutter build`; the versionName gets the suffix `-debugsigned`.
+under `flutter build`; every debug-signed release (CI and preview alike) gets the versionName suffix
+`-debugsigned`. If `android/key.properties` exists but lacks one of the four keys, **all** builds fail
+at configuration (fail closed); fix or remove the file.
 
-- Never export `HDX_CI_DEBUG_SIGN` in a shell profile, `.env` or Dockerfile; set it per command or per CI step.
+- Never export `HDX_CI_DEBUG_SIGN` or `HDX_PREVIEW_DEBUG_SIGN` in a shell profile, `.env` or Dockerfile; set it per command or per CI step.
 - `deploy/nas/build-artifacts.sh` also sets `HDX_PREVIEW_DEBUG_SIGN=1`, which forces debug signing even
   if `android/key.properties` exists, so the upload key never lands in a LAN preview APK. The file stays
   `downloads/hdx-mobile.apk` (URL unchanged); the app version carries `-debugsigned`.

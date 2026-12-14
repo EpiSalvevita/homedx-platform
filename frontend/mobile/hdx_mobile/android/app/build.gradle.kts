@@ -120,9 +120,12 @@ flutter {
 
 // Fail closed: never produce an unsigned or silently debug-signed release artifact.
 gradle.taskGraph.whenReady {
-    val mine = allTasks.filter { it.project == project && it.name.endsWith("Release") }
-    val apkRelease = mine.any { it.name.startsWith("assemble") || it.name.startsWith("package") }
-    val bundleRelease = mine.any { it.name.startsWith("bundle") }
+    val mine = allTasks.filter { it.project == project && it.name.contains("Release") }
+    // Any bundle-related release task (bundleRelease, packageReleaseBundle, signReleaseBundle, ...).
+    val bundleRelease = mine.any { it.name.contains("bundle", ignoreCase = true) }
+    val apkRelease = mine.any {
+        it.name.endsWith("Release") && (it.name.startsWith("assemble") || it.name.startsWith("package"))
+    }
     // An AAB goes to a store: never debug-signed, regardless of HDX_CI_DEBUG_SIGN.
     if (bundleRelease && !hasReleaseKeystore) {
         throw GradleException(
