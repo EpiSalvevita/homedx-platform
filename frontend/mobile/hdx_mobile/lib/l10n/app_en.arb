@@ -240,7 +240,15 @@
       }
     }
   },
-  "docBasedOnTest": "Showing doctors in {specialization}, the specialty assigned to {testName}.",
+  "docBasedOnTestGeneric": "Showing specialists in {specialization}.",
+  "@docBasedOnTestGeneric": {
+    "placeholders": {
+      "specialization": {
+        "type": "String"
+      }
+    }
+  },
+  "docBasedOnTest": "Showing specialists in {specialization}. This specialty is assigned to {testName}.",
   "@docBasedOnTest": {
     "placeholders": {
       "testName": {
@@ -251,7 +259,7 @@
       }
     }
   },
-  "docTestFallback": "test",
+  "docTestFallback": "your test",
   "docDoctorsLoadFailed": "Doctors could not be loaded",
   "docNoDoctorsFound": "No doctors found",
   "docNoDoctorsHint": "Try a different search or language.",

@@ -107,7 +107,6 @@ void main() {
     expect(bg, isNot(AppTheme.errorColor));
     expect(fg, isNot(AppTheme.errorColor));
     expect(TestResultBadge.iconColorForKind(TestResultKind.positive), isNot(AppTheme.errorColor));
-    expect(AppTheme.resultBadgePositive, AppTheme.resultPositiveContainer);
 
     // Hue of the accent and fill sits in the amber range, away from red
     // (0°/360°) and from coral errorColor (~3°).

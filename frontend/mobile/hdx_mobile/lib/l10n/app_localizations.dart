@@ -1064,10 +1064,16 @@ abstract class AppLocalizations {
   /// **'Für {testName} konnten wir aktuell keinen Facharzt für {specialization} finden. Wir zeigen Ihnen alle verfügbaren Ärzte.'**
   String docNoSpecialistFound(String testName, String specialization);
 
+  /// No description provided for @docBasedOnTestGeneric.
+  ///
+  /// In de, this message translates to:
+  /// **'Angezeigt werden Fachärzte für {specialization}.'**
+  String docBasedOnTestGeneric(String specialization);
+
   /// No description provided for @docBasedOnTest.
   ///
   /// In de, this message translates to:
-  /// **'Angezeigt werden Ärztinnen und Ärzte der Fachrichtung {specialization}, die dem Test {testName} zugeordnet ist.'**
+  /// **'Angezeigt werden Fachärzte für {specialization}. Diese Fachrichtung ist dem Test {testName} zugeordnet.'**
   String docBasedOnTest(String testName, String specialization);
 
   /// No description provided for @docTestFallback.

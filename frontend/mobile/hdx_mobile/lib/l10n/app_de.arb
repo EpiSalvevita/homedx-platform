@@ -240,7 +240,15 @@
       }
     }
   },
-  "docBasedOnTest": "Angezeigt werden Ärztinnen und Ärzte der Fachrichtung {specialization}, die dem Test {testName} zugeordnet ist.",
+  "docBasedOnTestGeneric": "Angezeigt werden Fachärzte für {specialization}.",
+  "@docBasedOnTestGeneric": {
+    "placeholders": {
+      "specialization": {
+        "type": "String"
+      }
+    }
+  },
+  "docBasedOnTest": "Angezeigt werden Fachärzte für {specialization}. Diese Fachrichtung ist dem Test {testName} zugeordnet.",
   "@docBasedOnTest": {
     "placeholders": {
       "testName": {

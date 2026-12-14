@@ -58,8 +58,8 @@ void main() {
     expect(find.text('Fachärzte für Rheumatologie'), findsOneWidget);
     expect(
       find.text(
-        'Angezeigt werden Ärztinnen und Ärzte der Fachrichtung Rheumatologie, '
-        'die dem Test RheumaCheck zugeordnet ist.',
+        'Angezeigt werden Fachärzte für Rheumatologie. '
+        'Diese Fachrichtung ist dem Test RheumaCheck zugeordnet.',
       ),
       findsOneWidget,
     );
@@ -69,6 +69,32 @@ void main() {
     expect(find.text('Dr. Klaus Becker'), findsOneWidget);
     expect(find.text('Rheumatologie'), findsOneWidget);
     expect(find.text('Dr. Sarah Müller'), findsNothing);
+  });
+
+  testWidgets('empty testTypeName uses the generic banner sentence (no test name)',
+      (tester) async {
+    await _pumpScreen(tester, testTypeId: 'rheumacheck', testTypeName: '  ');
+
+    expect(find.text('Fachärzte für Rheumatologie'), findsOneWidget);
+    expect(find.text('Angezeigt werden Fachärzte für Rheumatologie.'), findsOneWidget);
+    expect(find.textContaining('Ihren Test'), findsNothing);
+    expect(find.textContaining('mpfohlen'), findsNothing);
+  });
+
+  testWidgets('unknown test type falls back to Allgemeinmedizin, shown as such',
+      (tester) async {
+    // Fallback presentation is an open PRRC question (CHANGELOG); this pins
+    // the current behaviour so a change is deliberate.
+    await _pumpScreen(tester, testTypeId: 'unknown-type', testTypeName: 'Testkit X');
+
+    expect(find.text('Fachärzte für Allgemeinmedizin'), findsOneWidget);
+    expect(
+      find.text(
+        'Angezeigt werden Fachärzte für Allgemeinmedizin. '
+        'Diese Fachrichtung ist dem Test Testkit X zugeordnet.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('without testTypeId, no banner is shown and the first doctors render',

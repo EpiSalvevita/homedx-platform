@@ -141,15 +141,19 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
             // measurement has finished at this point, so status COMPLETED:
             // an unknown or empty class shows Unbestimmt (fail closed), never
             // Ausstehend.
-            Row(
+            // Wrap, not Row: label and badge stack at 320 px with large text.
+            Wrap(
               key: const Key('submission-cube-result'),
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
                   context.l10n.testCubeResultLabel,
                   style: FigmaUi.rubik(color: AppTheme.textColorSecondary),
                 ),
-                const SizedBox(width: 8),
                 TestResultBadge(
+                  wrapLabel: true,
                   result: UserTestResult(
                     id: widget.rapidTestId,
                     testTypeId: widget.testTypeId,

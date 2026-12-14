@@ -33,8 +33,11 @@ class AppTheme {
   // red, and must stay distinct from NEGATIVE (mint), INCONCLUSIVE (purple),
   // INVALID (grey) and PENDING (white + blue outline). Colour is never the
   // only cue: each kind also has its own label and icon (TestResultBadge).
-  // Contrast (WCAG 2.x, on the container): text >= 4.5:1, icon >= 3:1.
-  // Pinned by test/models/test_result_badge_test.dart.
+  // Pinned by test/models/test_result_badge_test.dart: badge text >= 4.5:1 on
+  // its fill for all five kinds; icon >= 3:1 for POSITIVE only. Other icons
+  // are NOT pinned and do not all meet 3:1: the NEGATIVE icon (#8DD2CF) is
+  // 1.00:1 on its own fill (result screen circle) and 1.57:1 on [surface]
+  // (Ergebnisse list). Open usability gap, see CHANGELOG and gap-assessment §5.
 
   /// POSITIVE accent (icons, outlines): amber #B45309. 5.0:1 on white,
   /// 4.6:1 on [surface], 4.2:1 on [resultPositiveContainer].
@@ -190,11 +193,6 @@ class AppTheme {
   /// Figma result badge (`50:670` Negativ): hug ~81×23, radius 6, padding 14×4.
   static const EdgeInsets resultBadgePadding = EdgeInsets.fromLTRB(14, 4, 14, 4);
   static const double resultBadgeRadius = 6;
-  /// Figma `50:674` Positiv badge fill. Aliased to [resultPositiveContainer]
-  /// (was #FF6D60, an alarm red) so the app has one positive-result colour.
-  static const Color resultBadgePositive = resultPositiveContainer;
-  /// Figma `50:670` Negativ badge fill.
-  static const Color resultBadgeNegative = accentBlue;
 
   /// Figma home top bar (`50:617`): 440×118, Clear Sky fill, single drop shadow.
   static const double homeHeaderHeight = 118;

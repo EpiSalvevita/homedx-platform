@@ -7,7 +7,17 @@ import 'figma_ui.dart';
 class TestResultBadge extends StatelessWidget {
   final UserTestResult result;
 
-  const TestResultBadge({super.key, required this.result, this.showIcon = true});
+  const TestResultBadge({
+    super.key,
+    required this.result,
+    this.showIcon = true,
+    this.wrapLabel = false,
+  });
+
+  /// When true, the label may wrap onto more lines instead of overflowing.
+  /// Only for parents that give the badge a bounded width (for example a
+  /// Wrap or Column); inside an unbounded Row it must stay false.
+  final bool wrapLabel;
 
   /// When false, the leading status icon is hidden (use where an adjacent icon
   /// already conveys the status, to avoid duplication).
@@ -34,18 +44,23 @@ class TestResultBadge extends StatelessWidget {
             Icon(iconForKind(kind), size: 16, color: foreground),
             const SizedBox(width: 6),
           ],
-          Text(
-            result.resultLabel,
-            style: FigmaUi.rubik(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: foreground,
-            ),
-          ),
+          if (wrapLabel)
+            Flexible(child: _label(foreground))
+          else
+            _label(foreground),
         ],
       ),
     );
   }
+
+  Widget _label(Color foreground) => Text(
+        result.resultLabel,
+        style: FigmaUi.rubik(
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          color: foreground,
+        ),
+      );
 
   /// Badge fill and text colour per result kind. Uses the dedicated result
   /// tokens in [AppTheme]; POSITIVE never uses [AppTheme.errorColor].

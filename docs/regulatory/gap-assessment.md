@@ -45,6 +45,9 @@ plus follow-up engineering closures.
 
 - Human/PRRC sign-off on the items above; formative usability check of the
   new positive colour (including colour-vision deficiency) is not done.
+- NEGATIVE icon contrast below 3:1 (see §5); REVOKED badge and validity 3/4 rows still coral.
+- Client classifier matches POS*/NEG* by prefix; backend is exact.
+- Allgemeinmedizin fallback presentation for unknown test types (PRRC question).
 - Positive badge still uses the `error_outline` icon, the same glyph used for
   error states. Proposed follow-up, not changed here.
 - Certificate status "Abgelaufen"/"Expired" exists but nothing sets it; the
@@ -145,6 +148,8 @@ plus follow-up engineering closures.
 
 - Positive vs error **coral color overlap** — engineering change 2026-12-14: dedicated amber positive tokens, distinctness and contrast pinned by tests. **Awaiting human/PRRC sign-off**; no formative usability evaluation yet.
 - Invalid vs pending gray similarity — labels distinct (Ausstehend vs Ungültig / Unbestimmt); pending has a white fill with blue outline, invalid a grey fill. Fills, text colours and icons now pinned as pairwise distinct by test.
+- **NEGATIVE icon contrast — open (recorded 2026-12-14, not changed):** mint `#8DD2CF` icon is 1.00:1 on its own fill (result screen circle) and 1.57:1 on `#F5F5F5` (Ergebnisse list), below WCAG 1.4.11 (3:1). Label and badge text are fine (8.9:1). Only the POSITIVE icon contrast is pinned by test.
+- Coral still used next to results — open: REVOKED certificate badge (old positive coral fill) and Cube validity 3/4 rows on the result detail.
 - Pre-consent plain-text result (`test_submission_screen.dart`) — engineering change 2026-12-14: shared styled badge. **Awaiting sign-off.**
 - Measurement failure UX — previously assessed as clear.
 

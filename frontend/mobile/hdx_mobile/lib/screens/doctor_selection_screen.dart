@@ -185,16 +185,17 @@ class _DoctorSelectionScreenState extends State<DoctorSelectionScreen> {
   Widget _buildTestContextBanner(BuildContext context) {
     final specialization =
         TestSpecializationMapping.primarySpecialization(widget.testTypeId);
-    final testName = widget.testTypeName?.trim().isNotEmpty == true
-        ? widget.testTypeName!
-        : context.l10n.docTestFallback;
+    final hasTestName = widget.testTypeName?.trim().isNotEmpty == true;
+    final testName = hasTestName ? widget.testTypeName! : context.l10n.docTestFallback;
 
     final headline = _fellBackToFullList
         ? context.l10n.docNoMatchingSpecialist
         : context.l10n.docRecommendedSpecialists(specialization);
     final body = _fellBackToFullList
         ? context.l10n.docNoSpecialistFound(testName, specialization)
-        : context.l10n.docBasedOnTest(testName, specialization);
+        : hasTestName
+            ? context.l10n.docBasedOnTest(testName, specialization)
+            : context.l10n.docBasedOnTestGeneric(specialization);
 
     return Container(
       key: const Key('doctor-selection-test-banner'),

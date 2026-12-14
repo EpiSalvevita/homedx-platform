@@ -5,6 +5,7 @@ import 'package:hdx_mobile/config/app_theme.dart';
 import 'package:hdx_mobile/screens/test_submission_screen.dart';
 import 'package:hdx_mobile/widgets/test_result_badge.dart';
 import 'package:hdx_mobile/core/api_service.dart';
+import 'package:hdx_mobile/l10n/app_localizations.dart';
 import 'package:provider/provider.dart';
 
 class _SubmissionMockApi extends ApiService {
@@ -90,7 +91,13 @@ void main() {
     expect(find.text('Results'), findsOneWidget);
   });
 
-  Future<void> pumpWithResult(WidgetTester tester, String cubeResult) async {
+  Future<void> pumpWithResult(
+    WidgetTester tester,
+    String cubeResult, {
+    Locale? locale,
+    Size size = const Size(800, 1200),
+    double textScale = 1.0,
+  }) async {
     final router = GoRouter(
       initialLocation: '/submission',
       routes: [
@@ -105,12 +112,21 @@ void main() {
         ),
       ],
     );
-    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    await tester.binding.setSurfaceSize(size);
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       Provider<ApiService>.value(
         value: _SubmissionMockApi(),
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          routerConfig: router,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -125,6 +141,11 @@ void main() {
     // Unbestimmt (never Ausstehend, never the raw string).
     ('SOMETHING_ELSE', 'Unbestimmt'),
     ('', 'Unbestimmt'),
+    // Padded and lowercase input: the shared classifier trims and uppercases.
+    ('  positive  ', 'Positiv'),
+    ('negative', 'Negativ'),
+    (' Invalid ', 'Ungültig'),
+    ('inconclusive', 'Unbestimmt'),
   ]) {
     testWidgets('pre-consent badge for cubeResult "$raw" reads "$label"', (tester) async {
       await pumpWithResult(tester, raw);
@@ -132,7 +153,7 @@ void main() {
       expect(badge, findsOneWidget);
       expect(find.descendant(of: badge, matching: find.text(label)), findsOneWidget);
       expect(find.text('Ausstehend'), findsNothing);
-      if (raw.isNotEmpty) expect(find.text(raw), findsNothing);
+      if (raw.trim().isNotEmpty) expect(find.text(raw), findsNothing);
     });
   }
 
@@ -144,5 +165,36 @@ void main() {
     final color = (container.decoration! as BoxDecoration).color;
     expect(color, AppTheme.resultPositiveContainer);
     expect(color, isNot(AppTheme.errorColor));
+  });
+
+  testWidgets('pre-consent badge in the EN locale: English label, same badge', (tester) async {
+    await pumpWithResult(tester, 'POSITIVE', locale: const Locale('en'));
+    expect(find.text('Cube result'), findsOneWidget);
+    expect(find.text('Cube-Ergebnis'), findsNothing);
+    // Badge labels come from UserTestResult and are German in every locale
+    // (existing behaviour, listed as an open item in CHANGELOG).
+    expect(
+      find.descendant(of: find.byType(TestResultBadge), matching: find.text('Positiv')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('pre-consent label and badge do not overflow at 320 px with text scale 2.0',
+      (tester) async {
+    await pumpWithResult(
+      tester,
+      'INCONCLUSIVE',
+      locale: const Locale('de'),
+      size: const Size(320, 1400),
+      textScale: 2.0,
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text('Cube-Ergebnis'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(TestResultBadge), matching: find.text('Unbestimmt')),
+      findsOneWidget,
+    );
+    final badgeRect = tester.getRect(find.byType(TestResultBadge));
+    expect(badgeRect.right, lessThanOrEqualTo(320));
   });
 }

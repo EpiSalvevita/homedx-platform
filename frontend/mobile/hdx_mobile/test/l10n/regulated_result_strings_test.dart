@@ -21,13 +21,17 @@ void main() {
     expect(en.docRecommendedSpecialists('Rheumatology'), 'Specialists in Rheumatology');
     expect(
       de.docBasedOnTest('RheumaCheck', 'Rheumatologie'),
-      'Angezeigt werden Ärztinnen und Ärzte der Fachrichtung Rheumatologie, '
-      'die dem Test RheumaCheck zugeordnet ist.',
+      'Angezeigt werden Fachärzte für Rheumatologie. '
+      'Diese Fachrichtung ist dem Test RheumaCheck zugeordnet.',
     );
     expect(
       en.docBasedOnTest('RheumaCheck', 'Rheumatology'),
-      'Showing doctors in Rheumatology, the specialty assigned to RheumaCheck.',
+      'Showing specialists in Rheumatology. This specialty is assigned to RheumaCheck.',
     );
+    expect(de.docBasedOnTestGeneric('Rheumatologie'), 'Angezeigt werden Fachärzte für Rheumatologie.');
+    expect(en.docBasedOnTestGeneric('Rheumatology'), 'Showing specialists in Rheumatology.');
+    expect(de.docTestFallback, 'Ihren Test');
+    expect(en.docTestFallback, 'your test');
   });
 
   test('pre-consent result label', () {
@@ -40,6 +44,8 @@ void main() {
       de.testRecommended('X'),
       de.docRecommendedSpecialists('X'),
       de.docBasedOnTest('T', 'X'),
+      de.docBasedOnTestGeneric('X'),
+      en.docBasedOnTestGeneric('X'),
       en.testRecommended('X'),
       en.docRecommendedSpecialists('X'),
       en.docBasedOnTest('T', 'X'),

@@ -532,8 +532,13 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String docBasedOnTestGeneric(String specialization) {
+    return 'Angezeigt werden Fachärzte für $specialization.';
+  }
+
+  @override
   String docBasedOnTest(String testName, String specialization) {
-    return 'Angezeigt werden Ärztinnen und Ärzte der Fachrichtung $specialization, die dem Test $testName zugeordnet ist.';
+    return 'Angezeigt werden Fachärzte für $specialization. Diese Fachrichtung ist dem Test $testName zugeordnet.';
   }
 
   @override

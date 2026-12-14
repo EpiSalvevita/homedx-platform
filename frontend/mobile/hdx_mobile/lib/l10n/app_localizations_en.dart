@@ -527,12 +527,17 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String docBasedOnTest(String testName, String specialization) {
-    return 'Showing doctors in $specialization, the specialty assigned to $testName.';
+  String docBasedOnTestGeneric(String specialization) {
+    return 'Showing specialists in $specialization.';
   }
 
   @override
-  String get docTestFallback => 'test';
+  String docBasedOnTest(String testName, String specialization) {
+    return 'Showing specialists in $specialization. This specialty is assigned to $testName.';
+  }
+
+  @override
+  String get docTestFallback => 'your test';
 
   @override
   String get docDoctorsLoadFailed => 'Doctors could not be loaded';
