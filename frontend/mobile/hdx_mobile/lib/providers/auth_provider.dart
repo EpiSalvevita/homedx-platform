@@ -161,8 +161,8 @@ class AuthProvider with ChangeNotifier {
   }
 
   /// Enrolment forced at login (MFA_ENROLMENT_REQUIRED) or from the profile.
-  Future<MfaEnrolmentStart> startMfaEnrolment({bool atLogin = false}) {
-    return _authService.startMfaEnrolment(mfaToken: atLogin ? _pendingMfaToken : null);
+  Future<MfaEnrolmentStart> startMfaEnrolment({bool atLogin = false, String? password}) {
+    return _authService.startMfaEnrolment(mfaToken: atLogin ? _pendingMfaToken : null, password: password);
   }
 
   Future<MfaEnrolmentConfirm> confirmMfaEnrolment(String code, {bool atLogin = false}) async {

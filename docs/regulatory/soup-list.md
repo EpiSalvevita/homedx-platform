@@ -90,6 +90,7 @@ No new third-party package was added, on either side.
 
 - **TOTP (RFC 6238 / RFC 4226) and base32** are implemented in-house in `backend/src/auth/totp.ts` on Node's built-in `crypto` (HMAC-SHA1), instead of adding `otplib`. Verified against the RFC 4226 Appendix D and RFC 6238 Appendix B test vectors (SHA-1/256/512) in `backend/test/totp.e2e-spec.ts`.
 - **Secret encryption** (AES-256-GCM, key id for rotation) uses Node's built-in `crypto` (`backend/src/auth/secret-box.ts`).
+- **In-house software items (not SOUP, listed here for the risk file):** (a) TOTP/HOTP and base32 (`backend/src/auth/totp.ts`); (b) the AES-256-GCM secret box (`backend/src/auth/secret-box.ts`, Node `crypto`, 16-byte tag, user id as AAD); (c) the refresh-token family logic with grace window and row locks (`backend/src/services/session.service.ts`); (d) the web cross-tab refresh lock (`lib/core/session_refresh_coordinator_web.dart`, browser Web Locks API through `dart:js_interop`, no package). They are verified by the e2e and unit tests named in the CHANGELOG, not by third-party qualification.
 - **Refresh tokens** use `crypto.randomBytes`; the JWT access tokens and MFA challenges use the existing `@nestjs/jwt` / `jsonwebtoken` (HS256 pinned).
 - **Mobile:** `flutter_secure_storage` (existing) holds the refresh token; `url_launcher` (existing) opens the `otpauth://` link in an authenticator app. No QR package is used (the enrolment shows the secret and link as text); adding one later needs an entry here.
 

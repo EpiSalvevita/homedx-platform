@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
-import { getJwtSecret } from '../config/env.config';
+import { getJwtSecret, legacySessionsAllowed } from '../config/env.config';
 import { AUTH_COOKIE_NAME } from '../config/auth-cookie.config';
 import { IS_PUBLIC_KEY } from './public.decorator';
 import { PrismaService } from '../services/prisma.service';
@@ -56,6 +56,14 @@ export class JwtAuthGuard implements CanActivate {
       // legacy 24 h tokens (accepted until they expire); MFA challenge
       // tokens and anything else are refused.
       if (payload.typ !== undefined && payload.typ !== 'access') {
+        throw unauthorized(TOKEN_INVALID, 'Invalid token');
+      }
+      // Short-lived access tokens are always bound to a session family.
+      if (payload.typ === 'access' && typeof payload.sid !== 'string') {
+        throw unauthorized(TOKEN_INVALID, 'Invalid token');
+      }
+      // Legacy tokens end with the legacy period (LEGACY_SESSIONS_UNTIL).
+      if (payload.typ === undefined && !legacySessionsAllowed()) {
         throw unauthorized(TOKEN_INVALID, 'Invalid token');
       }
 

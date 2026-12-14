@@ -891,7 +891,7 @@
   "mfaEnrolConfirmButton": "Finish setup",
   "mfaRestart": "Restart setup",
   "mfaCopy": "Copy",
-  "mfaCopied": "Copied to clipboard",
+  "mfaCopied": "Copied. The clipboard will be cleared after 60 seconds.",
   "mfaRecoveryTitle": "Your recovery codes",
   "mfaRecoveryBody": "Each code works exactly once if you cannot use your authenticator app. The codes are shown only now. Keep them somewhere safe.",
   "mfaRecoveryCopyAll": "Copy all codes",
@@ -905,7 +905,7 @@
   "mfaGraceBannerBody": "Protect your account with a second factor. Two-factor sign-in will become mandatory for doctor accounts.",
   "mfaGraceBannerAction": "Set up now",
   "mfaGraceBannerDismiss": "Dismiss",
-  "mfaErrorInvalidCode": "The code is invalid or was already used. Please wait for the next code.",
+  "mfaErrorInvalidCode": "The code does not match. Please check what you typed or wait for the next code in your authenticator app.",
   "mfaErrorLocked": "Too many wrong codes. Two-factor sign-in is locked for 15 minutes.",
   "mfaErrorChallengeExpired": "The sign-in has expired. Please sign in again.",
   "mfaErrorEnrolmentExpired": "The setup has expired. Please start it again.",
@@ -913,5 +913,12 @@
   "mfaErrorNotEligible": "Two-factor sign-in is not available for this account.",
   "mfaErrorRateLimited": "Too many attempts. Please wait a minute.",
   "mfaErrorGeneric": "Confirmation failed. Please try again.",
-  "mfaStatusRemaining": "Recovery codes left: {count}"
+  "mfaStatusRemaining": "Recovery codes left: {count}",
+  "mfaPasswordPrompt": "Please enter your password to confirm before setting up two-factor sign-in.",
+  "mfaPasswordContinue": "Continue",
+  "mfaErrorPasswordInvalid": "The password is not correct.",
+  "mfaErrorEmailUnverified": "Please confirm your email address first.",
+  "mfaRegenerateTitle": "New recovery codes",
+  "mfaRegenerateBody": "Replaces all recovery codes; the previous codes stop working. Enter your password and a current code from your authenticator app.",
+  "mfaRegenerateButton": "Create new codes"
 }

@@ -369,16 +369,19 @@ function parseMfaKey(name: string, raw: string): MfaKey {
  * AES-256-GCM keys for TOTP secrets. MFA_ENCRYPTION_KEY encrypts new secrets;
  * MFA_ENCRYPTION_KEY_PREVIOUS (optional, comma list) only decrypts, for key
  * rotation: a secret is re-encrypted with the current key on its next use.
- * Required in production. Outside production a key is derived from
- * JWT_SECRET so local runs and tests work without extra setup.
+ * Required whenever NODE_ENV is not "development" or "test" (production,
+ * staging, NAS preview, unset). Only in development and test a key is derived
+ * from JWT_SECRET so local runs and CI work without extra setup.
  */
 export function getMfaEncryptionKeys(): { current: MfaKey; previous: MfaKey[] } {
   const raw = process.env.MFA_ENCRYPTION_KEY?.trim();
   let current: MfaKey;
   if (raw) {
     current = parseMfaKey('MFA_ENCRYPTION_KEY', raw);
-  } else if (isProductionEnv()) {
-    throw new Error('MFA_ENCRYPTION_KEY is required in production (openssl rand -base64 32)');
+  } else if (!isDevOrTestEnv()) {
+    throw new Error(
+      'MFA_ENCRYPTION_KEY is required unless NODE_ENV is development or test (openssl rand -base64 32)',
+    );
   } else {
     const derived = Buffer.from(
       hkdfSync('sha256', getJwtSecret(), 'homedx-mfa-dev', 'mfa-secret-key', 32),
@@ -393,7 +396,36 @@ export function getMfaEncryptionKeys(): { current: MfaKey; previous: MfaKey[] } 
   return { current, previous };
 }
 
+function isDevOrTestEnv(): boolean {
+  return process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
+}
+
+/** Default end of the legacy 24 h session path (clients without "client"). */
+export const DEFAULT_LEGACY_SESSIONS_UNTIL = '2027-03-31';
+
+/**
+ * Until this instant (LEGACY_SESSIONS_UNTIL, YYYY-MM-DD UTC, default
+ * 2027-03-31) patients on app builds without refresh support still get the
+ * legacy 24 h token, and tokens without "typ" are accepted. Afterwards both
+ * are refused. Set to "off" to end the legacy path immediately.
+ */
+export function getLegacySessionsUntil(): Date | null {
+  const raw = process.env.LEGACY_SESSIONS_UNTIL?.trim() || DEFAULT_LEGACY_SESSIONS_UNTIL;
+  if (raw.toLowerCase() === 'off') return null;
+  const parsed = parseStrictIsoDate(raw);
+  if (!parsed) {
+    throw new Error('LEGACY_SESSIONS_UNTIL must be YYYY-MM-DD (UTC) or "off"');
+  }
+  return parsed;
+}
+
+export function legacySessionsAllowed(now: Date = new Date()): boolean {
+  const until = getLegacySessionsUntil();
+  return until !== null && now.getTime() < until.getTime();
+}
+
 export function validateSessionAndMfaConfig(): void {
+  getLegacySessionsUntil();
   getAccessTokenTtlSeconds();
   getRefreshTokenTtlMs();
   getMfaRequiredRoles();

@@ -79,6 +79,26 @@ export class MfaChallengeDto extends LangBodyDto {
   mfaToken: string;
 }
 
+export class MfaEnrolStartDto extends LangBodyDto {
+  /** Current password, re-entered (step-up) before a factor can be bound. */
+  @IsString()
+  @MinLength(1)
+  @MaxLength(256)
+  password: string;
+}
+
+export class MfaRegenerateRecoveryCodesDto extends LangBodyDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(256)
+  password: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(16)
+  code: string;
+}
+
 export class MfaEnrolConfirmDto extends LangBodyDto {
   @IsString()
   @MinLength(1)

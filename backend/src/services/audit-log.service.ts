@@ -30,6 +30,12 @@ export class AuditLogService {
         return AuditAction.MFA_LOCKED;
       case 'SESSION_REUSE_DETECTED':
         return AuditAction.SESSION_REUSE_DETECTED;
+      case 'MFA_RESET':
+        return AuditAction.MFA_RESET;
+      case 'MFA_RECOVERY_CODE_USED':
+        return AuditAction.MFA_RECOVERY_CODE_USED;
+      case 'MFA_RECOVERY_CODES_REGENERATED':
+        return AuditAction.MFA_RECOVERY_CODES_REGENERATED;
       default:
         return AuditAction.VIEW;
     }

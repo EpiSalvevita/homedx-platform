@@ -17,14 +17,22 @@ import {
   getRefreshCookieClearOptions,
   getRefreshCookieOptions,
 } from '../config/auth-cookie.config';
-import { getJwtSecret } from '../config/env.config';
-import { MFA_ERROR_CODES, MfaError, REFRESH_INVALID, unauthorized } from '../utils/session-codes';
+import { getJwtSecret, getRefreshTokenTtlMs, legacySessionsAllowed } from '../config/env.config';
+import {
+  APP_UPDATE_REQUIRED,
+  MFA_ERROR_CODES,
+  MfaError,
+  REFRESH_INVALID,
+  unauthorized,
+} from '../utils/session-codes';
 import {
   LoginDto,
   LogoutDto,
   MfaChallengeDto,
   MfaEnrolConfirmDto,
+  MfaEnrolStartDto,
   MfaLoginEnrolConfirmDto,
+  MfaRegenerateRecoveryCodesDto,
   RefreshSessionDto,
   SessionClient,
   VerifyMfaDto,
@@ -76,9 +84,20 @@ export class MobileAuthController {
     client: SessionClient | undefined,
   ): Promise<LoginResponse> {
     if (!client) {
+      // Legacy 24 h path: patients on old app builds only, until LEGACY_SESSIONS_UNTIL.
+      if (this.mfaService.isEligible(user.role) || !legacySessionsAllowed()) {
+        return { success: false, error: APP_UPDATE_REQUIRED };
+      }
       const token = this.sessionService.signLegacyAccessToken(user);
       res.cookie(AUTH_COOKIE_NAME, token, getAuthCookieOptions());
       return { success: true, token };
+    }
+    if (client === 'web') {
+      // A new web login replaces this browser's previous session.
+      await this.revokeFamilyOfAccessToken(
+        (req.cookies as Record<string, string> | undefined)?.[AUTH_COOKIE_NAME],
+        getRefreshTokenTtlMs(),
+      );
     }
     const session = await this.sessionService.createSession(user, req.headers['user-agent']);
     if (client === 'web') {
@@ -92,6 +111,25 @@ export class MobileAuthController {
       refreshToken: session.refreshToken,
       expiresIn: session.expiresIn,
     };
+  }
+
+  /**
+   * Revokes the family of an access token we issued (signature checked,
+   * expiry ignored up to [maxAgeMs] after expiry). Used by logout and by a
+   * new web login. Anything else is ignored.
+   */
+  private async revokeFamilyOfAccessToken(token: string | undefined, maxAgeMs: number): Promise<void> {
+    if (!token) return;
+    const payload = await this.jwtService
+      .verifyAsync<{ sid?: string; typ?: string; exp?: number }>(token, {
+        secret: getJwtSecret(),
+        algorithms: ['HS256'],
+        ignoreExpiration: true,
+      })
+      .catch(() => null);
+    if (!payload || payload.typ !== 'access' || typeof payload.sid !== 'string') return;
+    if (typeof payload.exp !== 'number' || payload.exp * 1000 < Date.now() - maxAgeMs) return;
+    await this.sessionService.revokeFamily(payload.sid, 'LOGOUT');
   }
 
   private clearSessionCookies(res: Response): void {
@@ -117,6 +155,8 @@ export class MobileAuthController {
     try {
       const result = await this.authService.login(body.user, body.pw, body.lang);
       if (result.status === 'mfa') {
+        // Builds without "client" cannot complete MFA: ask for an update.
+        if (!body.client) return { success: false, error: APP_UPDATE_REQUIRED };
         // No session and no cookie until the second factor is done.
         return { success: false, error: result.code, mfaToken: result.mfaToken };
       }
@@ -140,7 +180,7 @@ export class MobileAuthController {
         code: body.code,
         recoveryCode: body.recoveryCode,
       });
-      return await this.issueSession(res, req, user, body.client);
+      return await this.issueSession(res, req, user, body.client ?? 'mobile');
     } catch (error) {
       return this.mfaFailure(error, 'Anmeldung fehlgeschlagen');
     }
@@ -173,7 +213,7 @@ export class MobileAuthController {
         body.mfaToken,
         body.code,
       );
-      const session = await this.issueSession(res, req, user, body.client);
+      const session = await this.issueSession(res, req, user, body.client ?? 'mobile');
       return { ...session, recoveryCodes };
     } catch (error) {
       return this.mfaFailure(error, 'Request failed');
@@ -184,9 +224,16 @@ export class MobileAuthController {
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post('mfa-enrol-start')
   @UseGuards(JwtAuthGuard)
-  async mfaEnrolStart(@Request() req: { user: { sub: string } }): Promise<MfaEnrolStartResponse> {
+  async mfaEnrolStart(
+    @Request() req: { user: { sub: string } },
+    @Body() body: MfaEnrolStartDto,
+  ): Promise<MfaEnrolStartResponse> {
     try {
-      const result = await this.mfaService.startEnrolment(req.user.sub);
+      // A stolen session alone must not be able to bind an attacker's authenticator.
+      const result = await this.mfaService.startEnrolment(req.user.sub, {
+        password: body.password,
+        requirePassword: true,
+      });
       return { success: true, ...result };
     } catch (error) {
       return this.mfaFailure(error, 'Request failed');
@@ -197,11 +244,38 @@ export class MobileAuthController {
   @Post('mfa-enrol-confirm')
   @UseGuards(JwtAuthGuard)
   async mfaEnrolConfirm(
-    @Request() req: { user: { sub: string } },
+    @Req() req: ExpressRequest & { user: { sub: string; sid?: string; email: string; role: string } },
     @Body() body: MfaEnrolConfirmDto,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<MfaEnrolConfirmResponse> {
     try {
-      const result = await this.mfaService.confirmEnrolment(req.user.sub, body.code);
+      // Every other session is signed out; this one continues with a new token.
+      const keep = typeof req.user.sid === 'string' ? req.user.sid : null;
+      const result = await this.mfaService.confirmEnrolment(req.user.sub, body.code, keep);
+      if (!keep) return { success: true, recoveryCodes: result.recoveryCodes };
+      const access = this.sessionService.signAccessToken(
+        { id: req.user.sub, email: req.user.email, role: req.user.role, tokenVersion: result.tokenVersion },
+        keep,
+      );
+      if ((req.cookies as Record<string, string> | undefined)?.[AUTH_COOKIE_NAME]) {
+        res.cookie(AUTH_COOKIE_NAME, access.token, getAccessCookieOptions());
+      }
+      return { success: true, recoveryCodes: result.recoveryCodes, token: access.token, expiresIn: access.expiresIn };
+    } catch (error) {
+      return this.mfaFailure(error, 'Request failed');
+    }
+  }
+
+  /** New recovery codes (old ones stop working); needs password and a current TOTP code. */
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @Post('mfa-recovery-codes-regenerate')
+  @UseGuards(JwtAuthGuard)
+  async regenerateRecoveryCodes(
+    @Request() req: { user: { sub: string } },
+    @Body() body: MfaRegenerateRecoveryCodesDto,
+  ): Promise<MfaEnrolConfirmResponse> {
+    try {
+      const result = await this.mfaService.regenerateRecoveryCodes(req.user.sub, body.password, body.code);
       return { success: true, recoveryCodes: result.recoveryCodes };
     } catch (error) {
       return this.mfaFailure(error, 'Request failed');
@@ -257,38 +331,26 @@ export class MobileAuthController {
 
   /**
    * Mobile logout: revokes the refresh token family. Public so that it works
-   * with an expired access token; a valid bearer token's family is revoked too.
-   * Always answers success (no token oracle).
+   * with an expired access token; a bearer token's family is revoked too if
+   * it expired less than 24 h ago. It reads no cookies and sets none, so a
+   * cross-site request cannot use it against a browser session (web logout
+   * is unset-authentication). Always answers success (no token oracle).
    */
   @Public()
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post('logout')
-  async logout(
-    @Body() body: LogoutDto,
-    @Req() req: ExpressRequest,
-    @Res({ passthrough: true }) res: Response,
-  ): Promise<MobileResponse> {
+  async logout(@Body() body: LogoutDto, @Req() req: ExpressRequest): Promise<MobileResponse> {
     try {
       if (body.refreshToken) {
         await this.sessionService.revokeFamilyByToken(body.refreshToken);
       }
       const bearer = req.headers.authorization?.split(' ');
       if (bearer?.[0] === 'Bearer' && bearer[1]) {
-        const payload = await this.jwtService
-          .verifyAsync<{ sid?: string; typ?: string }>(bearer[1], {
-            secret: getJwtSecret(),
-            algorithms: ['HS256'],
-            ignoreExpiration: true,
-          })
-          .catch(() => null);
-        if (payload?.typ === 'access' && typeof payload.sid === 'string') {
-          await this.sessionService.revokeFamily(payload.sid);
-        }
+        await this.revokeFamilyOfAccessToken(bearer[1], 24 * 60 * 60 * 1000);
       }
     } catch (error) {
       this.logger.warn(`Logout revocation failed: ${(error as Error)?.name ?? 'unknown'}`);
     }
-    this.clearSessionCookies(res);
     return { success: true };
   }
 
@@ -465,7 +527,7 @@ export class MobileAuthController {
       return { success: false, error: 'Invalid token' };
     }
     if (typeof req.user.sid === 'string') {
-      await this.sessionService.revokeFamily(req.user.sid);
+      await this.sessionService.revokeFamily(req.user.sid, 'LOGOUT');
     }
     this.clearSessionCookies(res);
     return { success: true };

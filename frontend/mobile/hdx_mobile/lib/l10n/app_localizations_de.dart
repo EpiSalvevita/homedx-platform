@@ -2004,7 +2004,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get mfaCopy => 'Kopieren';
 
   @override
-  String get mfaCopied => 'In die Zwischenablage kopiert';
+  String get mfaCopied =>
+      'Kopiert. Die Zwischenablage wird nach 60 Sekunden geleert.';
 
   @override
   String get mfaRecoveryTitle => 'Ihre Wiederherstellungscodes';
@@ -2049,7 +2050,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get mfaErrorInvalidCode =>
-      'Der Code ist ungültig oder wurde bereits verwendet. Bitte warten Sie auf den nächsten Code.';
+      'Der Code stimmt nicht. Bitte prüfen Sie die Eingabe oder warten Sie auf den nächsten Code in Ihrer Authenticator-App.';
 
   @override
   String get mfaErrorLocked =>
@@ -2083,4 +2084,28 @@ class AppLocalizationsDe extends AppLocalizations {
   String mfaStatusRemaining(int count) {
     return 'Verbleibende Wiederherstellungscodes: $count';
   }
+
+  @override
+  String get mfaPasswordPrompt =>
+      'Bitte geben Sie zur Bestätigung Ihr Passwort ein, bevor Sie die Zwei-Faktor-Anmeldung einrichten.';
+
+  @override
+  String get mfaPasswordContinue => 'Weiter';
+
+  @override
+  String get mfaErrorPasswordInvalid => 'Das Passwort ist nicht korrekt.';
+
+  @override
+  String get mfaErrorEmailUnverified =>
+      'Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse.';
+
+  @override
+  String get mfaRegenerateTitle => 'Neue Wiederherstellungscodes';
+
+  @override
+  String get mfaRegenerateBody =>
+      'Ersetzt alle Wiederherstellungscodes, die bisherigen Codes funktionieren danach nicht mehr. Geben Sie Ihr Passwort und einen aktuellen Code aus Ihrer Authenticator-App ein.';
+
+  @override
+  String get mfaRegenerateButton => 'Neue Codes erzeugen';
 }

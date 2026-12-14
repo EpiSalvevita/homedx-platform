@@ -264,11 +264,13 @@ class AuthService {
   }
 
   /// Enrolment start, either forced at login ([mfaToken]) or from a session.
-  Future<MfaEnrolmentStart> startMfaEnrolment({String? mfaToken}) async {
+  /// Starts enrolment. At login the challenge [mfaToken] proves the password;
+  /// from a signed-in session the [password] must be entered again.
+  Future<MfaEnrolmentStart> startMfaEnrolment({String? mfaToken, String? password}) async {
     try {
       final response = mfaToken != null
           ? await _apiService.post('/mfa-login-enrol-start', body: {'mfaToken': mfaToken}, includeAuth: false)
-          : await _apiService.post('/mfa-enrol-start');
+          : await _apiService.post('/mfa-enrol-start', body: {'password': password ?? ''});
       if (response['success'] == true && response['secret'] is String) {
         return MfaEnrolmentStart.success(
           response['secret'] as String,
@@ -297,13 +299,38 @@ class AuthService {
           : await _apiService.post('/mfa-enrol-confirm', body: {'code': code});
       final codes = response['recoveryCodes'];
       if (response['success'] == true && codes is List) {
+        final token = response['token'];
+        if (mfaToken == null && token is String && token.isNotEmpty) {
+          // Session enrolment: the server signed out every other session and
+          // bumped the token version; this session continues with this token.
+          _apiService.setAuthToken(token);
+        }
         return MfaEnrolmentConfirm.success(
           codes.map((c) => c.toString()).toList(),
-          pendingSession: response['token'] != null ? response : null,
+          pendingSession: mfaToken != null && token != null ? response : null,
         );
       }
       final raw = response['error']?.toString() ?? kMfaInvalidCode;
       return MfaEnrolmentConfirm.failure(raw);
+    } on ApiException catch (e) {
+      return MfaEnrolmentConfirm.failure(e.statusCode == 429 ? kMfaRateLimitedCode : e.message);
+    } catch (e) {
+      return MfaEnrolmentConfirm.failure('Unexpected error: $e');
+    }
+  }
+
+  /// Replaces the recovery codes; needs the password and a current code.
+  Future<MfaEnrolmentConfirm> regenerateRecoveryCodes({required String password, required String code}) async {
+    try {
+      final response = await _apiService.post(
+        '/mfa-recovery-codes-regenerate',
+        body: {'password': password, 'code': code},
+      );
+      final codes = response['recoveryCodes'];
+      if (response['success'] == true && codes is List) {
+        return MfaEnrolmentConfirm.success(codes.map((c) => c.toString()).toList());
+      }
+      return MfaEnrolmentConfirm.failure(response['error']?.toString() ?? kMfaInvalidCode);
     } on ApiException catch (e) {
       return MfaEnrolmentConfirm.failure(e.statusCode == 429 ? kMfaRateLimitedCode : e.message);
     } catch (e) {

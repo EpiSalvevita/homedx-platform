@@ -66,7 +66,8 @@
     "prestart:dev": "fuser -k 4000/tcp 4010/tcp || true",
     "seed:doctors": "npx ts-node prisma/seed-doctors.ts",
     "seed:mock-doctor-data": "npx ts-node prisma/seed-mock-doctor-data.ts",
-    "seed:legal": "npx ts-node prisma/seed-legal-pages.ts"
+    "seed:legal": "npx ts-node prisma/seed-legal-pages.ts",
+    "mfa:reset": "npx ts-node prisma/mfa-reset.ts"
   },
   "overrides": {
     "proxy-addr": "2.0.8"

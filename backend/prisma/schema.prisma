@@ -60,6 +60,8 @@ model User {
   /// Failed MFA attempts since the last success or lock; lock after 5.
   mfaFailedAttempts   Int       @default(0)
   mfaLockedUntil      DateTime?
+  /// Number of locks since the last success; the lock duration doubles per lock (max 24 h).
+  mfaLockCount        Int       @default(0)
   refreshTokens       RefreshToken[]
   mfaRecoveryCodes    MfaRecoveryCode[]
   auditLogs     AuditLog[]
@@ -86,13 +88,18 @@ model RefreshToken {
   createdAt     DateTime  @default(now())
   expiresAt     DateTime
   revokedAt     DateTime?
+  /// ROTATED, LOGOUT, REUSE, CREDENTIALS (password reset), MFA_CHANGED, ADMIN.
+  revokedReason String?
   replacedById  String?
+  /// User.tokenVersion when the family was started; rotation is refused on mismatch.
+  tokenVersion  Int       @default(0)
   /// Optional SHA-256 of the User-Agent header (no IP address is stored).
   userAgentHash String?
   user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([familyId])
+  @@index([expiresAt])
 }
 
 /// One-time MFA recovery code (SHA-256 hash only), shown once at enrolment.
@@ -105,7 +112,6 @@ model MfaRecoveryCode {
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, codeHash])
-  @@index([userId])
 }
 
 model TestKit {
@@ -468,6 +474,12 @@ enum AuditAction {
   MFA_LOCKED
   /// A revoked refresh token was presented: the family was revoked.
   SESSION_REUSE_DETECTED
+  /// Second factor removed by an operator (admin reset procedure).
+  MFA_RESET
+  /// A one-time recovery code was used to sign in.
+  MFA_RECOVERY_CODE_USED
+  /// Recovery codes were replaced by a new set.
+  MFA_RECOVERY_CODES_REGENERATED
 }
 
 enum AuditEntityType {

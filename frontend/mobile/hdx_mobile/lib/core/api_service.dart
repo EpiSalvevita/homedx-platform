@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 import 'http_client_factory.dart';
 import 'constants.dart';
+import 'session_refresh_coordinator.dart';
 
 /// Server code on a 401 whose access token is merely expired (refreshable).
 const String kTokenExpiredCode = 'TOKEN_EXPIRED';
@@ -26,6 +27,9 @@ class ApiService {
   /// One refresh at a time: concurrent 401s wait for the same refresh.
   Future<bool>? _refreshInFlight;
 
+  /// Cross-tab single flight on web (Web Locks), in-memory elsewhere.
+  final SessionRefreshCoordinator _refreshCoordinator;
+
   /// Called after every successful refresh so the caller can persist the
   /// rotated refresh token (mobile secure storage). [refreshToken] is null on web.
   Future<void> Function(String accessToken, String? refreshToken)? onTokensRefreshed;
@@ -39,9 +43,12 @@ class ApiService {
     @visibleForTesting http.Client? client,
     // Test seam: defaults to kIsWeb (cookie-based refresh on web).
     @visibleForTesting bool? cookieRefresh,
+    @visibleForTesting SessionRefreshCoordinator? refreshCoordinator,
   })  : baseUrl = baseUrl ?? AppConstants.apiBaseUrl,
         _authToken = authToken,
         _cookieRefresh = cookieRefresh ?? kIsWeb,
+        _refreshCoordinator = refreshCoordinator ??
+            ((cookieRefresh ?? kIsWeb) ? SessionRefreshCoordinator() : LocalSessionRefreshCoordinator()),
         defaultHeaders = headers ?? {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
@@ -75,12 +82,16 @@ class ApiService {
   /// Rotates the session. Returns true with a new access token, false when
   /// the server refused the refresh token (session over). Network errors are
   /// thrown, so being offline never logs anyone out. Concurrent callers share
-  /// one request, so a refresh token is never presented twice (which the
-  /// server would treat as reuse and revoke the whole session).
-  Future<bool> refreshSession() {
+  /// one request (and on web one tab at a time, see
+  /// [SessionRefreshCoordinator]), so a refresh token is normally never
+  /// presented twice.
+  ///
+  /// [staleSince] (epoch ms): when the failed request was sent. On web, a
+  /// refresh by another tab after that moment makes this one unnecessary.
+  Future<bool> refreshSession({int? staleSince}) {
     final inFlight = _refreshInFlight;
     if (inFlight != null) return inFlight;
-    final future = _performRefresh();
+    final future = _cookieRefresh ? _performWebRefresh(staleSince) : _performMobileRefresh();
     _refreshInFlight = future;
     future.then((_) => null, onError: (_) => null).whenComplete(() {
       if (identical(_refreshInFlight, future)) _refreshInFlight = null;
@@ -88,26 +99,87 @@ class ApiService {
     return future;
   }
 
-  Future<bool> _performRefresh() async {
-    if (!_canRefresh) return false;
-    final response = await _client
-        .post(
-          _apiUri('/refresh-session'),
-          headers: Map<String, String>.from(defaultHeaders),
-          body: jsonEncode(_cookieRefresh ? <String, dynamic>{} : {'refreshToken': _refreshToken}),
-        )
-        .timeout(AppConstants.apiTimeout);
-    if (response.statusCode >= 200 && response.statusCode < 300) {
-      final body = jsonDecode(response.body) as Map<String, dynamic>;
-      final token = body['token'];
-      if (body['success'] == true && token is String && token.isNotEmpty) {
-        _authToken = token;
-        final rotated = body['refreshToken'];
-        if (rotated is String && rotated.isNotEmpty) _refreshToken = rotated;
-        await onTokensRefreshed?.call(token, rotated is String ? rotated : null);
+  Future<http.Response> _postRefresh(Map<String, dynamic> body) => _client
+      .post(
+        _apiUri('/refresh-session'),
+        headers: Map<String, String>.from(defaultHeaders),
+        body: jsonEncode(body),
+      )
+      .timeout(AppConstants.apiTimeout);
+
+  /// Web: the refresh token is the HttpOnly cookie; one tab at a time.
+  Future<bool> _performWebRefresh(int? staleSince) {
+    return _refreshCoordinator.run(() async {
+      final last = _refreshCoordinator.lastRefreshAt();
+      if (staleSince != null && last != null && last >= staleSince) {
+        // Another tab refreshed after our request left: the shared access
+        // cookie is new. Drop the stale in-memory token (the server prefers
+        // the Authorization header) so the retry authenticates by cookie.
+        _authToken = null;
         return true;
       }
+      final response = await _postRefresh(<String, dynamic>{});
+      final token = _successToken(response);
+      if (token != null) {
+        _authToken = token;
+        _refreshCoordinator.markRefreshed(DateTime.now().millisecondsSinceEpoch);
+        await onTokensRefreshed?.call(token, null);
+        return true;
+      }
+      return _refused(response);
+    });
+  }
+
+  /// Mobile: the rotated refresh token is persisted before the new access
+  /// token is used. A timeout or connection error is retried once right away
+  /// with the same token: if the server had rotated (response lost), the
+  /// server's 30 s grace window answers the retry with a fresh successor
+  /// instead of treating it as reuse. If the app is killed between the
+  /// server's rotation and persisting, the stored token is the retired one;
+  /// within 30 s it still works, later the session ends (fail closed: the
+  /// user signs in again).
+  Future<bool> _performMobileRefresh() async {
+    final presented = _refreshToken;
+    if (presented == null || presented.isEmpty) return false;
+    final body = <String, dynamic>{'refreshToken': presented};
+    http.Response response;
+    try {
+      response = await _postRefresh(body);
+    } on TimeoutException {
+      response = await _postRefresh(body);
+    } on http.ClientException {
+      response = await _postRefresh(body);
     }
+    final token = _successToken(response);
+    if (token != null) {
+      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+      final rotated = decoded['refreshToken'];
+      final newRefresh = rotated is String && rotated.isNotEmpty ? rotated : null;
+      try {
+        // Persist first: after this point the old token is retired server-side.
+        await onTokensRefreshed?.call(token, newRefresh);
+      } catch (e) {
+        developer.log('Persisting the rotated session failed: ${e.runtimeType}', name: 'ApiService');
+      }
+      if (newRefresh != null) _refreshToken = newRefresh;
+      _authToken = token;
+      return true;
+    }
+    return _refused(response);
+  }
+
+  static String? _successToken(http.Response response) {
+    if (response.statusCode < 200 || response.statusCode >= 300) return null;
+    try {
+      final body = jsonDecode(response.body);
+      final token = body is Map ? body['token'] : null;
+      return body is Map && body['success'] == true && token is String && token.isNotEmpty ? token : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool _refused(http.Response response) {
     if (response.statusCode == 401 || response.statusCode == 403 || response.statusCode < 300) {
       _authToken = null;
       _refreshToken = null;
@@ -138,6 +210,7 @@ class ApiService {
       await refreshSession();
     }
     final usedToken = _authToken;
+    final sentAt = DateTime.now().millisecondsSinceEpoch;
     final response = await send();
     if (!_isTokenExpired(response)) return response;
     if (_authToken != null && _authToken != usedToken) {
@@ -145,7 +218,7 @@ class ApiService {
       return send();
     }
     if (!_canRefresh) return response;
-    final refreshed = await refreshSession();
+    final refreshed = await refreshSession(staleSince: sentAt);
     return refreshed ? send() : response;
   }
 

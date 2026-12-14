@@ -1980,7 +1980,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mfaCopy => 'Copy';
 
   @override
-  String get mfaCopied => 'Copied to clipboard';
+  String get mfaCopied =>
+      'Copied. The clipboard will be cleared after 60 seconds.';
 
   @override
   String get mfaRecoveryTitle => 'Your recovery codes';
@@ -2025,7 +2026,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mfaErrorInvalidCode =>
-      'The code is invalid or was already used. Please wait for the next code.';
+      'The code does not match. Please check what you typed or wait for the next code in your authenticator app.';
 
   @override
   String get mfaErrorLocked =>
@@ -2056,4 +2057,28 @@ class AppLocalizationsEn extends AppLocalizations {
   String mfaStatusRemaining(int count) {
     return 'Recovery codes left: $count';
   }
+
+  @override
+  String get mfaPasswordPrompt =>
+      'Please enter your password to confirm before setting up two-factor sign-in.';
+
+  @override
+  String get mfaPasswordContinue => 'Continue';
+
+  @override
+  String get mfaErrorPasswordInvalid => 'The password is not correct.';
+
+  @override
+  String get mfaErrorEmailUnverified =>
+      'Please confirm your email address first.';
+
+  @override
+  String get mfaRegenerateTitle => 'New recovery codes';
+
+  @override
+  String get mfaRegenerateBody =>
+      'Replaces all recovery codes; the previous codes stop working. Enter your password and a current code from your authenticator app.';
+
+  @override
+  String get mfaRegenerateButton => 'Create new codes';
 }

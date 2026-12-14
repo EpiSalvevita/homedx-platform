@@ -899,7 +899,7 @@
   "mfaEnrolConfirmButton": "Einrichtung abschließen",
   "mfaRestart": "Einrichtung neu starten",
   "mfaCopy": "Kopieren",
-  "mfaCopied": "In die Zwischenablage kopiert",
+  "mfaCopied": "Kopiert. Die Zwischenablage wird nach 60 Sekunden geleert.",
   "mfaRecoveryTitle": "Ihre Wiederherstellungscodes",
   "mfaRecoveryBody": "Jeder Code funktioniert genau einmal, falls Sie keinen Zugriff auf Ihre Authenticator-App haben. Die Codes werden nur jetzt angezeigt. Bewahren Sie sie sicher auf.",
   "mfaRecoveryCopyAll": "Alle Codes kopieren",
@@ -913,7 +913,7 @@
   "mfaGraceBannerBody": "Schützen Sie Ihr Konto mit einem zweiten Faktor. Für ärztliche Konten wird die Zwei-Faktor-Anmeldung künftig verpflichtend.",
   "mfaGraceBannerAction": "Jetzt einrichten",
   "mfaGraceBannerDismiss": "Hinweis schließen",
-  "mfaErrorInvalidCode": "Der Code ist ungültig oder wurde bereits verwendet. Bitte warten Sie auf den nächsten Code.",
+  "mfaErrorInvalidCode": "Der Code stimmt nicht. Bitte prüfen Sie die Eingabe oder warten Sie auf den nächsten Code in Ihrer Authenticator-App.",
   "mfaErrorLocked": "Zu viele falsche Codes. Die Zwei-Faktor-Anmeldung ist für 15 Minuten gesperrt.",
   "mfaErrorChallengeExpired": "Die Anmeldung ist abgelaufen. Bitte melden Sie sich erneut an.",
   "mfaErrorEnrolmentExpired": "Die Einrichtung ist abgelaufen. Bitte starten Sie sie erneut.",
@@ -929,5 +929,12 @@
         "type": "int"
       }
     }
-  }
+  },
+  "mfaPasswordPrompt": "Bitte geben Sie zur Bestätigung Ihr Passwort ein, bevor Sie die Zwei-Faktor-Anmeldung einrichten.",
+  "mfaPasswordContinue": "Weiter",
+  "mfaErrorPasswordInvalid": "Das Passwort ist nicht korrekt.",
+  "mfaErrorEmailUnverified": "Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse.",
+  "mfaRegenerateTitle": "Neue Wiederherstellungscodes",
+  "mfaRegenerateBody": "Ersetzt alle Wiederherstellungscodes, die bisherigen Codes funktionieren danach nicht mehr. Geben Sie Ihr Passwort und einen aktuellen Code aus Ihrer Authenticator-App ein.",
+  "mfaRegenerateButton": "Neue Codes erzeugen"
 }

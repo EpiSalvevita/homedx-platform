@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../config/app_theme.dart';
 import '../l10n/l10n_ext.dart';
+import '../utils/sensitive_clipboard.dart';
 import 'figma_ui.dart';
 
 /// One-time display of MFA recovery codes. Continue stays disabled until the
@@ -21,7 +21,7 @@ class _MfaRecoveryCodesViewState extends State<MfaRecoveryCodesView> {
   bool _busy = false;
 
   Future<void> _copyAll() async {
-    await Clipboard.setData(ClipboardData(text: widget.codes.join('\n')));
+    await copySensitive(widget.codes.join('\n'));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.mfaCopied)));
   }

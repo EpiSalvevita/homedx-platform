@@ -3701,7 +3701,7 @@ abstract class AppLocalizations {
   /// No description provided for @mfaCopied.
   ///
   /// In de, this message translates to:
-  /// **'In die Zwischenablage kopiert'**
+  /// **'Kopiert. Die Zwischenablage wird nach 60 Sekunden geleert.'**
   String get mfaCopied;
 
   /// No description provided for @mfaRecoveryTitle.
@@ -3785,7 +3785,7 @@ abstract class AppLocalizations {
   /// No description provided for @mfaErrorInvalidCode.
   ///
   /// In de, this message translates to:
-  /// **'Der Code ist ungültig oder wurde bereits verwendet. Bitte warten Sie auf den nächsten Code.'**
+  /// **'Der Code stimmt nicht. Bitte prüfen Sie die Eingabe oder warten Sie auf den nächsten Code in Ihrer Authenticator-App.'**
   String get mfaErrorInvalidCode;
 
   /// No description provided for @mfaErrorLocked.
@@ -3835,6 +3835,48 @@ abstract class AppLocalizations {
   /// In de, this message translates to:
   /// **'Verbleibende Wiederherstellungscodes: {count}'**
   String mfaStatusRemaining(int count);
+
+  /// No description provided for @mfaPasswordPrompt.
+  ///
+  /// In de, this message translates to:
+  /// **'Bitte geben Sie zur Bestätigung Ihr Passwort ein, bevor Sie die Zwei-Faktor-Anmeldung einrichten.'**
+  String get mfaPasswordPrompt;
+
+  /// No description provided for @mfaPasswordContinue.
+  ///
+  /// In de, this message translates to:
+  /// **'Weiter'**
+  String get mfaPasswordContinue;
+
+  /// No description provided for @mfaErrorPasswordInvalid.
+  ///
+  /// In de, this message translates to:
+  /// **'Das Passwort ist nicht korrekt.'**
+  String get mfaErrorPasswordInvalid;
+
+  /// No description provided for @mfaErrorEmailUnverified.
+  ///
+  /// In de, this message translates to:
+  /// **'Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse.'**
+  String get mfaErrorEmailUnverified;
+
+  /// No description provided for @mfaRegenerateTitle.
+  ///
+  /// In de, this message translates to:
+  /// **'Neue Wiederherstellungscodes'**
+  String get mfaRegenerateTitle;
+
+  /// No description provided for @mfaRegenerateBody.
+  ///
+  /// In de, this message translates to:
+  /// **'Ersetzt alle Wiederherstellungscodes, die bisherigen Codes funktionieren danach nicht mehr. Geben Sie Ihr Passwort und einen aktuellen Code aus Ihrer Authenticator-App ein.'**
+  String get mfaRegenerateBody;
+
+  /// No description provided for @mfaRegenerateButton.
+  ///
+  /// In de, this message translates to:
+  /// **'Neue Codes erzeugen'**
+  String get mfaRegenerateButton;
 }
 
 class _AppLocalizationsDelegate

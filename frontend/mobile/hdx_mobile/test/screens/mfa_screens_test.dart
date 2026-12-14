@@ -49,6 +49,25 @@ class _MfaMockApi extends ApiService {
           'refreshToken': 'synthetic-refresh',
           'recoveryCodes': List.generate(10, (i) => 'AAAA$i-BBBB$i'),
         };
+      case '/get-mfa-status':
+        return {'success': true, 'mfa': mfaStatus};
+      case '/mfa-enrol-start':
+        return body?['password'] == 'Synthetic-Pass1!'
+            ? {
+                'success': true,
+                'secret': 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
+                'otpauthUri': 'otpauth://totp/homeDX%3Asynthetic?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
+              }
+            : {'success': false, 'error': 'MFA_PASSWORD_INVALID'};
+      case '/mfa-enrol-confirm':
+        return {
+          'success': true,
+          'token': 'synthetic-access-after-enrol',
+          'expiresIn': 900,
+          'recoveryCodes': List.generate(10, (i) => 'CCCC-DDDD-EEEE-FFF$i'),
+        };
+      case '/mfa-recovery-codes-regenerate':
+        return {'success': true, 'recoveryCodes': List.generate(10, (i) => 'GGGG-HHHH-JJJJ-KKK$i')};
       case '/get-user-data':
         return {
           'success': true,
@@ -58,7 +77,29 @@ class _MfaMockApi extends ApiService {
     return {'success': false};
   }
 
+  Map<String, dynamic> mfaStatus = {'enabled': false, 'eligible': true, 'required': false, 'recoveryCodesRemaining': 0};
+
   List<String> get endpoints => calls.map((c) => c.$1).toList();
+}
+
+Widget _settingsHarness(_MfaMockApi api) {
+  final authService = AuthService(api);
+  final auth = AuthProvider(authService);
+  final router = GoRouter(
+    initialLocation: '/security/mfa',
+    routes: [
+      GoRoute(path: '/security/mfa', builder: (_, _) => const MfaEnrolScreen(atLogin: false)),
+      GoRoute(path: '/profile', builder: (_, _) => const Scaffold(body: Text('PROFILE'))),
+    ],
+  );
+  return MultiProvider(
+    providers: [
+      Provider<ApiService>.value(value: api),
+      Provider<AuthService>.value(value: authService),
+      ChangeNotifierProvider<AuthProvider>.value(value: auth),
+    ],
+    child: MaterialApp.router(routerConfig: router),
+  );
 }
 
 late GoRouter _router;
@@ -145,7 +186,7 @@ void main() {
     await tester.enterText(find.byType(TextField).first, '000000');
     await tester.tap(find.byKey(const ValueKey('mfa-verify-button')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Der Code ist ungültig'), findsOneWidget);
+    expect(find.textContaining('Der Code stimmt nicht'), findsOneWidget);
     expect(_auth.isAuthenticated, isFalse);
     expect(_location(), '/login/mfa');
 
@@ -203,5 +244,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(_auth.isAuthenticated, isTrue);
     expect(_location(), '/home');
+  });
+
+  testWidgets('settings enrolment asks for the password first and switches to the new access token', (tester) async {
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final api = _MfaMockApi({'success': false})..setAuthToken('synthetic-access-before');
+    await tester.pumpWidget(_settingsHarness(api));
+    await tester.pumpAndSettle();
+
+    expect(api.endpoints, isNot(contains('/mfa-enrol-start')));
+    expect(find.byKey(const ValueKey('mfa-password-field')), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'wrong-synthetic');
+    await tester.tap(find.byKey(const ValueKey('mfa-password-continue')));
+    await tester.pumpAndSettle();
+    expect(find.text('Das Passwort ist nicht korrekt.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mfa-password-field')), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, 'Synthetic-Pass1!');
+    await tester.tap(find.byKey(const ValueKey('mfa-password-continue')));
+    await tester.pumpAndSettle();
+    expect(find.text('JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, '123456');
+    await tester.tap(find.byKey(const ValueKey('mfa-enrol-confirm')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('CCCC-DDDD-EEEE-FFF0'), findsOneWidget);
+    // Other sessions were ended server-side; this one continues with the new token.
+    expect(api.authToken, 'synthetic-access-after-enrol');
+  });
+
+  testWidgets('with MFA on, recovery codes can be replaced with password and a current code', (tester) async {
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final api = _MfaMockApi({'success': false})
+      ..mfaStatus = {'enabled': true, 'eligible': true, 'required': false, 'recoveryCodesRemaining': 3};
+    await tester.pumpWidget(_settingsHarness(api));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const ValueKey('mfa-regen-password-field')), 'Synthetic-Pass1!');
+    await tester.enterText(find.byKey(const ValueKey('mfa-regen-code-field')), '123456');
+    await tester.tap(find.byKey(const ValueKey('mfa-regen-button')));
+    await tester.pumpAndSettle();
+
+    final call = api.calls.firstWhere((c) => c.$1 == '/mfa-recovery-codes-regenerate').$2;
+    expect(call, {'password': 'Synthetic-Pass1!', 'code': '123456'});
+    expect(find.textContaining('GGGG-HHHH-JJJJ-KKK0'), findsOneWidget);
   });
 }

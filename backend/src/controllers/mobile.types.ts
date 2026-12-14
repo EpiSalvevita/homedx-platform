@@ -26,6 +26,9 @@ export interface MfaEnrolStartResponse extends MobileResponse {
 
 export interface MfaEnrolConfirmResponse extends MobileResponse {
   recoveryCodes?: string[];
+  /** Session enrolment: new access token for this session (tokenVersion was bumped). */
+  token?: string;
+  expiresIn?: number;
 }
 
 export interface MfaStatusResponse extends MobileResponse {

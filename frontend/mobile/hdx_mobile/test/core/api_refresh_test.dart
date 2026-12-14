@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:hdx_mobile/core/api_service.dart';
+import 'package:hdx_mobile/core/session_refresh_coordinator.dart';
 
 /// Transparent session refresh in ApiService (synthetic tokens only).
 void main() {
@@ -13,6 +14,8 @@ void main() {
   late Completer<void> refreshGate;
   late int refreshStatus;
   late bool refreshThrows;
+  late int refreshThrowsTimes;
+  late bool cookieSession;
   late String validToken;
   late String expiredCode;
 
@@ -25,6 +28,10 @@ void main() {
           refreshBodies.add(jsonDecode(req.body) as Map<String, dynamic>);
           await refreshGate.future;
           if (refreshThrows) throw http.ClientException('offline');
+          if (refreshThrowsTimes > 0) {
+            refreshThrowsTimes--;
+            throw http.ClientException('connection reset');
+          }
           if (refreshStatus != 201) {
             return json({'statusCode': 401, 'code': 'REFRESH_INVALID'}, refreshStatus);
           }
@@ -33,6 +40,8 @@ void main() {
         }
         final bearer = req.headers['Authorization'];
         if (bearer == 'Bearer $validToken') return json({'success': true, 'path': req.url.path}, 201);
+        // Web: no bearer, the (simulated) shared access cookie authenticates.
+        if (bearer == null && cookieSession) return json({'success': true, 'path': req.url.path}, 201);
         return json({'statusCode': 401, 'message': 'Token expired', 'code': expiredCode}, 401);
       });
 
@@ -42,6 +51,8 @@ void main() {
     refreshGate = Completer<void>()..complete();
     refreshStatus = 201;
     refreshThrows = false;
+    refreshThrowsTimes = 0;
+    cookieSession = false;
     validToken = 'access-new';
     expiredCode = 'TOKEN_EXPIRED';
   });
@@ -125,6 +136,73 @@ void main() {
     await expectLater(api.post('/get-user-data'), throwsA(isA<ApiException>()));
     expect(unauthorized, 0);
     expect(api.refreshToken, 'refresh-1');
+    // One immediate retry with the same token (server grace window), then give up.
+    expect(refreshCalls, 2);
+    expect(refreshBodies.map((b) => b['refreshToken']).toSet(), {'refresh-1'});
+  });
+
+  test('lost refresh response: retried once with the same token, then the session continues', () async {
+    final api = mobileApi();
+    refreshThrowsTimes = 1;
+    final res = await api.post('/get-user-data');
+    expect(res['success'], isTrue);
+    expect(refreshCalls, 2);
+    expect(refreshBodies.map((b) => b['refreshToken']).toList(), ['refresh-1', 'refresh-1']);
+    expect(api.refreshToken, 'refresh-2');
+  });
+
+  test('the rotated refresh token is persisted before the new access token is used', () async {
+    final api = mobileApi();
+    final seen = <String?>[];
+    api.onTokensRefreshed = (access, refresh) async {
+      // At persist time the client still holds the old tokens.
+      seen..add(api.authToken)..add(api.refreshToken)..add(refresh);
+    };
+    await api.post('/get-user-data');
+    expect(seen, ['access-old', 'refresh-1', 'refresh-2']);
+    expect(api.authToken, 'access-new');
+    expect(api.refreshToken, 'refresh-2');
+  });
+
+  test('a failure to persist does not break the running session', () async {
+    final api = mobileApi();
+    api.onTokensRefreshed = (access, refresh) async => throw StateError('storage unavailable');
+    final res = await api.post('/get-user-data');
+    expect(res['success'], isTrue);
+    expect(api.refreshToken, 'refresh-2');
+  });
+
+  test('web: a refresh by another tab after the request was sent is reused (no second refresh)', () async {
+    final coordinator = LocalSessionRefreshCoordinator()
+      ..markRefreshed(DateTime.now().millisecondsSinceEpoch + 60000);
+    final api = ApiService(
+      baseUrl: 'http://test.invalid',
+      client: client(),
+      cookieRefresh: true,
+      refreshCoordinator: coordinator,
+    )..setAuthToken('access-old');
+    // The other tab's refresh already put a new access cookie in the shared jar.
+    cookieSession = true;
+    final res = await api.post('/get-user-data');
+    expect(res['success'], isTrue);
+    expect(refreshCalls, 0);
+    // The stale in-memory bearer is dropped so the cookie is used.
+    expect(api.authToken, isNull);
+  });
+
+  test('web: refreshes run inside the cross-tab coordinator and record their time', () async {
+    final coordinator = _RecordingCoordinator();
+    final api = ApiService(
+      baseUrl: 'http://test.invalid',
+      client: client(),
+      cookieRefresh: true,
+      refreshCoordinator: coordinator,
+    )..setAuthToken('access-old');
+    final res = await api.post('/get-user-data');
+    expect(res['success'], isTrue);
+    expect(coordinator.runs, 1);
+    expect(coordinator.lastRefreshAt(), isNotNull);
+    expect(refreshCalls, 1);
   });
 
   test('mobile cold start: only a refresh token, the access token is fetched first', () async {
@@ -148,4 +226,14 @@ void main() {
     await expectLater(api.post('/login', includeAuth: false), throwsA(isA<ApiException>()));
     expect(refreshCalls, 0);
   });
+}
+
+class _RecordingCoordinator extends LocalSessionRefreshCoordinator {
+  int runs = 0;
+
+  @override
+  Future<T> run<T>(Future<T> Function() body) {
+    runs++;
+    return super.run(body);
+  }
 }
