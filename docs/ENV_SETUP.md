@@ -4,6 +4,8 @@ Canonical guide for backend and Flutter env vars, Cube Android assets, and WSL2 
 
 ## Backend Environment Variables
 
+Runtime: Node.js 24 LTS (`backend/package.json` `engines` >=24 <25; Node 20 reached end of life in April 2026).
+
 Copy the template and adjust for local development:
 
 ```bash
