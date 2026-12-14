@@ -12,7 +12,9 @@ import 'l10n/app_localizations.dart';
 import 'config/app_router.dart';
 import 'config/app_scroll_behavior.dart';
 import 'core/api_service.dart';
+import 'core/hdx_log.dart';
 import 'services/auth_service.dart';
+import 'services/bluetooth_service.dart' show configureBluetoothPluginLogging;
 import 'services/payment_service.dart';
 import 'providers/auth_provider.dart';
 import 'providers/bluetooth_provider.dart';
@@ -23,12 +25,18 @@ import 'providers/notification_provider.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // PHI: framework/uncaught errors print only their type outside the log gate.
+  installHdxErrorHandlers();
 
   if (kIsWeb) {
     usePathUrlStrategy();
   }
 
   await dotenv.load(fileName: '.env');
+
+  if (!kIsWeb) {
+    await configureBluetoothPluginLogging();
+  }
 
   if (!kIsWeb) {
     await initStripe();

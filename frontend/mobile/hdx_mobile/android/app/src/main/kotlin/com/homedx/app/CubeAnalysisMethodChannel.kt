@@ -21,9 +21,53 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 
-/** Unified tag for logcat: `adb logcat -s HDX_CUBE:D` */
-private fun cubeTrace(msg: String) {
-    Log.i("HDX_CUBE", msg)
+/**
+ * Unified tag for logcat: `adb logcat -s HDX_CUBE:D`
+ *
+ * PHI-free lifecycle traces only (phases, states, counts, booleans). Never pass
+ * result values/classes, measurement UIDs, device names, config paths/URIs or
+ * raw MethodChannel arguments here; use [cubeTraceDebug] for those.
+ */
+internal fun cubeTrace(msg: String, tag: String = "HDX_CUBE") {
+    Log.i(tag, msg)
+}
+
+/**
+ * True only for the `debug` build type. `BuildConfig.DEBUG` alone is not
+ * enough: the Flutter Gradle plugin creates the `profile` build type with
+ * `initWith(debug)`, so `BuildConfig.DEBUG` is also true in profile builds.
+ * `BUILD_TYPE` is "debug", "profile" or "release".
+ */
+private val PHI_LOGS_ENABLED: Boolean = BuildConfig.BUILD_TYPE == "debug"
+
+/**
+ * Traces that may carry PHI or identifiers (result rows, UIDs, device names,
+ * config sources and asset names, MethodChannel arguments, exception
+ * messages). Written only in the `debug` build type, never in profile or
+ * release builds. The message lambda is not evaluated otherwise.
+ */
+private inline fun cubeTraceDebug(tag: String = "HDX_CUBE", msg: () -> String) {
+    if (PHI_LOGS_ENABLED) {
+        Log.i(tag, msg())
+    }
+}
+
+/**
+ * PHI-free warning (fixed text only). The overload with an exception logs
+ * only the exception class outside the `debug` build type (messages and
+ * stack traces can contain paths, asset names or SDK data).
+ */
+private fun cubeWarn(tag: String, msg: String) {
+    Log.w(tag, msg)
+}
+
+/** Warning with an exception: class only outside the `debug` build type. */
+private fun cubeWarn(tag: String, msg: String, e: Throwable) {
+    if (PHI_LOGS_ENABLED) {
+        Log.w(tag, msg, e)
+    } else {
+        Log.w(tag, "$msg: ${e.javaClass.simpleName}")
+    }
 }
 
 class CubeBridge(
@@ -60,8 +104,9 @@ class CubeBridge(
     }
 
     private val devicesObserver = Observer<List<DeviceInterface.DeviceInfo>> { devices ->
-        cubeTrace("LiveData devices count=${devices.size} ${devices.mapIndexed { i, d -> "#$i:${d.name}[${d.commType}]" }}")
-        Log.i("CubeBridge", "devices count=${devices.size} names=${devices.joinToString { it.name }}")
+        cubeTrace("LiveData devices count=${devices.size}")
+        cubeTraceDebug { "LiveData devices ${devices.mapIndexed { i, d -> "#$i:${d.name}[${d.commType}]" }}" }
+        cubeTraceDebug("CubeBridge") { "devices count=${devices.size} names=${devices.joinToString { it.name }}" }
         eventSink?.success(
             mapOf(
                 "type" to "devices",
@@ -77,8 +122,9 @@ class CubeBridge(
     }
 
     private val measurementsObserver = Observer<List<MeasurementData>> { measurements ->
-        cubeTrace("LiveData measurements count=${measurements.size} uids=${measurements.map { it.uid }}")
-        Log.i("CubeBridge", "measurements count=${measurements.size}")
+        cubeTrace("LiveData measurements count=${measurements.size}")
+        cubeTraceDebug { "LiveData measurements uids=${measurements.map { it.uid }}" }
+        cubeTrace("measurements count=${measurements.size}", tag = "CubeBridge")
         eventSink?.success(
             mapOf(
                 "type" to "measurements",
@@ -88,14 +134,10 @@ class CubeBridge(
     }
 
     private val resultsObserver = Observer<List<ResultData>> { results ->
-        cubeTrace(
-            "LiveData measurementResults count=${results.size} " +
-                results.joinToString { "${it.name}=${it.resultValueFormatted}" }
-        )
-        Log.i(
-            "CubeBridge",
-            "results count=${results.size} summary=${results.joinToString { "${it.name}=${it.resultValueFormatted}${it.unit}/${it.resultClass}" }}",
-        )
+        cubeTrace("LiveData measurementResults count=${results.size}")
+        cubeTraceDebug("CubeBridge") {
+            "results count=${results.size} summary=${results.joinToString { "${it.name}=${it.resultValueFormatted}${it.unit}/${it.resultClass}" }}"
+        }
         eventSink?.success(
             mapOf(
                 "type" to "results",
@@ -124,14 +166,14 @@ class CubeBridge(
         ).setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                 cubeTrace("EventChannel onListen (Flutter subscribed)")
-                Log.i("CubeBridge", "EventChannel onListen (Flutter subscribed to cube/events)")
+                cubeTrace("EventChannel onListen (Flutter subscribed to cube/events)", tag = "CubeBridge")
                 eventSink = events
                 observeOnMainThread()
             }
 
             override fun onCancel(arguments: Any?) {
                 cubeTrace("EventChannel onCancel (Flutter unsubscribed) — native observers removed")
-                Log.i("CubeBridge", "EventChannel onCancel (Flutter unsubscribed)")
+                cubeTrace("EventChannel onCancel (Flutter unsubscribed)", tag = "CubeBridge")
                 removeObservers()
                 eventSink = null
             }
@@ -157,7 +199,7 @@ class CubeBridge(
                 viewModel.disconnectDevice(/* finishCurrentOperation = */ true, /* shutDown = */ false)
             }
         } catch (e: Exception) {
-            Log.w("CubeBridge", "dispose: disconnectDevice failed", e)
+            cubeWarn("CubeBridge", "dispose: disconnectDevice failed", e)
         }
     }
 
@@ -165,7 +207,7 @@ class CubeBridge(
         fun doAttach() {
             if (liveDataObserversAttached) return
             cubeTrace("observeForever: state, lastMessage, devices, measurements, measurementResults")
-            Log.i("CubeBridge", "Attaching LiveData observers to EventChannel sink")
+            cubeTrace("Attaching LiveData observers to EventChannel sink", tag = "CubeBridge")
             viewModel.state.observeForever(stateObserver)
             viewModel.lastMessage.observeForever(messageObserver)
             viewModel.devices.observeForever(devicesObserver)
@@ -201,7 +243,7 @@ class CubeBridge(
 
     private fun emitState(state: EState) {
         cubeTrace("emit state → ${state.name}")
-        Log.i("CubeBridge", "state -> ${state.name}")
+        cubeTrace("state -> ${state.name}", tag = "CubeBridge")
         eventSink?.success(
             mapOf("type" to "state", "state" to state.name),
         )
@@ -212,9 +254,9 @@ class CubeBridge(
             "emit message type=${msg.msgType.name} code=0x${msg.msgCode.toString(16)} (${msg.msgCode}) data=${msg.msgData} " +
                 "info=${runCatching { msg.getInfoMessage().name }.getOrNull()}"
         )
-        Log.i(
-            "CubeBridge",
+        cubeTrace(
             "message msgType=${msg.msgType.name} msgCode=0x${msg.msgCode.toString(16)} (${msg.msgCode}) msgData=${msg.msgData} info=${runCatching { msg.getInfoMessage().name }.getOrNull()}",
+            tag = "CubeBridge",
         )
         val payload = mutableMapOf<String, Any>(
             "type" to "message",
@@ -232,7 +274,7 @@ class CubeBridge(
                 }
                 else -> {}
             }
-        }.onFailure { e -> Log.w("CubeBridge", "infoMessage attach failed", e) }
+        }.onFailure { e -> cubeWarn("CubeBridge", "infoMessage attach failed", e) }
         eventSink?.success(payload)
     }
 
@@ -243,18 +285,19 @@ class CubeBridge(
             stream.close()
             if (!valid) {
                 cubeTrace("WARNING: bundled cube_license.dat rejected by SDK (invalid or expired)")
-                android.util.Log.w("CubeBridge", "Bundled Cube license is invalid or expired")
+                cubeWarn("CubeBridge", "Bundled Cube license is invalid or expired")
             } else {
                 cubeTrace("cube_license.dat loaded OK")
             }
         } catch (e: Exception) {
-            cubeTrace("ERROR loading cube_license.dat: ${e.message}")
-            android.util.Log.e("CubeBridge", "Failed to load bundled Cube license", e)
+            cubeTrace("ERROR loading cube_license.dat: ${e.javaClass.simpleName}")
+            cubeWarn("CubeBridge", "Failed to load bundled Cube license", e)
         }
     }
 
     private fun handleMethod(call: MethodCall, result: MethodChannel.Result) {
-        cubeTrace("MethodCall ← ${call.method} args=${call.arguments}")
+        cubeTrace("MethodCall ← ${call.method}")
+        cubeTraceDebug { "MethodCall ← ${call.method} args=${call.arguments}" }
         when (call.method) {
             "getVersion" -> {
                 val v = viewModel.getVersion()
@@ -292,7 +335,8 @@ class CubeBridge(
                     return result.error("invalid_args", "Device index out of range", null)
                 }
                 val d = devices[index]
-                cubeTrace("connectDevice index=$index name=${d.name} comm=${d.commType} disableButton=$disableButton")
+                cubeTrace("connectDevice index=$index comm=${d.commType} disableButton=$disableButton")
+                cubeTraceDebug { "connectDevice name=${d.name}" }
                 viewModel.connectDevice(d, disableButton)
                 result.success(true)
             }
@@ -332,7 +376,8 @@ class CubeBridge(
                             val uri = Uri.parse(configUriStr)
                             val s = application.contentResolver.openInputStream(uri)
                             if (s == null) {
-                                cubeTrace("startEvaluation ERROR open_failed uri=$configUriStr")
+                                cubeTrace("startEvaluation ERROR open_failed (uri)")
+                                cubeTraceDebug { "startEvaluation open_failed uri=$configUriStr" }
                                 result.error(
                                     "open_failed",
                                     "Cube config Uri could not be opened: $configUriStr",
@@ -343,8 +388,8 @@ class CubeBridge(
                             stream = s
                             sourceLabel = "uri:${uri.scheme}"
                         } catch (e: Exception) {
-                            cubeTrace("startEvaluation ERROR uri: ${e.message}")
-                            Log.e("CubeBridge", "open Cube config Uri failed", e)
+                            cubeTrace("startEvaluation ERROR uri: ${e.javaClass.simpleName}")
+                            cubeTraceDebug("CubeBridge") { "open Cube config Uri failed: ${Log.getStackTraceString(e)}" }
                             result.error(
                                 "open_failed",
                                 e.message ?: e.toString(),
@@ -357,7 +402,8 @@ class CubeBridge(
                         try {
                             val f = File(configAbsolutePathStr)
                             if (!f.isFile || !f.canRead()) {
-                                cubeTrace("startEvaluation ERROR unreadable path=$configAbsolutePathStr")
+                                cubeTrace("startEvaluation ERROR unreadable (path)")
+                                cubeTraceDebug { "startEvaluation unreadable path=$configAbsolutePathStr" }
                                 result.error(
                                     "open_failed",
                                     "Cube config path missing or unreadable: $configAbsolutePathStr",
@@ -365,12 +411,12 @@ class CubeBridge(
                                 )
                                 return
                             }
-                            cubeTrace("startEvaluation path file=${f.name} sizeBytes=${f.length()}")
+                            cubeTraceDebug { "startEvaluation path file=${f.name} sizeBytes=${f.length()}" }
                             stream = FileInputStream(f)
                             sourceLabel = "path:${f.name}"
                         } catch (e: Exception) {
-                            cubeTrace("startEvaluation ERROR path: ${e.message}")
-                            Log.e("CubeBridge", "open Cube config path failed", e)
+                            cubeTrace("startEvaluation ERROR path: ${e.javaClass.simpleName}")
+                            cubeTraceDebug("CubeBridge") { "open Cube config path failed: ${Log.getStackTraceString(e)}" }
                             result.error(
                                 "open_failed",
                                 e.message ?: e.toString(),
@@ -385,20 +431,19 @@ class CubeBridge(
                             // Compressed APK assets cannot use openFd(); open() works for Cube config blobs.
                             runCatching {
                                 val afd = application.assets.openFd(assetName)
-                                cubeTrace(
-                                    "startEvaluation asset openFd name=$assetName declaredLength=${afd.length} startOffset=${afd.startOffset}",
-                                )
+                                cubeTraceDebug {
+                                    "startEvaluation asset openFd name=$assetName declaredLength=${afd.length} startOffset=${afd.startOffset}"
+                                }
                                 afd.close()
                             }.onFailure { fdErr ->
-                                cubeTrace(
-                                    "startEvaluation asset openFd skipped (likely compressed): ${fdErr.message}",
-                                )
+                                cubeTrace("startEvaluation asset openFd skipped (likely compressed): ${fdErr.javaClass.simpleName}")
                             }
                             stream = application.assets.open(assetName)
                             sourceLabel = "asset:$assetName"
                         } catch (e: Exception) {
-                            cubeTrace("startEvaluation ERROR missing asset $assetName: ${e.message}")
-                            Log.w("CubeBridge", "Failed to open Cube config asset '$assetName'", e)
+                            cubeTrace("startEvaluation ERROR missing asset: ${e.javaClass.simpleName}")
+                            cubeWarn("CubeBridge", "Failed to open Cube config asset", e)
+                            cubeTraceDebug { "startEvaluation missing asset name=$assetName" }
                             result.error(
                                 "missing_asset",
                                 "Cube config asset not found: $assetName",
@@ -412,17 +457,13 @@ class CubeBridge(
                     }
                 }
 
-                cubeTrace("startEvaluation useTimer=$useTimer configSource=$sourceLabel stream=${stream != null}")
-                Log.i(
-                    "CubeBridge",
-                    "startEvaluation: viewModel.startEvaluation(useTimer=$useTimer, source=$sourceLabel)",
-                )
+                cubeTrace("startEvaluation useTimer=$useTimer stream=${stream != null}")
+                cubeTraceDebug("CubeBridge") {
+                    "startEvaluation: viewModel.startEvaluation(useTimer=$useTimer, source=$sourceLabel)"
+                }
                 viewModel.startEvaluation(useTimer, stream)
                 cubeTrace("startEvaluation returned to bridge (async Cube SDK work continues)")
-                Log.i(
-                    "CubeBridge",
-                    "startEvaluation returned (Cube SDK continues asynchronously)",
-                )
+                cubeTrace("startEvaluation returned (Cube SDK continues asynchronously)", tag = "CubeBridge")
                 result.success(true)
             }
 
@@ -444,7 +485,8 @@ class CubeBridge(
                     return result.error("invalid_args", "Measurement index out of range", null)
                 }
                 val m = measurements[index]
-                cubeTrace("selectMeasurement index=$index uid=${m.uid} cfg=${m.cfgName}")
+                cubeTrace("selectMeasurement index=$index")
+                cubeTraceDebug { "selectMeasurement uid=${m.uid} cfg=${m.cfgName}" }
                 viewModel.selectMeasurement(m)
                 result.success(true)
             }

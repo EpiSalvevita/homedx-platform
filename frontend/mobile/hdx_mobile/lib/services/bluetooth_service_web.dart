@@ -1,5 +1,8 @@
 import 'dart:async';
 
+/// Web has no flutter_blue_plus logging to configure (see mobile variant).
+Future<void> configureBluetoothPluginLogging() async {}
+
 class BluetoothDeviceInfo {
   final String id;
   final String name;

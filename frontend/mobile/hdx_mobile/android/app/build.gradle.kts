@@ -41,6 +41,14 @@ android {
         jvmTarget = JavaVersion.VERSION_11.toString()
     }
 
+    // CubeBridge gates PHI-bearing logcat output on BuildConfig.BUILD_TYPE ==
+    // "debug" (not BuildConfig.DEBUG, which is also true in Flutter profile
+    // builds because the Flutter Gradle plugin creates profile with
+    // initWith(debug)). AGP 8 no longer generates BuildConfig by default.
+    buildFeatures {
+        buildConfig = true
+    }
+
     // Cube SDK config blobs must be readable via AssetManager.open(); keep them uncompressed.
     androidResources {
         noCompress += listOf("bin", "dat", "config", "cfg")

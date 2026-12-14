@@ -1,9 +1,22 @@
 import 'dart:async';
 import 'dart:io' show Platform;
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 import 'package:flutter_blue_plus/flutter_blue_plus.dart' hide BluetoothService;
 import 'package:flutter_blue_plus/flutter_blue_plus.dart' as blue show BluetoothService;
 import 'package:permission_handler/permission_handler.dart';
+
+/// flutter_blue_plus logs scan results, device names/ids and GATT traffic at
+/// its default log level. Outside debug builds turn its logging off (PHI and
+/// device identifiers must not reach the device log). Errors are ignored:
+/// logging configuration must never block app start.
+Future<void> configureBluetoothPluginLogging() async {
+  if (kDebugMode) return;
+  try {
+    await FlutterBluePlus.setLogLevel(LogLevel.none, color: false);
+  } catch (_) {
+    // Platform without flutter_blue_plus support: nothing to configure.
+  }
+}
 
 class BluetoothDeviceInfo {
   final String id;
