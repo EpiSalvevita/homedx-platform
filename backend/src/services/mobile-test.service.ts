@@ -1,5 +1,21 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from './prisma.service';
+import {
+  decodeTestHistoryCursor,
+  encodeTestHistoryCursor,
+} from '../utils/test-history-cursor.util';
+
+/** Columns needed to build a result item; no media, ID or raw Cube data. */
+const TEST_HISTORY_SELECT = {
+  id: true,
+  createdAt: true,
+  testDate: true,
+  testTypeId: true,
+  status: true,
+  result: true,
+  notes: true,
+  cubeResultData: true,
+} as const;
 
 export interface MobileRapidTestSummary {
   id: string;
@@ -17,6 +33,38 @@ export interface MobileRapidTestSummary {
 @Injectable()
 export class MobileTestService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * One page of the caller's own rapid tests, newest first by (createdAt, id).
+   * Keyset pagination: stable under inserts and with equal timestamps.
+   */
+  async getTestHistoryPage(userId: string, limit: number, cursor?: string) {
+    const after = cursor ? decodeTestHistoryCursor(cursor) : null;
+    const rows = await this.prisma.rapidTest.findMany({
+      where: {
+        userId,
+        ...(after
+          ? {
+              OR: [
+                { createdAt: { lt: after.createdAt } },
+                { createdAt: after.createdAt, id: { lt: after.id } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+      select: TEST_HISTORY_SELECT,
+    });
+    const hasMore = rows.length > limit;
+    const page = hasMore ? rows.slice(0, limit) : rows;
+    const last = page[page.length - 1];
+    const nextCursor =
+      hasMore && last
+        ? encodeTestHistoryCursor({ createdAt: last.createdAt, id: last.id })
+        : null;
+    return { rows: page, nextCursor };
+  }
 
   async resolveAvailableTestKit() {
     let testKit = await this.prisma.testKit.findFirst({

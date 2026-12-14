@@ -20,9 +20,11 @@ import { Public } from '../auth/public.decorator';
 import {
   AddTestDto,
   FinalizeTestDto,
+  GetTestHistoryDto,
   IdentificationPhotoUploadDto,
   RapidTestMediaUploadDto,
   SubmitCubeDataDto,
+  TEST_HISTORY_DEFAULT_LIMIT,
 } from '../dto/mobile/test.dto';
 import { sanitizeMobileError } from '../utils/mobile-error.util';
 import {
@@ -31,6 +33,7 @@ import {
   MediaResponse,
   MOBILE_API_PATH,
   SubmitCubeDataResponse,
+  TestHistoryResponse,
   TestListResponse,
   TestResultResponse,
 } from './mobile.types';
@@ -111,21 +114,63 @@ export class MobileTestController {
         const bTime = (b.testDate ?? b.createdAt).getTime();
         return bTime - aTime;
       });
-      const lastTests = sorted.map((test) => {
-        const { testTypeId, resultData } = this.cubeService.parseCubeMetadata(test);
-        return {
-          id: test.id,
-          testTypeId,
-          result: test.result ?? null,
-          status: test.status,
-          testDate: (test.testDate ?? test.createdAt).getTime(),
-          resultData,
-        };
-      });
+      const lastTests = sorted.map((test) => this.toResultItem(test));
       return { success: true, lastTests };
     } catch (error) {
       return sanitizeMobileError(error, 'Failed to get test results');
     }
+  }
+
+  /**
+   * Paginated history of the caller's own tests, newest first by
+   * (createdAt, id). Items have exactly the get-last-test shape.
+   */
+  @Post('get-test-history')
+  @UseGuards(JwtAuthGuard)
+  async getTestHistory(
+    @Request() req: { user?: { sub: string } },
+    @Body() body: GetTestHistoryDto,
+  ): Promise<TestHistoryResponse> {
+    try {
+      const userId = req.user?.sub;
+      if (!userId) {
+        return { success: false, error: 'Invalid token' };
+      }
+      const { rows, nextCursor } = await this.mobileTestService.getTestHistoryPage(
+        userId,
+        body.limit ?? TEST_HISTORY_DEFAULT_LIMIT,
+        body.cursor,
+      );
+      return {
+        success: true,
+        tests: rows.map((test) => this.toResultItem(test)),
+        nextCursor,
+      };
+    } catch (error) {
+      return sanitizeMobileError(error, 'Failed to get test results');
+    }
+  }
+
+  /** Result item shared by get-last-test and get-test-history. */
+  private toResultItem(test: {
+    id: string;
+    testTypeId?: string | null;
+    notes?: string | null;
+    cubeResultData?: unknown;
+    result?: string | null;
+    status: string;
+    testDate: Date | null;
+    createdAt: Date;
+  }) {
+    const { testTypeId, resultData } = this.cubeService.parseCubeMetadata(test);
+    return {
+      id: test.id,
+      testTypeId,
+      result: test.result ?? null,
+      status: test.status,
+      testDate: (test.testDate ?? test.createdAt).getTime(),
+      resultData,
+    };
   }
 
   @Post('add-rapid-test-photo')

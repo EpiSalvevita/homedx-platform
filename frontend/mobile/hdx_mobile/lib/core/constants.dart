@@ -32,6 +32,10 @@ class AppConstants {
   static String _stripTrailingSlash(String url) =>
       url.endsWith('/') ? url.substring(0, url.length - 1) : url;
   static const Duration apiTimeout = Duration(seconds: 30);
+
+  /// Whole-request limit for media uploads (videos up to 100 MB need more
+  /// than [apiTimeout]).
+  static const Duration uploadTimeout = Duration(minutes: 10);
   static const String apiPath = '/gg-homedx-json/gg-api/v1';
 
   // Storage Keys

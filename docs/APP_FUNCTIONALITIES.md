@@ -15,9 +15,9 @@ Snapshot of what exists today in the backend vs the Flutter app, plus a short ba
 
 ### Rapid test & Cube flow
 
-- **Backend:** `get-test-type-list` (hardcoded catalog), `add-test`, `get-last-test`, `submit-cube-data`, media uploads (`add-rapid-test-photo`, `add-rapid-test-video`, `add-identification-photo`), `finalize-test-submission`
-- **App:** test selection, Cube BLE scan/connect (Android), on-device evaluation via `lib/features/cube/cube_service.dart`, result submission/display; Ergebnisse list + detail (`/results`) share `UserTestResult` labels (Ausstehend vs Unbestimmt); web shows Cube stubs
-- **Gap:** fuller end-to-end media + review UX; paginated full-history API (UI lists `lastTests` from `get-last-test`); DB-driven test catalog
+- **Backend:** `get-test-type-list` (hardcoded catalog), `add-test`, `get-last-test`, `get-test-history` (cursor-paginated, caller's own tests only, `limit` 1-50 default 20, opaque `cursor`, ordered by `createdAt` desc then `id` desc; items have the `get-last-test` shape), `submit-cube-data`, media uploads (`add-rapid-test-photo`, `add-rapid-test-video`, `add-identification-photo`), `finalize-test-submission`
+- **App:** test selection, Cube BLE scan/connect (Android), on-device evaluation via `lib/features/cube/cube_service.dart`, result submission/display; Ergebnisse list (`/results`, from `get-test-history` with infinite scroll, a "Weitere laden" fallback, pull-to-refresh, empty and error states) + detail share `UserTestResult` labels (Ausstehend vs Unbestimmt; mapping pinned by `test/models/user_test_result_labels_test.dart`); web shows Cube stubs
+- **Gap:** review step before finalize; DB-driven test catalog; Ergebnisse list order is by record creation (`createdAt`), while the card shows `testDate` (Cube measurement time), so the two can disagree for a test measured long after it was created
 
 ### Appointments & video
 
@@ -70,8 +70,8 @@ Snapshot of what exists today in the backend vs the Flutter app, plus a short ba
 ### File uploads
 
 - **Backend:** multipart routes for test photo/video and ID photos; finalize step
-- **App:** screens exist; submission flow still evolving
-- **Gap:** camera/gallery UX, progress, retry
+- **App:** `test_submission_screen.dart`: per-file upload progress, cancel (aborts the HTTP request), retry of the same file, localized error messages (raw server text is not shown), size/type pre-check matching the backend (images JPEG/PNG/GIF up to 10 MB, video MP4/MOV/WebM up to 100 MB, magic-byte detection), one upload at a time, submit disabled while an upload runs and guarded against double tap. Upload timeout 10 min (`AppConstants.uploadTimeout`). Finalize is unchanged and does not require uploads.
+- **Gap:** in-app camera capture (picker only), HEIC, background/offline uploads; a cancel that lands after the server stored the file still shows "cancelled" although the file is attached (a later upload for the same slot replaces it); on web, progress reflects the browser buffering the body, not network transfer
 
 ### System & legal
 
@@ -91,24 +91,23 @@ Rough order for product work — not a commitment.
 
 **High**
 
-1. Complete rapid-test submission UI (media + review step)
+1. Rapid-test submission review step (media upload UX done)
 2. Harden push (Firebase) across release builds
 3. Shop catalog from real backend data (replace mock `shop_service`)
-4. Paginated test-history API (Ergebnisse already lists `lastTests`)
 
 **Medium**
 
-5. Refunds / receipt polish
-6. Dashboard summary (recent tests, unread notification count)
-7. Terms acceptance on signup (if required)
-8. QR scanner (kit / certificate) if product needs it
+4. Refunds / receipt polish
+5. Dashboard summary (recent tests, unread notification count)
+6. Terms acceptance on signup (if required)
+7. QR scanner (kit / certificate) if product needs it
 
 **Lower**
 
-9. Offline queue for uploads
-10. Biometric login
-11. Two-factor authentication
-12. License/coupon product (only after product decision)
+8. Offline queue for uploads
+9. Biometric login
+10. Two-factor authentication
+11. License/coupon product (only after product decision)
 
 ## Technical notes
 

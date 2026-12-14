@@ -1854,4 +1854,52 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get questResumeBack => 'Back to the list';
+
+  @override
+  String get testResultsLoadMore => 'Load more';
+
+  @override
+  String get testResultsLoadMoreError => 'Could not load more results.';
+
+  @override
+  String get testResultsEndOfList => 'All results loaded';
+
+  @override
+  String testUploadProgress(int percent) {
+    return 'Uploading… $percent%';
+  }
+
+  @override
+  String get testUploadCancelAction => 'Cancel upload';
+
+  @override
+  String get testUploadRetryAction => 'Retry upload';
+
+  @override
+  String get testUploadCancelled => 'Upload cancelled.';
+
+  @override
+  String testUploadTooLarge(int maxMb) {
+    return 'The file is too large (maximum $maxMb MB).';
+  }
+
+  @override
+  String testUploadUnsupportedType(String formats) {
+    return 'This file format is not supported. Allowed: $formats.';
+  }
+
+  @override
+  String get testUploadReadFailed =>
+      'The file could not be read. Please select it again.';
+
+  @override
+  String get testUploadNetworkError =>
+      'Upload failed: no connection to the server. Please check your connection and try again.';
+
+  @override
+  String get testUploadFailed => 'Upload failed. Please try again.';
+
+  @override
+  String get testUploadWaitBeforeSubmit =>
+      'Please wait until the upload has finished.';
 }

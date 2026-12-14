@@ -81,6 +81,53 @@ class TestService {
     ];
   }
 
+  /// Default page size for [getTestHistoryPage] (backend allows 1-50).
+  static const int historyPageSize = 20;
+
+  /// One page of the logged-in user's tests from `get-test-history`, newest
+  /// first. Pass the previous page's [TestHistoryPage.nextCursor] to continue.
+  /// Items are parsed with [UserTestResult.fromJson], exactly as for
+  /// `get-last-test`.
+  Future<TestHistoryPage> getTestHistoryPage({String? cursor, int limit = historyPageSize}) async {
+    final isFirstPage = cursor == null;
+    try {
+      final response = await _apiService.post(
+        '/get-test-history',
+        body: {'limit': limit, 'cursor': ?cursor},
+        includeAuth: true,
+      );
+
+      if (response['success'] != true) {
+        throw ApiException(
+          response['error']?.toString() ?? 'Failed to load test results',
+          0,
+        );
+      }
+
+      final raw = response['tests'];
+      final next = response['nextCursor'];
+      final nextCursor = next is String && next.isNotEmpty ? next : null;
+      if (raw is! List) {
+        if (kIsWeb && isFirstPage) return TestHistoryPage(mockUserTestResults(), null);
+        return const TestHistoryPage([], null);
+      }
+
+      final results = raw
+          .whereType<Map>()
+          .map((item) => UserTestResult.fromJson(Map<String, dynamic>.from(item)))
+          .toList();
+
+      // Same web-only sample fallback as getUserTestResults (UI development).
+      if (results.isEmpty && kIsWeb && isFirstPage) {
+        return TestHistoryPage(mockUserTestResults(), null);
+      }
+      return TestHistoryPage(results, nextCursor);
+    } on ApiException {
+      if (kIsWeb && isFirstPage) return TestHistoryPage(mockUserTestResults(), null);
+      rethrow;
+    }
+  }
+
   /// Fetch the logged-in user's completed rapid tests (newest first).
   Future<List<UserTestResult>> getUserTestResults() async {
     try {
@@ -182,12 +229,20 @@ class TestService {
     }
   }
 
-  Future<String> uploadTestPhoto(String rapidTestId, Uint8List bytes, String filename) async {
+  Future<String> uploadTestPhoto(
+    String rapidTestId,
+    Uint8List bytes,
+    String filename, {
+    void Function(int sent, int total)? onProgress,
+    Future<void>? abortTrigger,
+  }) async {
     final response = await _apiService.uploadFile(
       'add-rapid-test-photo',
       bytes: bytes,
       filename: filename,
       additionalFields: {'rapidTestId': rapidTestId},
+      onProgress: onProgress,
+      abortTrigger: abortTrigger,
     );
     if (response['success'] != true) {
       throw ApiException(response['error']?.toString() ?? 'Photo upload failed', 0);
@@ -195,12 +250,20 @@ class TestService {
     return response['objectName'] as String? ?? '';
   }
 
-  Future<String> uploadTestVideo(String rapidTestId, Uint8List bytes, String filename) async {
+  Future<String> uploadTestVideo(
+    String rapidTestId,
+    Uint8List bytes,
+    String filename, {
+    void Function(int sent, int total)? onProgress,
+    Future<void>? abortTrigger,
+  }) async {
     final response = await _apiService.uploadFile(
       'add-rapid-test-video',
       bytes: bytes,
       filename: filename,
       additionalFields: {'rapidTestId': rapidTestId},
+      onProgress: onProgress,
+      abortTrigger: abortTrigger,
     );
     if (response['success'] != true) {
       throw ApiException(response['error']?.toString() ?? 'Video upload failed', 0);
@@ -213,12 +276,16 @@ class TestService {
     Uint8List bytes,
     String filename, {
     required String type,
+    void Function(int sent, int total)? onProgress,
+    Future<void>? abortTrigger,
   }) async {
     final response = await _apiService.uploadFile(
       'add-identification-photo',
       bytes: bytes,
       filename: filename,
       additionalFields: {'rapidTestId': rapidTestId, 'type': type},
+      onProgress: onProgress,
+      abortTrigger: abortTrigger,
     );
     if (response['success'] != true) {
       throw ApiException(response['error']?.toString() ?? 'ID upload failed', 0);
@@ -241,3 +308,15 @@ class TestService {
   }
 }
 
+
+/// One page of test history.
+class TestHistoryPage {
+  final List<UserTestResult> items;
+
+  /// Opaque cursor for the next page; null when this is the last page.
+  final String? nextCursor;
+
+  const TestHistoryPage(this.items, this.nextCursor);
+
+  bool get hasMore => nextCursor != null;
+}

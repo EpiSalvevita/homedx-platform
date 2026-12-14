@@ -2,9 +2,13 @@ import { Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
+  Max,
+  MaxLength,
+  Min,
   MinLength,
   ValidateNested,
 } from 'class-validator';
@@ -94,4 +98,23 @@ export class IdentificationPhotoUploadDto extends RapidTestMediaUploadDto {
   @IsString()
   @MinLength(1)
   type: string;
+}
+
+export const TEST_HISTORY_DEFAULT_LIMIT = 20;
+export const TEST_HISTORY_MAX_LIMIT = 50;
+
+export class GetTestHistoryDto extends LangBodyDto {
+  /** Page size, 1-50. Defaults to 20. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(TEST_HISTORY_MAX_LIMIT)
+  limit?: number;
+
+  /** Opaque cursor from a previous page's `nextCursor`. Omit for the first page. */
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(256)
+  cursor?: string;
 }
