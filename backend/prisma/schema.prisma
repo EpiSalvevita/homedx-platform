@@ -33,6 +33,10 @@ model User {
   passwordResetExpiresAt   DateTime?
   emailVerificationTokenHash String?
   emailVerificationExpiresAt DateTime?
+  /// Resend throttle per account: last send, and a 1-hour window with its send count.
+  emailVerificationLastSentAt      DateTime?
+  emailVerificationSendWindowStart DateTime?
+  emailVerificationSendCount       Int       @default(0)
   /// Terms / privacy versions accepted at signup (TERMS_VERSION / PRIVACY_VERSION).
   /// Null for accounts created before consent was recorded; re-consent is a follow-up.
   termsAcceptedVersion   String?
@@ -401,6 +405,8 @@ enum AuditAction {
   UPDATE
   DELETE
   LOGIN
+  /// Password was correct but login was refused (e.g. EMAIL_NOT_VERIFIED).
+  LOGIN_REFUSED
   LOGOUT
   VIEW
   EXPORT

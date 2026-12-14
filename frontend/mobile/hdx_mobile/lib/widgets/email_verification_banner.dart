@@ -22,7 +22,8 @@ class EmailVerificationBanner extends StatefulWidget {
   });
 
   @override
-  State<EmailVerificationBanner> createState() => _EmailVerificationBannerState();
+  State<EmailVerificationBanner> createState() =>
+      _EmailVerificationBannerState();
 }
 
 class _EmailVerificationBannerState extends State<EmailVerificationBanner> {
@@ -35,7 +36,9 @@ class _EmailVerificationBannerState extends State<EmailVerificationBanner> {
       _sending = true;
       _message = null;
     });
-    final result = await context.read<AuthService>().resendVerificationEmail(widget.email);
+    final result = await context.read<AuthService>().resendVerificationEmail(
+      widget.email,
+    );
     if (!mounted) return;
     setState(() {
       _sending = false;
@@ -64,7 +67,10 @@ class _EmailVerificationBannerState extends State<EmailVerificationBanner> {
         children: [
           const Padding(
             padding: EdgeInsets.only(top: 2),
-            child: Icon(Icons.mark_email_unread_outlined, color: AppTheme.primaryBlue),
+            child: Icon(
+              Icons.mark_email_unread_outlined,
+              color: AppTheme.primaryBlue,
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -82,30 +88,39 @@ class _EmailVerificationBannerState extends State<EmailVerificationBanner> {
                 const SizedBox(height: 4),
                 Text(
                   context.l10n.authVerifyBannerBody,
-                  style: FigmaUi.bodyLight(fontSize: 14, color: AppTheme.textColorSecondary),
+                  style: FigmaUi.bodyLight(
+                    fontSize: 14,
+                    color: AppTheme.textColorSecondary,
+                  ),
                 ),
                 if (_message != null) ...[
                   const SizedBox(height: 6),
                   Text(
                     _message!,
-                    style: FigmaUi.bodyLight(fontSize: 13, color: AppTheme.textColorSecondary),
-                  ),
-                ],
-                TextButton(
-                  onPressed: _sending ? null : _resend,
-                  style: TextButton.styleFrom(
-                    padding: EdgeInsets.zero,
-                    foregroundColor: AppTheme.primaryBlue,
-                  ),
-                  child: Text(
-                    _sending ? context.l10n.authSendingEmail : context.l10n.authResendEmail,
-                    style: FigmaUi.rubik(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                      color: AppTheme.primaryBlue,
+                    style: FigmaUi.bodyLight(
+                      fontSize: 13,
+                      color: AppTheme.textColorSecondary,
                     ),
                   ),
-                ),
+                ],
+                if (widget.email.trim().isNotEmpty)
+                  TextButton(
+                    onPressed: _sending ? null : _resend,
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      foregroundColor: AppTheme.primaryBlue,
+                    ),
+                    child: Text(
+                      _sending
+                          ? context.l10n.authSendingEmail
+                          : context.l10n.authResendEmail,
+                      style: FigmaUi.rubik(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                        color: AppTheme.primaryBlue,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),

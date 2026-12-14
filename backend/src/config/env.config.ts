@@ -11,6 +11,7 @@ export function validateEnvironment(): void {
 
   // Throws on an unparseable value so a typo cannot silently disable the gate.
   getEmailVerificationRequiredFrom();
+  getTrustProxySetting();
 
   const isProd = process.env.NODE_ENV === 'production';
   if (isProd && !process.env.CORS_ORIGINS?.trim()) {
@@ -98,13 +99,51 @@ export function getEmailVerificationRequiredFrom(): Date | null {
   if (!raw) {
     return null;
   }
-  const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) {
+  const parsed = parseStrictIsoDate(raw);
+  if (!parsed) {
     throw new Error(
-      `EMAIL_VERIFICATION_REQUIRED_FROM must be an ISO 8601 date (e.g. 2026-12-15), got "${raw}"`,
+      `EMAIL_VERIFICATION_REQUIRED_FROM must be YYYY-MM-DD (UTC midnight) or a full ISO 8601 timestamp with Z or an offset, got "${raw}"`,
     );
   }
   return parsed;
+}
+
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DATE_TIME_WITH_ZONE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Accepts only "YYYY-MM-DD" (UTC midnight) or a full timestamp with an
+ * explicit zone ("2026-12-15T08:00:00Z", "...+01:00"). Rejects local-time
+ * datetimes, bare numbers and impossible dates (e.g. 2026-02-30).
+ */
+export function parseStrictIsoDate(raw: string): Date | null {
+  const dateOnly = DATE_ONLY.exec(raw);
+  if (dateOnly) {
+    const [y, m, d] = dateOnly.slice(1).map(Number);
+    const date = new Date(Date.UTC(y, m - 1, d));
+    if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) {
+      return null;
+    }
+    return date;
+  }
+  const dateTime = DATE_TIME_WITH_ZONE.exec(raw);
+  if (dateTime) {
+    const [y, m, d, hh, mm, ss] = dateTime.slice(1).map((v) => (v === undefined ? 0 : Number(v)));
+    const calendar = new Date(Date.UTC(y, m - 1, d));
+    if (
+      calendar.getUTCMonth() !== m - 1 ||
+      calendar.getUTCDate() !== d ||
+      hh > 23 ||
+      mm > 59 ||
+      ss > 59
+    ) {
+      return null;
+    }
+    const date = new Date(raw);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+  return null;
 }
 
 /** Defaults for the legal text versions a new user must accept at signup. */
@@ -122,4 +161,36 @@ export function getCurrentLegalVersions(): LegalVersions {
     terms: process.env.TERMS_VERSION?.trim() || DEFAULT_TERMS_VERSION,
     privacy: process.env.PRIVACY_VERSION?.trim() || DEFAULT_PRIVACY_VERSION,
   };
+}
+
+/**
+ * Express 'trust proxy' setting from TRUST_PROXY. Default (unset/empty/false):
+ * off, req.ip is the socket peer. A number is a hop count; any other value is
+ * passed to Express as-is (e.g. "loopback", "172.18.0.0/16", comma lists).
+ * "true" (trust every hop) is refused because any client could then spoof
+ * X-Forwarded-For and evade the per-IP throttler.
+ */
+export function getTrustProxySetting(): number | string | undefined {
+  const raw = process.env.TRUST_PROXY?.trim();
+  if (!raw || raw.toLowerCase() === 'false') {
+    return undefined;
+  }
+  if (raw.toLowerCase() === 'true') {
+    throw new Error(
+      'TRUST_PROXY=true would trust any X-Forwarded-For header. Use a hop count (e.g. 1) or the proxy address/CIDR.',
+    );
+  }
+  if (/^\d+$/.test(raw)) {
+    return Number.parseInt(raw, 10);
+  }
+  return raw;
+}
+
+/** Mail links (with secrets) are logged only in development/test with MAIL_LOG_LINKS=true. */
+export function shouldLogMailLinks(): boolean {
+  const nodeEnv = process.env.NODE_ENV;
+  return (
+    (nodeEnv === 'development' || nodeEnv === 'test') &&
+    process.env.MAIL_LOG_LINKS?.trim().toLowerCase() === 'true'
+  );
 }

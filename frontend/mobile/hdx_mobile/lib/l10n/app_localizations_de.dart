@@ -1883,10 +1883,10 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get authConsentPrivacyText =>
-      'Ich habe die Datenschutzerklärung gelesen und akzeptiere sie.';
+      'Ich habe die Datenschutzhinweise zur Kenntnis genommen.';
 
   @override
-  String get authConsentPrivacyLink => 'Datenschutzerklärung lesen';
+  String get authConsentPrivacyLink => 'Datenschutzhinweise lesen';
 
   @override
   String get authConsentRequiredHint =>
@@ -1894,11 +1894,11 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get authErrorLegalAcceptanceRequired =>
-      'Bitte akzeptieren Sie die Nutzungsbedingungen und die Datenschutzerklärung.';
+      'Bitte akzeptieren Sie die Nutzungsbedingungen und bestätigen Sie, dass Sie die Datenschutzhinweise zur Kenntnis genommen haben.';
 
   @override
   String get authErrorLegalVersionMismatch =>
-      'Die Nutzungsbedingungen oder die Datenschutzerklärung wurden aktualisiert. Bitte lesen und bestätigen Sie sie erneut.';
+      'Die Nutzungsbedingungen oder die Datenschutzhinweise wurden aktualisiert. Bitte lesen und bestätigen Sie sie erneut.';
 
   @override
   String get authErrorLegalVersionsUnavailable =>

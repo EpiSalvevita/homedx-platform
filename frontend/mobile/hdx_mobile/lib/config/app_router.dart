@@ -46,6 +46,16 @@ import '../providers/auth_provider.dart';
 import '../layout/web_app_shell.dart';
 import 'auth_routes.dart';
 
+/// Email for the confirmation screen: from `extra` (login, kept out of the
+/// URL) or, for the signup flow, from the `email` query parameter.
+String confirmationEmail(GoRouterState state) {
+  final extra = state.extra;
+  if (extra is Map && extra['email'] is String) {
+    return extra['email'] as String;
+  }
+  return state.uri.queryParameters['email'] ?? '';
+}
+
 class AppRouter {
   static GoRouter createRouter(AuthProvider authProvider) {
     return GoRouter(
@@ -140,7 +150,7 @@ class AppRouter {
           path: '/signup/confirmation',
           name: 'signup-confirmation',
           builder: (context, state) {
-            final email = state.uri.queryParameters['email'] ?? '';
+            final email = confirmationEmail(state);
             return RegistrationConfirmationScreen(
               email: email,
               emailNotVerified: state.uri.queryParameters['reason'] == 'unverified',
@@ -151,7 +161,7 @@ class AppRouter {
           path: '/signup/doctor/confirmation',
           name: 'signup-doctor-confirmation',
           builder: (context, state) {
-            final email = state.uri.queryParameters['email'] ?? '';
+            final email = confirmationEmail(state);
             return RegistrationConfirmationScreen(
               email: email,
               isDoctor: true,

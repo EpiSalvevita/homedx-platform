@@ -6,6 +6,7 @@ import {
   getSmtpConfig,
   isFrontendUrlConfigured,
   isProductionEnv,
+  shouldLogMailLinks,
 } from '../config/env.config';
 import {
   passwordResetEmailHtml,
@@ -43,7 +44,11 @@ export class EmailService implements OnModuleInit {
       if (isProductionEnv()) {
         this.logger.error(hint);
       } else {
-        this.logger.warn(`${hint} Dev links will be logged instead.`);
+        this.logger.warn(
+          shouldLogMailLinks()
+            ? `${hint} Links will be logged (MAIL_LOG_LINKS=true).`
+            : `${hint} Set MAIL_LOG_LINKS=true in development to log links locally.`,
+        );
       }
     }
 
@@ -116,7 +121,9 @@ export class EmailService implements OnModuleInit {
     devLogLabel: string;
     devLogUrl: string;
   }): Promise<boolean> {
-    if (!isProductionEnv()) {
+    // Links carry single-use secrets: only log them on explicit opt-in in
+    // development/test (MAIL_LOG_LINKS=true), never recipient or token otherwise.
+    if (shouldLogMailLinks()) {
       this.logger.log(`[dev] ${params.devLogLabel} for ${params.to}: ${params.devLogUrl}`);
     }
 
@@ -128,7 +135,9 @@ export class EmailService implements OnModuleInit {
     try {
       await this.transporter.sendMail({
         from: smtp?.from,
-        to: params.to,
+        // Object form: nodemailer uses the address verbatim instead of parsing
+        // the string as an address list (defense in depth next to IsSafeEmail).
+        to: { name: '', address: params.to },
         subject: params.subject,
         text: params.text,
         html: params.html,

@@ -8,7 +8,9 @@ import {
   DEFAULT_PRIVACY_VERSION,
   DEFAULT_TERMS_VERSION,
   getEmailVerificationRequiredFrom,
+  parseStrictIsoDate,
 } from '../src/config/env.config';
+import { AUTH_COOKIE_NAME } from '../src/config/auth-cookie.config';
 import { loginInvalidCredentialsMessage } from '../src/utils/login-messages';
 import { bootstrapTestApp } from './test-app';
 
@@ -124,8 +126,24 @@ describe('Email verification login gate and terms/privacy consent (e2e)', () => 
       const res = await login(emails.newUnverified);
       expect(res.body).toEqual({ success: false, error: 'EMAIL_NOT_VERIFIED' });
       expect(res.body.token).toBeUndefined();
-      const cookies = ([] as string[]).concat(res.headers['set-cookie'] ?? []);
-      expect(cookies.some((c) => c.toLowerCase().includes('token'))).toBe(false);
+      expect(res.headers['set-cookie']).toBeUndefined();
+    });
+
+    it('gate ON: a refused login writes a metadata-only LOGIN_REFUSED audit row', async () => {
+      process.env.EMAIL_VERIFICATION_REQUIRED_FROM = '2026-01-01';
+      const user = await prisma.user.findUniqueOrThrow({ where: { email: emails.newUnverified } });
+      await prisma.auditLog.deleteMany({ where: { userId: user.id } });
+      await login(emails.newUnverified);
+      const rows = await prisma.auditLog.findMany({ where: { userId: user.id } });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        action: 'LOGIN_REFUSED',
+        entityType: 'USER',
+        entityId: user.id,
+        description: 'EMAIL_NOT_VERIFIED',
+        oldValues: null,
+        newValues: null,
+      });
     });
 
     it('gate ON: wrong password on a gated account returns the generic error, not EMAIL_NOT_VERIFIED', async () => {
@@ -137,11 +155,13 @@ describe('Email verification login gate and terms/privacy consent (e2e)', () => 
       expect(unknown.body).toEqual(wrong.body);
     });
 
-    it('gate ON: verified new account logs in', async () => {
+    it('gate ON: verified new account logs in and gets the auth cookie', async () => {
       process.env.EMAIL_VERIFICATION_REQUIRED_FROM = '2026-01-01';
       const res = await login(emails.newVerified);
       expect(res.body.success).toBe(true);
       expect(typeof res.body.token).toBe('string');
+      const cookies = ([] as string[]).concat(res.headers['set-cookie'] ?? []);
+      expect(cookies.some((c) => c.startsWith(`${AUTH_COOKIE_NAME}=`))).toBe(true);
     });
 
     it('get-user-data exposes emailVerified for the reminder banner', async () => {
@@ -155,8 +175,72 @@ describe('Email verification login gate and terms/privacy consent (e2e)', () => 
       expect(res.body.userdata.emailVerified).toBe(false);
     });
 
-    it('rejects an unparseable cut-off date instead of silently disabling the gate', () => {
-      process.env.EMAIL_VERIFICATION_REQUIRED_FROM = 'not-a-date';
+  });
+
+  describe('cut-off boundary and date parsing', () => {
+    let app: INestApplication;
+    let prisma: PrismaService;
+    const cutoff = new Date('2026-06-15T10:20:30.400Z');
+    const atCutoff = `at-cutoff${DOMAIN}`;
+    const justBefore = `just-before${DOMAIN}`;
+
+    const login = (email: string) =>
+      request(app.getHttpServer())
+        .post(`${API}/login`)
+        .send({ user: email, pw: PASSWORD, lang: 'de' })
+        .expect(201);
+
+    beforeAll(async () => {
+      ({ app, prisma } = await createApp());
+      const password = await bcrypt.hash(PASSWORD, 10);
+      const base = { password, firstName: 'Synth', lastName: 'Etic', role: 'USER' as const };
+      await prisma.user.deleteMany({ where: { email: { in: [atCutoff, justBefore] } } });
+      await prisma.user.create({ data: { ...base, email: atCutoff, createdAt: cutoff } });
+      await prisma.user.create({
+        data: { ...base, email: justBefore, createdAt: new Date(cutoff.getTime() - 1) },
+      });
+    });
+
+    afterAll(async () => {
+      await cleanup(prisma);
+      await app.close();
+    });
+
+    it('blocks an account created exactly at the cut-off', async () => {
+      process.env.EMAIL_VERIFICATION_REQUIRED_FROM = cutoff.toISOString();
+      const res = await login(atCutoff);
+      expect(res.body.error).toBe('EMAIL_NOT_VERIFIED');
+    });
+
+    it('allows an account created 1 ms before the cut-off', async () => {
+      process.env.EMAIL_VERIFICATION_REQUIRED_FROM = cutoff.toISOString();
+      const res = await login(justBefore);
+      expect(res.body.success).toBe(true);
+    });
+
+    it('accepts YYYY-MM-DD as UTC midnight and full timestamps with a zone', () => {
+      expect(parseStrictIsoDate('2026-12-15')?.toISOString()).toBe('2026-12-15T00:00:00.000Z');
+      expect(parseStrictIsoDate('2026-12-15T08:30:00Z')?.toISOString()).toBe('2026-12-15T08:30:00.000Z');
+      expect(parseStrictIsoDate('2026-12-15T08:30:00.250+01:00')?.toISOString()).toBe(
+        '2026-12-15T07:30:00.250Z',
+      );
+      expect(parseStrictIsoDate('2026-12-15T08:30Z')?.toISOString()).toBe('2026-12-15T08:30:00.000Z');
+    });
+
+    it.each([
+      'not-a-date',
+      '1',
+      '2026',
+      '2026-12',
+      '2026-12-15T08:30:00',
+      '2026-12-15 08:30:00Z',
+      '15.12.2026',
+      '2026-02-30',
+      '2026-13-01',
+      '2026-12-15T25:00:00Z',
+      '2026-12-15T08:30:00+0100',
+    ])('rejects %s at startup', (value) => {
+      process.env.EMAIL_VERIFICATION_REQUIRED_FROM = value;
       expect(() => getEmailVerificationRequiredFrom()).toThrow(/EMAIL_VERIFICATION_REQUIRED_FROM/);
     });
   });
@@ -242,8 +326,11 @@ describe('Email verification login gate and terms/privacy consent (e2e)', () => 
       const user = await prisma.user.findUnique({ where: { email } });
       expect(user?.termsAcceptedVersion).toBe(DEFAULT_TERMS_VERSION);
       expect(user?.privacyAcceptedVersion).toBe(DEFAULT_PRIVACY_VERSION);
-      expect(user?.termsAcceptedAt?.getTime()).toBeGreaterThanOrEqual(before - 1000);
-      expect(user?.privacyAcceptedAt?.getTime()).toBeGreaterThanOrEqual(before - 1000);
+      const after = Date.now();
+      for (const at of [user?.termsAcceptedAt, user?.privacyAcceptedAt]) {
+        expect(at?.getTime()).toBeGreaterThanOrEqual(before - 1000);
+        expect(at?.getTime()).toBeLessThanOrEqual(after + 1000);
+      }
       expect(user?.emailVerified).toBe(false);
     });
 
@@ -277,8 +364,17 @@ describe('Email verification login gate and terms/privacy consent (e2e)', () => 
     });
 
     it('checks consent before the email lookup (same answer for an existing email)', async () => {
+      const email = `existing${DOMAIN}`;
+      await prisma.user.create({
+        data: {
+          email,
+          password: await bcrypt.hash(PASSWORD, 10),
+          firstName: 'Synth',
+          lastName: 'Etic',
+        },
+      });
       const res = await register({
-        ...baseBody(`patient${DOMAIN}`),
+        ...baseBody(email),
         acceptedTermsVersion: '2020-01',
         acceptedPrivacyVersion: '2020-01',
       });

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:hdx_mobile/config/app_router.dart' show confirmationEmail;
 import 'package:hdx_mobile/core/api_service.dart';
 import 'package:hdx_mobile/providers/auth_provider.dart';
 import 'package:hdx_mobile/screens/login_screen.dart';
@@ -27,12 +28,14 @@ class _LoginMockApi extends ApiService {
 }
 
 late GoRouter _router;
+late AuthProvider _auth;
 
 Widget _harness(ApiService api, {bool isDoctor = false}) {
   final authService = AuthService(api);
   final auth = AuthProvider(authService);
+  _auth = auth;
   Widget confirmation(GoRouterState state, {bool doctor = false}) => RegistrationConfirmationScreen(
-        email: state.uri.queryParameters['email'] ?? '',
+        email: confirmationEmail(state),
         isDoctor: doctor,
         emailNotVerified: state.uri.queryParameters['reason'] == 'unverified',
       );
@@ -74,15 +77,20 @@ String _location() => _router.routerDelegate.currentConfiguration.uri.toString()
 
 void main() {
   testWidgets('EMAIL_NOT_VERIFIED routes a patient to the verify/resend screen', (tester) async {
-    await tester.pumpWidget(
-      _harness(_LoginMockApi({'success': false, 'error': 'EMAIL_NOT_VERIFIED'})),
-    );
+    final api = _LoginMockApi({'success': false, 'error': 'EMAIL_NOT_VERIFIED'});
+    await tester.pumpWidget(_harness(api));
     await _submitLogin(tester);
 
     final uri = Uri.parse(_location());
     expect(uri.path, '/signup/confirmation');
-    expect(uri.queryParameters['email'], 'synthetic@example.test');
     expect(uri.queryParameters['reason'], 'unverified');
+    // The email is passed via GoRouter extra, never in the URL (web history).
+    expect(uri.queryParameters.containsKey('email'), isFalse);
+    expect(_location(), isNot(contains('synthetic')));
+    expect(find.text('synthetic@example.test'), findsOneWidget);
+    // No session was established.
+    expect(api.authToken, isNull);
+    expect(_auth.isAuthenticated, isFalse);
     expect(find.text('Bitte E-Mail bestätigen'), findsOneWidget);
     expect(find.text('Registrierung erfolgreich'), findsNothing);
     expect(find.text('E-Mail erneut senden'), findsOneWidget);

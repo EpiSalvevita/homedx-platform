@@ -37,6 +37,14 @@ import {
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
 
+  /// Resend throttle for verification mails, per account. Within the cooldown
+  /// or above the hourly cap the request is answered with the same neutral
+  /// message but the token is neither rotated nor re-sent, so nobody can keep
+  /// invalidating another person's link.
+  static readonly VERIFICATION_RESEND_COOLDOWN_MS = 60 * 1000;
+  static readonly VERIFICATION_RESEND_WINDOW_MS = 60 * 60 * 1000;
+  static readonly VERIFICATION_RESEND_MAX_PER_WINDOW = 5;
+
   /// Dummy bcrypt hash so non-existent accounts still incur a compare (constant-time login).
   private static readonly DUMMY_PASSWORD_HASH =
     '$2b$12$yks6owW0p0GmHXshuNXrzepXqI87jlLrTd9ZOJ/pu4PNjgXpgq8qa';
@@ -102,6 +110,20 @@ export class AuthService {
       user.createdAt.getTime() >= verificationRequiredFrom.getTime()
     ) {
       this.logger.log(`Login refused, email not verified: userId=${user.id}`);
+      try {
+        // Metadata only: no email, password or token in the audit row.
+        await this.auditLogService.create({
+          userId: user.id,
+          action: 'LOGIN_REFUSED',
+          entityType: 'USER',
+          entityId: user.id,
+          description: EMAIL_NOT_VERIFIED,
+        });
+      } catch (error) {
+        this.logger.warn(
+          `Audit log write failed for refused login userId=${user.id}: ${error?.message ?? error}`,
+        );
+      }
       throw new ForbiddenException(EMAIL_NOT_VERIFIED);
     }
 
@@ -190,6 +212,10 @@ export class AuthService {
         passwordResetTokenHash: null,
         passwordResetExpiresAt: null,
         tokenVersion: user.tokenVersion + 1,
+        // The reset link arrived in this mailbox, so ownership is proven.
+        emailVerified: true,
+        emailVerificationTokenHash: null,
+        emailVerificationExpiresAt: null,
       },
     });
 
@@ -201,18 +227,18 @@ export class AuthService {
     password: string,
     firstName: string,
     lastName: string,
-    options?: {
+    options: {
       asDoctor?: boolean;
       specialization?: string;
       clinicAddress?: string;
       lang?: string;
       /** Terms / privacy versions the user accepted; must equal the current ones. */
-      legalAcceptance?: LegalVersions;
+      legalAcceptance: LegalVersions;
     },
   ) {
     const legal = assertCurrentLegalAcceptance(
-      options?.legalAcceptance?.terms,
-      options?.legalAcceptance?.privacy,
+      options.legalAcceptance?.terms,
+      options.legalAcceptance?.privacy,
     );
     const acceptedAt = new Date();
     const existingUser = await this.prisma.user.findUnique({ where: { email } });
@@ -236,6 +262,9 @@ export class AuthService {
         emailVerified: false,
         emailVerificationTokenHash: tokenHash,
         emailVerificationExpiresAt: verificationExpiresAt,
+        emailVerificationLastSentAt: acceptedAt,
+        emailVerificationSendWindowStart: acceptedAt,
+        emailVerificationSendCount: 1,
         termsAcceptedVersion: legal.terms,
         termsAcceptedAt: acceptedAt,
         privacyAcceptedVersion: legal.privacy,
@@ -276,16 +305,6 @@ export class AuthService {
     };
   }
 
-  async checkEmail(email: string) {
-    const existingUser = await this.prisma.user.findUnique({ where: { email } });
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-    return {
-      exists: !!existingUser,
-      valid: emailRegex.test(email),
-    };
-  }
-
   async verifyEmail(token: string, lang?: string): Promise<{ message: string }> {
     const tokenHash = this.hashSecretToken(token);
     const user = await this.prisma.user.findFirst({
@@ -319,14 +338,30 @@ export class AuthService {
       return { message };
     }
 
+    const now = Date.now();
+    const lastSent = user.emailVerificationLastSentAt?.getTime();
+    if (lastSent !== undefined && now - lastSent < AuthService.VERIFICATION_RESEND_COOLDOWN_MS) {
+      return { message };
+    }
+    const windowStart = user.emailVerificationSendWindowStart?.getTime();
+    const windowOpen =
+      windowStart !== undefined && now - windowStart < AuthService.VERIFICATION_RESEND_WINDOW_MS;
+    const sendCount = windowOpen ? user.emailVerificationSendCount : 0;
+    if (sendCount >= AuthService.VERIFICATION_RESEND_MAX_PER_WINDOW) {
+      return { message };
+    }
+
     const { rawToken, tokenHash } = this.createSecretToken();
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const expiresAt = new Date(now + 24 * 60 * 60 * 1000);
 
     await this.prisma.user.update({
       where: { id: user.id },
       data: {
         emailVerificationTokenHash: tokenHash,
         emailVerificationExpiresAt: expiresAt,
+        emailVerificationLastSentAt: new Date(now),
+        emailVerificationSendWindowStart: windowOpen ? user.emailVerificationSendWindowStart : new Date(now),
+        emailVerificationSendCount: sendCount + 1,
       },
     });
 

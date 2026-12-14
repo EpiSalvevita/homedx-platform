@@ -3491,13 +3491,13 @@ abstract class AppLocalizations {
   /// No description provided for @authConsentPrivacyText.
   ///
   /// In de, this message translates to:
-  /// **'Ich habe die Datenschutzerklärung gelesen und akzeptiere sie.'**
+  /// **'Ich habe die Datenschutzhinweise zur Kenntnis genommen.'**
   String get authConsentPrivacyText;
 
   /// No description provided for @authConsentPrivacyLink.
   ///
   /// In de, this message translates to:
-  /// **'Datenschutzerklärung lesen'**
+  /// **'Datenschutzhinweise lesen'**
   String get authConsentPrivacyLink;
 
   /// No description provided for @authConsentRequiredHint.
@@ -3509,13 +3509,13 @@ abstract class AppLocalizations {
   /// No description provided for @authErrorLegalAcceptanceRequired.
   ///
   /// In de, this message translates to:
-  /// **'Bitte akzeptieren Sie die Nutzungsbedingungen und die Datenschutzerklärung.'**
+  /// **'Bitte akzeptieren Sie die Nutzungsbedingungen und bestätigen Sie, dass Sie die Datenschutzhinweise zur Kenntnis genommen haben.'**
   String get authErrorLegalAcceptanceRequired;
 
   /// No description provided for @authErrorLegalVersionMismatch.
   ///
   /// In de, this message translates to:
-  /// **'Die Nutzungsbedingungen oder die Datenschutzerklärung wurden aktualisiert. Bitte lesen und bestätigen Sie sie erneut.'**
+  /// **'Die Nutzungsbedingungen oder die Datenschutzhinweise wurden aktualisiert. Bitte lesen und bestätigen Sie sie erneut.'**
   String get authErrorLegalVersionMismatch;
 
   /// No description provided for @authErrorLegalVersionsUnavailable.

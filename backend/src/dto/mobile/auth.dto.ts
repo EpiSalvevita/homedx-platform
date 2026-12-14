@@ -1,5 +1,4 @@
 import {
-  IsEmail,
   IsIn,
   IsOptional,
   IsString,
@@ -8,6 +7,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { IsStrongPassword } from '../../auth/is-strong-password.decorator';
+import { IsSafeEmail } from '../../auth/is-safe-email.decorator';
 import { PASSWORD_MIN_LENGTH } from '../../auth/password-policy';
 import { MEDICAL_SPECIALIZATIONS } from '../../utils/medical-specializations';
 import { LangBodyDto } from './common.dto';
@@ -30,7 +30,7 @@ export class RegisterDto extends LangBodyDto {
   @MinLength(1)
   lastname: string;
 
-  @IsEmail()
+  @IsSafeEmail()
   email: string;
 
   @IsString()
@@ -108,13 +108,14 @@ export class UpdateUserDataDto extends LangBodyDto {
 }
 
 export class RequestPasswordResetDto extends LangBodyDto {
-  @IsEmail()
+  @IsSafeEmail()
   email: string;
 }
 
 export class ResetPasswordDto extends LangBodyDto {
   @IsString()
   @MinLength(1)
+  @MaxLength(128)
   token: string;
 
   @IsString()
@@ -126,10 +127,11 @@ export class ResetPasswordDto extends LangBodyDto {
 export class VerifyEmailDto extends LangBodyDto {
   @IsString()
   @MinLength(1)
+  @MaxLength(128)
   token: string;
 }
 
 export class ResendVerificationEmailDto extends LangBodyDto {
-  @IsEmail()
+  @IsSafeEmail()
   email: string;
 }

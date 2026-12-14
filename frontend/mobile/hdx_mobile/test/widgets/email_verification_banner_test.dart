@@ -26,7 +26,11 @@ class _BannerMockApi extends ApiService {
   }
 }
 
-Widget _harness(_BannerMockApi api, {required bool? emailVerified}) {
+Widget _harness(
+  _BannerMockApi api, {
+  required bool? emailVerified,
+  String email = 'synthetic@example.test',
+}) {
   final authService = AuthService(api);
   return MultiProvider(
     providers: [
@@ -37,7 +41,7 @@ Widget _harness(_BannerMockApi api, {required bool? emailVerified}) {
       home: Scaffold(
         body: EmailVerificationBanner(
           emailVerified: emailVerified,
-          email: 'synthetic@example.test',
+          email: email,
         ),
       ),
     ),
@@ -63,6 +67,12 @@ void main() {
     await tester.tap(find.byTooltip('Hinweis schließen'));
     await tester.pump();
     expect(find.byKey(_bannerKey), findsNothing);
+  });
+
+  testWidgets('hides resend when the email is unknown', (tester) async {
+    await tester.pumpWidget(_harness(_BannerMockApi(), emailVerified: false, email: ''));
+    expect(find.byKey(_bannerKey), findsOneWidget);
+    expect(find.text('E-Mail erneut senden'), findsNothing);
   });
 
   testWidgets('resend calls resend-verification-email with the account email', (tester) async {

@@ -1862,11 +1862,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get authConsentTermsLink => 'Read the terms of use';
 
   @override
-  String get authConsentPrivacyText =>
-      'I have read and accept the privacy policy.';
+  String get authConsentPrivacyText => 'I have read the privacy notice.';
 
   @override
-  String get authConsentPrivacyLink => 'Read the privacy policy';
+  String get authConsentPrivacyLink => 'Read the privacy notice';
 
   @override
   String get authConsentRequiredHint =>
@@ -1874,11 +1873,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get authErrorLegalAcceptanceRequired =>
-      'Please accept the terms of use and the privacy policy.';
+      'Please accept the terms of use and confirm that you have read the privacy notice.';
 
   @override
   String get authErrorLegalVersionMismatch =>
-      'The terms of use or the privacy policy have been updated. Please read and confirm them again.';
+      'The terms of use or the privacy notice have been updated. Please read and confirm them again.';
 
   @override
   String get authErrorLegalVersionsUnavailable =>

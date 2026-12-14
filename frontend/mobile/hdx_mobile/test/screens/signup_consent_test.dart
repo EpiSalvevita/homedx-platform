@@ -122,7 +122,7 @@ void main() {
 
     _router.pop();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Datenschutzerklärung lesen'));
+    await tester.tap(find.text('Datenschutzhinweise lesen'));
     await tester.pumpAndSettle();
     expect(find.text('legal:PRIVACY_POLICY'), findsOneWidget);
   });
@@ -173,7 +173,7 @@ void main() {
     expect(api.versionFetches, 2);
     expect(
       find.text(
-        'Die Nutzungsbedingungen oder die Datenschutzerklärung wurden aktualisiert. '
+        'Die Nutzungsbedingungen oder die Datenschutzhinweise wurden aktualisiert. '
         'Bitte lesen und bestätigen Sie sie erneut.',
       ),
       findsOneWidget,

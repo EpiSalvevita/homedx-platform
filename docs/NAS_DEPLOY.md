@@ -130,6 +130,14 @@ docker compose down
 docker compose up -d --build
 ```
 
+## Client IPs behind nginx (TRUST_PROXY)
+
+nginx forwards the client address in `X-Forwarded-For` (`nginx.conf`, `nginx-tls.conf.example`). The backend ignores that header unless `TRUST_PROXY` is set, so without it the rate limits on login, registration and mail endpoints count every web user as the single nginx IP (one user can lock out everyone, and limits do not hold per attacker).
+
+- Set `TRUST_PROXY` in `deploy/nas/.env` to the subnet of the compose network (`docker network inspect <project>_default`, e.g. `172.18.0.0/16`) or to `1` (one proxy hop), then recreate the backend container.
+- `TRUST_PROXY=true` is refused at startup.
+- Caveat: the backend port (`BACKEND_PORT`, default 4000) is also published on the LAN. Docker may present those direct connections with a bridge address, so a client calling port 4000 directly could send its own `X-Forwarded-For` and appear as another IP. If the APK and web both go through nginx, stop publishing port 4000, or keep it LAN-only.
+
 ## Troubleshooting
 
 - **Web loads but login fails:** API not reachable — check `http://NAS_IP:8080/gg-homedx-json/gg-api/v1/get-be-status-flags` (nginx proxies this). If you still call the API on :4002 from a browser, that origin must be in `CORS_ORIGINS`.
