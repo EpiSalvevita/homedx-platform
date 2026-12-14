@@ -89,6 +89,7 @@ cleanup_tmp() { "${PSQL[@]}" -c "DROP DATABASE IF EXISTS \"$TMPDB\" WITH (FORCE)
 trap cleanup_tmp ERR
 
 "${PSQL[@]}" -c "CREATE DATABASE \"$TMPDB\" OWNER \"$PGAPP\""
+"${PSQL[@]}" -c "REVOKE ALL ON DATABASE \"$TMPDB\" FROM PUBLIC"   # no PUBLIC CONNECT/TEMP while it is being filled
 age -d -i "$IDENTITY" "$BACKUP" \
   | docker compose -f "$COMPOSE_FILE" exec -T "$DB_SERVICE" \
       pg_restore -U "$PGAPP" -d "$TMPDB" --no-owner --no-privileges --exit-on-error

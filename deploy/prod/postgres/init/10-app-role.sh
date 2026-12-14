@@ -9,10 +9,11 @@ set -euo pipefail
 [[ "$HOMEDX_DB_USER" =~ ^[A-Za-z0-9_]+$ ]] || { echo "HOMEDX_DB_USER must match [A-Za-z0-9_]+" >&2; exit 1; }
 [[ "$POSTGRES_DB" =~ ^[A-Za-z0-9_]+$ ]] || { echo "POSTGRES_DB must match [A-Za-z0-9_]+" >&2; exit 1; }
 
-psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
+psql --single-transaction -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
 \getenv app_user HOMEDX_DB_USER
 \getenv app_pw HOMEDX_DB_PASSWORD
 \getenv db POSTGRES_DB
+SET LOCAL log_min_error_statement = 'panic';  -- a failing CREATE ROLE must not log the password
 CREATE ROLE :"app_user" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD :'app_pw';
 ALTER DATABASE :"db" OWNER TO :"app_user";
 ALTER SCHEMA public OWNER TO :"app_user";
