@@ -4,8 +4,10 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../config/app_theme.dart';
 import '../core/api_service.dart';
+import '../models/user_test_result.dart';
 import '../services/test_service.dart';
 import '../widgets/figma_ui.dart';
+import '../widgets/test_result_badge.dart';
 import '../l10n/l10n_ext.dart';
 
 class TestSubmissionScreen extends StatefulWidget {
@@ -135,9 +137,27 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
           ),
           if (widget.cubeResult != null) ...[
             const SizedBox(height: 8),
-            Text(
-              context.l10n.testCubeResult(widget.cubeResult!),
-              style: FigmaUi.rubik(color: AppTheme.textColorSecondary),
+            // Same badge and classifier as the Ergebnisse list. The Cube
+            // measurement has finished at this point, so status COMPLETED:
+            // an unknown or empty class shows Unbestimmt (fail closed), never
+            // Ausstehend.
+            Row(
+              key: const Key('submission-cube-result'),
+              children: [
+                Text(
+                  context.l10n.testCubeResultLabel,
+                  style: FigmaUi.rubik(color: AppTheme.textColorSecondary),
+                ),
+                const SizedBox(width: 8),
+                TestResultBadge(
+                  result: UserTestResult(
+                    id: widget.rapidTestId,
+                    testTypeId: widget.testTypeId,
+                    result: widget.cubeResult,
+                    status: 'COMPLETED',
+                  ),
+                ),
+              ],
             ),
           ],
           const SizedBox(height: 24),

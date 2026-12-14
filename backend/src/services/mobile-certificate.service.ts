@@ -188,7 +188,8 @@ export class MobileCertificateService {
     doc.text(`Test type: ${rapidTest.testTypeId ?? '—'}`);
     doc.text(`Result: ${rapidTest.result ?? '—'}`);
     doc.text(`Issued: ${certificate.issuedAt.toISOString().slice(0, 10)}`);
-    doc.text(`Valid until: ${certificate.validUntil.toISOString().slice(0, 10)}`);
+    // No "Valid until" line: the stored validUntil is not enforced anywhere and
+    // could be read as clinical validity of the result (IEC 62366-1).
     doc.end();
 
     return done;

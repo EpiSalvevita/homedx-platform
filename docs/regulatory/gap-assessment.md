@@ -1,7 +1,7 @@
 # homeDX Regulatory Engineering Gap-Scan
 
 **Original scan:** 2026-07-02  
-**Updated:** 2026-10-07 (pending vs inconclusive display; 2026-07-22 result-path fix retained)  
+**Updated:** 2026-12-14 (result colours, pre-consent badge, certificate date and specialty wording; pending human/PRRC sign-off)  
 **Scope:** `backend/` (NestJS/Prisma) and `frontend/mobile/hdx_mobile/` (Flutter)  
 **Method:** static, read-only code/repo scan against
 [`.cursor/rules/mdr-compliance.mdc`](../../.cursor/rules/mdr-compliance.mdc),
@@ -13,6 +13,44 @@ plus follow-up engineering closures.
 > **What this document is not:** a legal determination, a completed technical
 > file, or a substitute for a PRRC / Cube manufacturer QMS / Notified Body.
 > “Closed” means an *engineering* gap was addressed — not that homeDX is CE-conformant.
+
+---
+
+## 2026-12-14 update (PR `feat/regulated-result-ux`, awaiting human/PRRC sign-off)
+
+### Changed in engineering (not yet signed off)
+
+1. **Positive vs error colour separated.** New result tokens in
+   `app_theme.dart`: POSITIVE uses amber (`#FFE7C2` fill, `#7A3A00` text,
+   `#B45309` icon), no longer coral `errorColor`. NEGATIVE, INCONCLUSIVE,
+   INVALID and PENDING keep their values, now as named tokens. Tests pin
+   pairwise-distinct fills, text colours, icons and labels for all five
+   kinds and WCAG AA text contrast (`test_result_badge_test.dart`,
+   `test/widgets/test_result_badge_widget_test.dart`).
+2. **Pre-consent result** in `test_submission_screen.dart` now uses the
+   shared `TestResultBadge` (same classifier as the list; unknown or empty
+   class shows Unbestimmt).
+3. **Certificate date wording.** The validity period ("Gültigkeit" with
+   validFrom to validUntil in the app, "Valid until" in the PDF) is removed;
+   only "Ausgestellt am" / "Issued" remains. `validUntil` is still stored and
+   returned by the API (no schema change).
+4. **Specialty wording.** "Empfohlen: …", "Empfohlene Fachärzte: …" and
+   "Basierend auf Ihrem positiven … empfehlen wir …" replaced with
+   non-directive wording. Full before/after list in `CHANGELOG.md`.
+5. **Questionnaire review checklist** added:
+   [`questionnaire-review-checklist.md`](./questionnaire-review-checklist.md).
+   Questionnaire content unchanged.
+
+### Still open
+
+- Human/PRRC sign-off on the items above; formative usability check of the
+  new positive colour (including colour-vision deficiency) is not done.
+- Positive badge still uses the `error_outline` icon, the same glyph used for
+  error states. Proposed follow-up, not changed here.
+- Certificate status "Abgelaufen"/"Expired" exists but nothing sets it; the
+  meaning of `validUntil` is undefined (product decision).
+- PDF title "HomeDX Test Certificate" and certificate type wording not reviewed.
+- Same open set as 2026-10-07 otherwise.
 
 ---
 
@@ -105,9 +143,9 @@ plus follow-up engineering closures.
 
 ## 5. Usability engineering — IEC 62366-1
 
-- Positive vs error **coral color overlap** — known gap, pinned by test; design review deferred.
-- Invalid vs pending gray similarity — open (labels now distinct: Ausstehend vs Ungültig / Unbestimmt).
-- Pre-consent plain-text result (`test_submission_screen.dart`) — open.
+- Positive vs error **coral color overlap** — engineering change 2026-12-14: dedicated amber positive tokens, distinctness and contrast pinned by tests. **Awaiting human/PRRC sign-off**; no formative usability evaluation yet.
+- Invalid vs pending gray similarity — labels distinct (Ausstehend vs Ungültig / Unbestimmt); pending has a white fill with blue outline, invalid a grey fill. Fills, text colours and icons now pinned as pairwise distinct by test.
+- Pre-consent plain-text result (`test_submission_screen.dart`) — engineering change 2026-12-14: shared styled badge. **Awaiting sign-off.**
 - Measurement failure UX — previously assessed as clear.
 
 ## 6. Data protection and cybersecurity
@@ -128,6 +166,7 @@ plus follow-up engineering closures.
 | gap-assessment (this file) | Present |
 | soup-list.md | Present |
 | questionnaire-submissions-v1.md | Present |
+| questionnaire-review-checklist.md | Present (template, no sign-off yet) |
 | **classification-draft.md** | Present (draft) |
 | SRS / risk file / usability file / traceability matrix / PMS log | **Missing** |
 
@@ -152,8 +191,8 @@ plus follow-up engineering closures.
 
 1. **PRRC sign-off** on [`classification-draft.md`](./classification-draft.md) (IVDR C / MDR IIa analogy).
 2. **Technical file population** — SRS, ISO 14971, IEC 62366, traceability, PMS.
-3. **Claims language** — certificate “Valid until”; telemedicine specialty “Empfohlen”.
-4. **Usability** — positive/error color; pre-consent badge.
+3. **Claims language** — certificate “Valid until” and specialty “Empfohlen” wording changed in engineering (2026-12-14); **awaiting human/PRRC sign-off**. Meaning of the stored `validUntil` still undefined.
+4. **Usability** — positive/error colour and pre-consent badge changed in engineering (2026-12-14); **awaiting sign-off** and a formative usability check. Positive icon glyph still shared with errors.
 5. **GDPR erasure** — after retention policy.
 6. **Synthetic TestKit** creation on Cube submit — traceability design.
 

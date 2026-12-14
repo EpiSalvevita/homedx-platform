@@ -44,7 +44,8 @@ void main() {
 
     expect(find.byKey(const Key('book-specialist-cta')), findsOneWidget);
     expect(find.text('Termin mit Facharzt buchen'), findsOneWidget);
-    expect(find.text('Empfohlen: Rheumatologie'), findsOneWidget);
+    expect(find.text('Fachrichtung für diesen Testtyp: Rheumatologie'), findsOneWidget);
+    expect(find.textContaining('Empfohlen'), findsNothing);
     expect(pushed, isEmpty);
   });
 
@@ -95,7 +96,7 @@ void main() {
       ),
     );
 
-    expect(find.text('Empfohlen: Allgemeinmedizin'), findsOneWidget);
+    expect(find.text('Fachrichtung für diesen Testtyp: Allgemeinmedizin'), findsOneWidget);
   });
 
   testWidgets(

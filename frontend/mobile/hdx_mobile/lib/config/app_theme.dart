@@ -26,6 +26,43 @@ class AppTheme {
   static const Color textColorSecondary = Color(0xFF45536B);
   static const Color errorColor = accentCoral;
   static const Color successColor = accentMint;
+
+  // --- Test result status tokens (IEC 62366-1 use-error control) ---
+  // One container/foreground/accent set per result kind. A POSITIVE result is
+  // not an error: it must not share [errorColor] (coral), must not be alarm
+  // red, and must stay distinct from NEGATIVE (mint), INCONCLUSIVE (purple),
+  // INVALID (grey) and PENDING (white + blue outline). Colour is never the
+  // only cue: each kind also has its own label and icon (TestResultBadge).
+  // Contrast (WCAG 2.x, on the container): text >= 4.5:1, icon >= 3:1.
+  // Pinned by test/models/test_result_badge_test.dart.
+
+  /// POSITIVE accent (icons, outlines): amber #B45309. 5.0:1 on white,
+  /// 4.6:1 on [surface], 4.2:1 on [resultPositiveContainer].
+  static const Color resultPositive = Color(0xFFB45309);
+  /// POSITIVE badge fill: light amber #FFE7C2.
+  static const Color resultPositiveContainer = Color(0xFFFFE7C2);
+  /// POSITIVE badge text: dark amber #7A3A00, 7.2:1 on the container.
+  static const Color onResultPositiveContainer = Color(0xFF7A3A00);
+
+  /// NEGATIVE: mint fill, navy text (8.9:1). Values unchanged.
+  static const Color resultNegative = successColor;
+  static const Color resultNegativeContainer = accentMint;
+  static const Color onResultNegativeContainer = navy;
+
+  /// INCONCLUSIVE: light purple fill, dark purple text (5.8:1). Values unchanged.
+  static const Color resultInconclusive = Color(0xFF5B4B8A);
+  static const Color resultInconclusiveContainer = Color(0xFFE8E0F5);
+  static const Color onResultInconclusiveContainer = resultInconclusive;
+
+  /// INVALID: navy at 8 % (about #ECEEF0 on white), grey text (6.7:1). Values unchanged.
+  static const Color resultInvalid = textColorSecondary;
+  static final Color resultInvalidContainer = navy.withValues(alpha: 0.08);
+  static const Color onResultInvalidContainer = textColorSecondary;
+
+  /// PENDING: white fill with a blue outline, blue text (7.2:1). Values unchanged.
+  static const Color resultPending = primaryBlue;
+  static const Color resultPendingContainer = Colors.white;
+  static const Color onResultPendingContainer = primaryBlue;
   static const Color fieldBackground = Colors.white;
 
   static const Color primaryColor = primaryBlue;
@@ -153,8 +190,9 @@ class AppTheme {
   /// Figma result badge (`50:670` Negativ): hug ~81×23, radius 6, padding 14×4.
   static const EdgeInsets resultBadgePadding = EdgeInsets.fromLTRB(14, 4, 14, 4);
   static const double resultBadgeRadius = 6;
-  /// Figma `50:674` Positiv badge fill.
-  static const Color resultBadgePositive = Color(0xFFFF6D60);
+  /// Figma `50:674` Positiv badge fill. Aliased to [resultPositiveContainer]
+  /// (was #FF6D60, an alarm red) so the app has one positive-result colour.
+  static const Color resultBadgePositive = resultPositiveContainer;
   /// Figma `50:670` Negativ badge fill.
   static const Color resultBadgeNegative = accentBlue;
 

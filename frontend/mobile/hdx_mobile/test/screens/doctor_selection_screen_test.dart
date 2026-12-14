@@ -55,8 +55,16 @@ void main() {
     );
 
     expect(find.byKey(const Key('doctor-selection-test-banner')), findsOneWidget);
-    expect(find.textContaining('Empfohlene Fachärzte: Rheumatologie'),
-        findsOneWidget);
+    expect(find.text('Fachärzte für Rheumatologie'), findsOneWidget);
+    expect(
+      find.text(
+        'Angezeigt werden Ärztinnen und Ärzte der Fachrichtung Rheumatologie, '
+        'die dem Test RheumaCheck zugeordnet ist.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('mpfohlen'), findsNothing);
+    expect(find.textContaining('empfehlen'), findsNothing);
 
     expect(find.text('Dr. Klaus Becker'), findsOneWidget);
     expect(find.text('Rheumatologie'), findsOneWidget);

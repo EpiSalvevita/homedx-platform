@@ -24,7 +24,7 @@ class TestResultBadge extends StatelessWidget {
         color: background,
         borderRadius: BorderRadius.circular(AppTheme.resultBadgeRadius),
         border: kind == TestResultKind.pending
-            ? Border.all(color: AppTheme.primaryBlue, width: 1.5)
+            ? Border.all(color: AppTheme.resultPending, width: 1.5)
             : null,
       ),
       child: Row(
@@ -47,27 +47,20 @@ class TestResultBadge extends StatelessWidget {
     );
   }
 
+  /// Badge fill and text colour per result kind. Uses the dedicated result
+  /// tokens in [AppTheme]; POSITIVE never uses [AppTheme.errorColor].
   static (Color background, Color foreground) colorsForKind(TestResultKind kind) {
     switch (kind) {
       case TestResultKind.positive:
-        return (
-          AppTheme.accentCoral.withValues(alpha: 0.55),
-          AppTheme.navy,
-        );
+        return (AppTheme.resultPositiveContainer, AppTheme.onResultPositiveContainer);
       case TestResultKind.negative:
-        return (AppTheme.successColor, AppTheme.navy);
+        return (AppTheme.resultNegativeContainer, AppTheme.onResultNegativeContainer);
       case TestResultKind.pending:
-        return (Colors.white, AppTheme.primaryBlue);
+        return (AppTheme.resultPendingContainer, AppTheme.onResultPendingContainer);
       case TestResultKind.inconclusive:
-        return (
-          const Color(0xFFE8E0F5),
-          const Color(0xFF5B4B8A),
-        );
+        return (AppTheme.resultInconclusiveContainer, AppTheme.onResultInconclusiveContainer);
       case TestResultKind.invalid:
-        return (
-          AppTheme.navy.withValues(alpha: 0.08),
-          AppTheme.textColorSecondary,
-        );
+        return (AppTheme.resultInvalidContainer, AppTheme.onResultInvalidContainer);
     }
   }
 
@@ -89,15 +82,15 @@ class TestResultBadge extends StatelessWidget {
   static Color iconColorForKind(TestResultKind kind) {
     switch (kind) {
       case TestResultKind.positive:
-        return AppTheme.accentCoral;
+        return AppTheme.resultPositive;
       case TestResultKind.negative:
-        return AppTheme.successColor;
+        return AppTheme.resultNegative;
       case TestResultKind.pending:
-        return AppTheme.primaryBlue;
+        return AppTheme.resultPending;
       case TestResultKind.inconclusive:
-        return const Color(0xFF5B4B8A);
+        return AppTheme.resultInconclusive;
       case TestResultKind.invalid:
-        return AppTheme.textColorSecondary;
+        return AppTheme.resultInvalid;
     }
   }
 }

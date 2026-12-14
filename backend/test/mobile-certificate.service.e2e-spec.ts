@@ -183,3 +183,33 @@ describe('MobileCertificateService.issueForRapidTest — result gate', () => {
     expect(cert).not.toBeNull();
   });
 });
+
+/**
+ * Certificate PDF wording (IEC 62366-1, see CHANGELOG "regulated result UX").
+ * The stored validUntil is not enforced anywhere, so the PDF must not print a
+ * "Valid until" line that could be read as clinical validity of the result.
+ */
+describe('MobileCertificateService PDF content', () => {
+  function pdfTextLines(): string[] {
+    const MockPdf = (jest.requireMock('pdfkit') as { default: jest.Mock }).default;
+    const doc = MockPdf.mock.results[MockPdf.mock.results.length - 1].value as {
+      text: jest.Mock;
+    };
+    return doc.text.mock.calls.map((call: unknown[]) => String(call[0]));
+  }
+
+  it('prints the issue date and no validity date', async () => {
+    const prisma = createPrismaMock(baseRapidTest({ result: 'NEGATIVE' }));
+    const auditLogService = { create: jest.fn(async () => ({})) };
+    const service = new MobileCertificateService(prisma as never, auditLogService as never);
+
+    await service.issueForRapidTest('rt-1');
+
+    const lines = pdfTextLines();
+    expect(lines.some((l) => l.startsWith('Issued: '))).toBe(true);
+    expect(lines.some((l) => l.startsWith('Result: '))).toBe(true);
+    for (const line of lines) {
+      expect(line.toLowerCase()).not.toContain('valid');
+    }
+  });
+});

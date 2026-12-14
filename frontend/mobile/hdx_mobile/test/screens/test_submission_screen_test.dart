@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:hdx_mobile/config/app_theme.dart';
 import 'package:hdx_mobile/screens/test_submission_screen.dart';
+import 'package:hdx_mobile/widgets/test_result_badge.dart';
 import 'package:hdx_mobile/core/api_service.dart';
 import 'package:provider/provider.dart';
 
@@ -60,7 +62,14 @@ void main() {
 
     expect(find.text('Test abschließen'), findsOneWidget);
     expect(find.text('RheumaCheck'), findsOneWidget);
-    expect(find.text('Cube-Ergebnis: NEGATIVE'), findsOneWidget);
+    // Pre-consent result uses the shared styled badge, not plain text.
+    expect(find.text('Cube-Ergebnis'), findsOneWidget);
+    expect(find.text('Cube-Ergebnis: NEGATIVE'), findsNothing);
+    expect(find.text('NEGATIVE'), findsNothing);
+    expect(
+      find.descendant(of: find.byType(TestResultBadge), matching: find.text('Negativ')),
+      findsOneWidget,
+    );
     expect(find.text('Testfoto (optional)'), findsOneWidget);
     expect(find.text('Ausweis Vorderseite'), findsOneWidget);
 
@@ -79,5 +88,61 @@ void main() {
 
     expect(api.finalizeCalls, 1);
     expect(find.text('Results'), findsOneWidget);
+  });
+
+  Future<void> pumpWithResult(WidgetTester tester, String cubeResult) async {
+    final router = GoRouter(
+      initialLocation: '/submission',
+      routes: [
+        GoRoute(
+          path: '/submission',
+          builder: (_, _) => TestSubmissionScreen(
+            testTypeId: 'rheumacheck',
+            testTypeName: 'RheumaCheck',
+            rapidTestId: 'rt-1',
+            cubeResult: cubeResult,
+          ),
+        ),
+      ],
+    );
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      Provider<ApiService>.value(
+        value: _SubmissionMockApi(),
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  for (final (raw, label) in [
+    ('POSITIVE', 'Positiv'),
+    ('NEGATIVE', 'Negativ'),
+    ('INCONCLUSIVE', 'Unbestimmt'),
+    ('INVALID', 'Ungültig'),
+    // Unknown or empty class after a finished measurement fails closed to
+    // Unbestimmt (never Ausstehend, never the raw string).
+    ('SOMETHING_ELSE', 'Unbestimmt'),
+    ('', 'Unbestimmt'),
+  ]) {
+    testWidgets('pre-consent badge for cubeResult "$raw" reads "$label"', (tester) async {
+      await pumpWithResult(tester, raw);
+      final badge = find.byType(TestResultBadge);
+      expect(badge, findsOneWidget);
+      expect(find.descendant(of: badge, matching: find.text(label)), findsOneWidget);
+      expect(find.text('Ausstehend'), findsNothing);
+      if (raw.isNotEmpty) expect(find.text(raw), findsNothing);
+    });
+  }
+
+  testWidgets('pre-consent positive badge uses the positive token, not errorColor', (tester) async {
+    await pumpWithResult(tester, 'POSITIVE');
+    final container = tester.widget<Container>(
+      find.descendant(of: find.byType(TestResultBadge), matching: find.byType(Container)).first,
+    );
+    final color = (container.decoration! as BoxDecoration).color;
+    expect(color, AppTheme.resultPositiveContainer);
+    expect(color, isNot(AppTheme.errorColor));
   });
 }

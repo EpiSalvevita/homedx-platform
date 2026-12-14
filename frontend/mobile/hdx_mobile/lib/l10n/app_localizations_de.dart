@@ -520,7 +520,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String docRecommendedSpecialists(String specialization) {
-    return 'Empfohlene Fachärzte: $specialization';
+    return 'Fachärzte für $specialization';
   }
 
   @override
@@ -533,7 +533,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String docBasedOnTest(String testName, String specialization) {
-    return 'Basierend auf Ihrem positiven $testName empfehlen wir Ärzte mit Fachrichtung $specialization.';
+    return 'Angezeigt werden Ärztinnen und Ärzte der Fachrichtung $specialization, die dem Test $testName zugeordnet ist.';
   }
 
   @override
@@ -935,9 +935,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get testSubmitTitle => 'Test abschließen';
 
   @override
-  String testCubeResult(String result) {
-    return 'Cube-Ergebnis: $result';
-  }
+  String get testCubeResultLabel => 'Cube-Ergebnis';
 
   @override
   String get testPhotoOptional => 'Testfoto (optional)';
@@ -1257,7 +1255,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String testRecommended(String specialization) {
-    return 'Empfohlen: $specialization';
+    return 'Fachrichtung für diesen Testtyp: $specialization';
   }
 
   @override
@@ -1661,9 +1659,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get certResult => 'Ergebnis';
-
-  @override
-  String get certValidity => 'Gültigkeit';
 
   @override
   String get certIssuedOn => 'Ausgestellt am';
