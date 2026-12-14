@@ -39,6 +39,14 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get paypalProcessing =>
+      'Your payment is being processed. Please wait a moment.';
+
+  @override
+  String get paypalStillProcessing =>
+      'Your PayPal payment is still being processed. We will notify you once it is confirmed.';
+
+  @override
   String get paypalOrderFailed => 'The PayPal order could not be created';
 
   @override
@@ -166,6 +174,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get statusRefunded => 'Refunded';
+
+  @override
+  String get statusPartiallyRefunded => 'Partially refunded';
+
+  @override
+  String get refundedAmountLabel => 'Refunded amount';
 
   @override
   String get statusCancelled => 'Cancelled';

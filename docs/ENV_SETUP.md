@@ -53,6 +53,7 @@ APP_URL=http://localhost:4000
 # PAYPAL_CLIENT_ID=
 # PAYPAL_CLIENT_SECRET=
 # PAYPAL_MODE=sandbox
+# PAYPAL_REDIRECT_URL_ALLOWLIST=https://homedx.app/paypal/   # allowed returnUrl/cancelUrl prefixes
 
 # Optional: push notifications (FCM)
 # FIREBASE_SERVICE_ACCOUNT_JSON={"type":"service_account",...}

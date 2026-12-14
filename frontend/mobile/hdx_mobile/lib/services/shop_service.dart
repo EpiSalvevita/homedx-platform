@@ -1,89 +1,34 @@
+import '../core/api_service.dart';
 import '../models/product.dart';
 
+/// Shop catalogue from the backend (`get-product-list`). Prices shown here are
+/// display-only; the server prices every order from its own catalogue.
 class ShopService {
-  ShopService();
+  final ApiService _api;
 
-  // Mock products for now - in production, fetch from backend
+  ShopService(this._api);
+
   Future<List<Product>> getProducts() async {
-    // TODO: Replace with actual API call when backend endpoint is ready
-    await Future.delayed(const Duration(milliseconds: 500)); // Simulate network delay
-
-    return [
-      // Test Strips
-      Product(
-        id: 'test-strip-1',
-        name: 'COVID-19 Schnelltest (5er Pack)',
-        description: 'Schnelltest für COVID-19 Antigen. Enthält 5 Teststreifen.',
-        price: 24.99,
-        currency: 'EUR',
-        type: ProductType.physical,
-        category: ProductCategory.testStrip,
-        stock: 100,
-        metadata: {'packSize': 5, 'testType': 'COVID-19'},
-      ),
-      Product(
-        id: 'test-strip-2',
-        name: 'RheumaCheck Teststreifen (10er Pack)',
-        description: 'Teststreifen für RheumaCheck. Enthält 10 Teststreifen.',
-        price: 49.99,
-        currency: 'EUR',
-        type: ProductType.physical,
-        category: ProductCategory.testStrip,
-        stock: 50,
-        metadata: {'packSize': 10, 'testType': 'RheumaCheck'},
-      ),
-      Product(
-        id: 'test-strip-3',
-        name: 'Vitamin D Teststreifen (3er Pack)',
-        description: 'Teststreifen für Vitamin D Test. Enthält 3 Teststreifen.',
-        price: 19.99,
-        currency: 'EUR',
-        type: ProductType.physical,
-        category: ProductCategory.testStrip,
-        stock: 75,
-        metadata: {'packSize': 3, 'testType': 'Vitamin D'},
-      ),
-      // Test Devices
-      Product(
-        id: 'test-device-1',
-        name: 'HomeDX Testgerät Pro',
-        description: 'Professionelles Testgerät für zu Hause. Bluetooth-fähig, kompatibel mit allen HomeDX Teststreifen.',
-        price: 199.99,
-        currency: 'EUR',
-        type: ProductType.physical,
-        category: ProductCategory.testDevice,
-        stock: 25,
-        metadata: {'bluetooth': true, 'battery': 'rechargeable'},
-      ),
-      Product(
-        id: 'test-device-2',
-        name: 'HomeDX Testgerät Basic',
-        description: 'Einfaches Testgerät für den Einstieg. Kompatibel mit allen HomeDX Teststreifen.',
-        price: 99.99,
-        currency: 'EUR',
-        type: ProductType.physical,
-        category: ProductCategory.testDevice,
-        stock: 40,
-        metadata: {'bluetooth': false, 'battery': 'AA'},
-      ),
-    ];
+    final response = await _api.post('get-product-list', body: {});
+    return parseProductList(response);
   }
 
-  Future<Product?> getProductById(String id) async {
-    final products = await getProducts();
-    try {
-      return products.firstWhere((product) => product.id == id);
-    } catch (e) {
-      return null;
+  /// Parses a `get-product-list` response. Throws on `success != true`.
+  /// Malformed entries are skipped so one bad row does not hide the shop.
+  static List<Product> parseProductList(Map<String, dynamic> response) {
+    if (response['success'] != true) {
+      throw Exception(response['error']?.toString() ?? 'Failed to load products');
     }
-  }
-
-  Future<List<Product>> getProductsByCategory(ProductCategory category) async {
-    final products = await getProducts();
-    return products.where((product) => product.category == category).toList();
+    final raw = response['products'];
+    if (raw is! List) return const [];
+    final products = <Product>[];
+    for (final entry in raw.whereType<Map>()) {
+      try {
+        products.add(Product.fromJson(Map<String, dynamic>.from(entry)));
+      } catch (_) {
+        // Skip malformed product rows.
+      }
+    }
+    return products;
   }
 }
-
-
-
-

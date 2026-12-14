@@ -1,11 +1,16 @@
 import { Body, Controller, Post, Request, UseGuards } from '@nestjs/common';
 import { MobilePaymentService } from '../services/mobile-payment.service';
+import { RefundPendingReconciliation, RefundService } from '../services/refund.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { RolesGuard } from '../auth/roles.guard';
+import { Roles } from '../auth/roles.decorator';
 import {
   CapturePayPalOrderDto,
   CreatePaymentDto,
   PayPalOrderDto,
   PaymentIdDto,
+  ReconcileRefundDto,
+  RefundPaymentDto,
   StripeIntentDto,
   UpdatePaymentDto,
 } from '../dto/mobile/payment.dto';
@@ -15,18 +20,22 @@ import {
   PaymentAmountResponse,
   PaymentRecordResponse,
   PayPalOrderResponse,
+  RefundPaymentResponse,
   StripeIntentResponse,
 } from './mobile.types';
 
 @Controller(MOBILE_API_PATH)
 export class MobilePaymentController {
-  constructor(private readonly mobilePaymentService: MobilePaymentService) {}
+  constructor(
+    private readonly mobilePaymentService: MobilePaymentService,
+    private readonly refundService: RefundService,
+  ) {}
 
   @Post('get-payment-amount')
   @UseGuards(JwtAuthGuard)
   async getPaymentAmount(): Promise<PaymentAmountResponse> {
     try {
-      const amount = this.mobilePaymentService.getPaymentAmount();
+      const amount = await this.mobilePaymentService.getPaymentAmount();
       return { success: true, ...amount };
     } catch (error) {
       return sanitizeMobileError(error, 'Failed to get payment amount');
@@ -160,6 +169,52 @@ export class MobilePaymentController {
       return { success: true, payment };
     } catch (error) {
       return sanitizeMobileError(error, 'Failed to update payment');
+    }
+  }
+
+  /**
+   * ADMIN only. Refunds a captured payment in full (no amountCents) or in part.
+   * Never exceeds the captured amount; the same idempotencyKey returns the same refund.
+   */
+  @Post('refund-payment')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  async refundPayment(
+    @Request() req: { user?: { sub: string } },
+    @Body() body: RefundPaymentDto,
+  ): Promise<RefundPaymentResponse> {
+    try {
+      const userId = req.user?.sub;
+      if (!userId) {
+        return { success: false, error: 'Invalid token' };
+      }
+      const result = await this.refundService.refundPayment(userId, body);
+      return { success: true, ...result };
+    } catch (error) {
+      if (error instanceof RefundPendingReconciliation) {
+        return { success: false, error: 'REFUND_PENDING_RECONCILIATION', refundId: error.refundId };
+      }
+      return sanitizeMobileError(error, 'Failed to refund payment');
+    }
+  }
+
+  /** ADMIN only. Re-reads a refund from Stripe/PayPal and applies the provider state. */
+  @Post('reconcile-refund')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  async reconcileRefund(
+    @Request() req: { user?: { sub: string } },
+    @Body() body: ReconcileRefundDto,
+  ): Promise<RefundPaymentResponse> {
+    try {
+      const userId = req.user?.sub;
+      if (!userId) {
+        return { success: false, error: 'Invalid token' };
+      }
+      const result = await this.refundService.reconcileRefund(userId, body.refundId);
+      return { success: true, ...result };
+    } catch (error) {
+      return sanitizeMobileError(error, 'Failed to reconcile refund');
     }
   }
 

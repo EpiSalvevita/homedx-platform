@@ -76,10 +76,23 @@ export interface PaymentAmountResponse extends MobileResponse {
   reducedAmount?: number;
   discount?: number;
   discountType?: string;
+  currency?: string;
 }
 
 export interface PaymentRecordResponse extends MobileResponse {
   payment?: object;
+}
+
+export interface ProductListResponse extends MobileResponse {
+  products?: object[];
+}
+
+export interface RefundPaymentResponse extends MobileResponse {
+  refund?: object;
+  payment?: object;
+  replayed?: boolean;
+  /** Set with error REFUND_PENDING_RECONCILIATION: pass it to reconcile-refund. */
+  refundId?: string;
 }
 
 export interface StripeIntentResponse extends MobileResponse {
@@ -90,6 +103,8 @@ export interface StripeIntentResponse extends MobileResponse {
 export interface PayPalOrderResponse extends MobileResponse {
   orderId?: string;
   approvalUrl?: string;
+  /** Payment the order is bound to (created server-side when none was given). */
+  paymentId?: string;
 }
 
 export interface SubmitCubeDataResponse extends MobileResponse {

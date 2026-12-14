@@ -29,6 +29,7 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
         return context.l10n.shopCategoryTestDevice;
       case ProductCategory.accessory:
         return context.l10n.shopCategoryAccessory;
+      case ProductCategory.service:
       case ProductCategory.other:
         return context.l10n.shopCategoryOther;
     }

@@ -1,5 +1,7 @@
 class Product {
   final String id;
+  /// Backend catalogue SKU. Optional so locally built products still work.
+  final String? sku;
   final String name;
   final String description;
   final double price;
@@ -12,6 +14,7 @@ class Product {
 
   Product({
     required this.id,
+    this.sku,
     required this.name,
     required this.description,
     required this.price,
@@ -23,24 +26,34 @@ class Product {
     this.metadata,
   });
 
+  /// Parses a `get-product-list` entry. The price is display-only: the server
+  /// prices every order from its own catalogue. `priceCents` wins over
+  /// `price` when both are present.
   factory Product.fromJson(Map<String, dynamic> json) {
+    final priceCents = json['priceCents'];
+    final price = priceCents is num
+        ? priceCents / 100
+        : (json['price'] as num).toDouble();
+    final metadata = json['metadata'];
     return Product(
       id: json['id'] as String,
+      sku: json['sku'] as String?,
       name: json['name'] as String,
-      description: json['description'] as String,
-      price: (json['price'] as num).toDouble(),
+      description: json['description'] as String? ?? '',
+      price: price,
       currency: json['currency'] as String? ?? 'EUR',
       imageUrl: json['imageUrl'] as String? ?? '',
       type: ProductType.fromWireValue(json['type'] as String?),
       category: ProductCategory.fromWireValue(json['category'] as String?),
-      stock: json['stock'] as int?,
-      metadata: json['metadata'] as Map<String, dynamic>?,
+      stock: (json['stock'] as num?)?.toInt(),
+      metadata: metadata is Map ? Map<String, dynamic>.from(metadata) : null,
     );
   }
 
   Map<String, dynamic> toJson() {
     return {
       'id': id,
+      'sku': sku,
       'name': name,
       'description': description,
       'price': price,
@@ -55,6 +68,7 @@ class Product {
 
   Product copyWith({
     String? id,
+    String? sku,
     String? name,
     String? description,
     double? price,
@@ -67,6 +81,7 @@ class Product {
   }) {
     return Product(
       id: id ?? this.id,
+      sku: sku ?? this.sku,
       name: name ?? this.name,
       description: description ?? this.description,
       price: price ?? this.price,
@@ -118,6 +133,7 @@ enum ProductCategory {
   testStrip('TEST_STRIP'),
   testDevice('TEST_DEVICE'),
   accessory('ACCESSORY'),
+  service('SERVICE'),
   other('OTHER');
 
   const ProductCategory(this.wireValue);

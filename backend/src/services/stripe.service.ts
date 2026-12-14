@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import Stripe from 'stripe';
+import { describeProviderError } from '../utils/provider-error.util';
 
 @Injectable()
 export class StripeService {
@@ -55,7 +56,7 @@ export class StripeService {
         paymentIntentId: paymentIntent.id,
       };
     } catch (error) {
-      console.error('Stripe payment intent creation error:', error);
+      console.error(`Stripe payment intent creation error: ${describeProviderError(error)}`);
       throw new Error(`Failed to create payment intent: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }
@@ -91,6 +92,58 @@ export class StripeService {
     }
 
     return await this.stripe.paymentIntents.cancel(paymentIntentId);
+  }
+
+  /**
+   * Refund (part of) a PaymentIntent. amountCents is in the smallest currency unit.
+   * The idempotency key is forwarded to Stripe so a retried call cannot refund twice.
+   */
+  async createRefund(params: {
+    paymentIntentId: string;
+    amountCents: number;
+    idempotencyKey: string;
+    metadata?: Record<string, string>;
+  }): Promise<Stripe.Refund> {
+    if (!this.stripe) {
+      throw new Error('Stripe is not configured.');
+    }
+
+    return await this.stripe.refunds.create(
+      {
+        payment_intent: params.paymentIntentId,
+        amount: params.amountCents,
+        metadata: params.metadata ?? {},
+      },
+      { idempotencyKey: params.idempotencyKey },
+    );
+  }
+
+  /** A charge (amount_refunded, disputed) for completion checks. */
+  async getCharge(chargeId: string): Promise<Stripe.Charge> {
+    if (!this.stripe) {
+      throw new Error('Stripe is not configured.');
+    }
+    return await this.stripe.charges.retrieve(chargeId);
+  }
+
+  /** Current state of a refund (reconciliation, webhook re-fetch). */
+  async retrieveRefund(refundId: string): Promise<Stripe.Refund> {
+    if (!this.stripe) {
+      throw new Error('Stripe is not configured.');
+    }
+    return await this.stripe.refunds.retrieve(refundId);
+  }
+
+  /** All refunds of a PaymentIntent (used to converge on charge.refunded). */
+  async listRefunds(paymentIntentId: string): Promise<Stripe.Refund[]> {
+    if (!this.stripe) {
+      throw new Error('Stripe is not configured.');
+    }
+
+    // Auto-pagination: every refund of the intent, not only the first page.
+    return await this.stripe.refunds
+      .list({ payment_intent: paymentIntentId, limit: 100 })
+      .autoPagingToArray({ limit: 10000 });
   }
 
   constructWebhookEvent(payload: Buffer | string, signature: string): Stripe.Event {

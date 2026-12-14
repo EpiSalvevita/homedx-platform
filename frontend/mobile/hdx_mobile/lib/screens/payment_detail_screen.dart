@@ -10,6 +10,7 @@ import '../widgets/status_pill.dart';
 import '../widgets/web/adaptive_screen.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/l10n_ext.dart';
+import '../utils/payment_status_labels.dart';
 
 class PaymentDetailScreen extends StatefulWidget {
   final String paymentId;
@@ -77,39 +78,6 @@ class _PaymentDetailScreenState extends State<PaymentDetailScreen> {
     }
   }
 
-  static String _statusLabel(AppLocalizations l10n, String status) {
-    switch (status.toUpperCase()) {
-      case 'COMPLETED':
-        return l10n.statusCompleted;
-      case 'PENDING':
-        return l10n.statusPending;
-      case 'FAILED':
-        return l10n.statusFailed;
-      case 'REFUNDED':
-        return l10n.statusRefunded;
-      case 'CANCELLED':
-        return l10n.statusCancelled;
-      default:
-        return status.isEmpty ? l10n.statusUnknown : status;
-    }
-  }
-
-  static (Color, Color) _statusColors(String status) {
-    switch (status.toUpperCase()) {
-      case 'COMPLETED':
-        return (AppTheme.successColor, AppTheme.navy);
-      case 'PENDING':
-        return (AppTheme.primaryLight, AppTheme.primaryBlue);
-      case 'FAILED':
-      case 'CANCELLED':
-        return (AppTheme.accentCoral.withValues(alpha: 0.55), AppTheme.navy);
-      case 'REFUNDED':
-        return (const Color(0xFFE8E0F5), const Color(0xFF5B4B8A));
-      default:
-        return (AppTheme.navy.withValues(alpha: 0.08), AppTheme.textColorSecondary);
-    }
-  }
-
   static String _formatDate(String? iso) {
     if (iso == null || iso.isEmpty) return '—';
     final dt = DateTime.tryParse(iso);
@@ -171,11 +139,12 @@ class _PaymentDetailScreenState extends State<PaymentDetailScreen> {
     final status = payment['status']?.toString() ?? '';
     final method = payment['method']?.toString() ?? '';
     final description = payment['description']?.toString();
-    final (badgeBg, badgeFg) = _statusColors(status);
+    final (badgeBg, badgeFg) = paymentStatusColors(status);
     final amountLabel = amount is num
         ? '${amount.toStringAsFixed(2)} ${_currencySymbol(currency)}'
         : '$amount $currency';
     final items = _lineItems(payment);
+    final refunded = paymentRefundedAmount(payment);
 
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
@@ -210,7 +179,7 @@ class _PaymentDetailScreenState extends State<PaymentDetailScreen> {
                           ),
                         ),
                         StatusPill(
-                          label: _statusLabel(context.l10n, status),
+                          label: paymentStatusLabel(context.l10n, status),
                           background: badgeBg,
                           foreground: badgeFg,
                         ),
@@ -223,6 +192,13 @@ class _PaymentDetailScreenState extends State<PaymentDetailScreen> {
                     if (payment['completedAt'] != null) ...[
                       const SizedBox(height: 14),
                       _detailRow(context.l10n.statusCompleted, _formatDate(payment['completedAt']?.toString())),
+                    ],
+                    if (refunded > 0) ...[
+                      const SizedBox(height: 14),
+                      _detailRow(
+                        context.l10n.refundedAmountLabel,
+                        '${refunded.toStringAsFixed(2)} ${_currencySymbol(currency)}',
+                      ),
                     ],
                     if (description != null && description.isNotEmpty) ...[
                       const SizedBox(height: 14),

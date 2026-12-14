@@ -14,6 +14,7 @@ import { Public } from '../auth/public.decorator';
 import { StripeService } from '../services/stripe.service';
 import { PayPalService } from '../services/paypal.service';
 import { MobilePaymentService } from '../services/mobile-payment.service';
+import { RefundService } from '../services/refund.service';
 import Stripe from 'stripe';
 
 @SkipThrottle()
@@ -25,6 +26,7 @@ export class WebhooksController {
     private readonly stripeService: StripeService,
     private readonly paypalService: PayPalService,
     private readonly mobilePaymentService: MobilePaymentService,
+    private readonly refundService: RefundService,
   ) {}
 
   @Public()
@@ -49,8 +51,26 @@ export class WebhooksController {
 
     if (event.type === 'payment_intent.succeeded') {
       const intent = event.data.object as Stripe.PaymentIntent;
-      await this.mobilePaymentService.markPaymentCompletedFromStripeIntent(intent.id);
+      await this.mobilePaymentService.markPaymentCompletedFromStripeIntent(intent);
       this.logger.log(`Stripe payment_intent.succeeded handled for ${intent.id}`);
+    } else if (
+      event.type === 'refund.created' ||
+      event.type === 'refund.updated' ||
+      event.type === 'refund.failed'
+    ) {
+      const refund = event.data.object as Stripe.Refund;
+      await this.refundService.syncStripeRefund(refund);
+      this.logger.log(`Stripe ${event.type} handled for ${refund.id}`);
+    } else if (event.type === 'charge.refunded') {
+      const charge = event.data.object as Stripe.Charge;
+      // Also on PENDING payments: the refund is recorded and blocks a later
+      // completion (refund-before-success); it never completes anything.
+      await this.refundService.syncStripeChargeRefunded(charge);
+      this.logger.log(`Stripe charge.refunded handled for ${charge.id}`);
+    } else if (event.type === 'charge.dispute.created' || event.type === 'charge.dispute.closed') {
+      const dispute = event.data.object as Stripe.Dispute;
+      await this.mobilePaymentService.recordStripeDispute(dispute);
+      this.logger.log(`Stripe ${event.type} handled for ${dispute.id}`);
     }
 
     return { received: true };
@@ -72,11 +92,23 @@ export class WebhooksController {
 
     const eventType = body?.event_type as string | undefined;
     const resource = body?.resource as Record<string, unknown> | undefined;
-    const orderId = resource?.id as string | undefined;
+    const resourceId = resource?.id as string | undefined;
 
-    if (eventType === 'CHECKOUT.ORDER.APPROVED' && orderId) {
-      await this.mobilePaymentService.markPaymentCompletedFromPayPalOrder(orderId);
-      this.logger.log(`PayPal order approved handled for ${orderId}`);
+    if (eventType === 'CHECKOUT.ORDER.APPROVED' && resourceId) {
+      await this.mobilePaymentService.markPaymentCompletedFromPayPalOrder(resourceId);
+      this.logger.log(`PayPal order approved handled for order ${resourceId}`);
+    } else if (eventType === 'PAYMENT.CAPTURE.REFUNDED' && resource) {
+      await this.refundService.syncPayPalRefund(resource);
+      this.logger.log(`PayPal PAYMENT.CAPTURE.REFUNDED handled for refund ${resourceId ?? 'unknown'}`);
+    } else if (eventType === 'PAYMENT.CAPTURE.COMPLETED' && resource) {
+      await this.mobilePaymentService.completeFromPayPalCapture(resource);
+      this.logger.log(`PayPal PAYMENT.CAPTURE.COMPLETED handled for capture ${resourceId ?? 'unknown'}`);
+    } else if ((eventType === 'PAYMENT.CAPTURE.DENIED' || eventType === 'PAYMENT.CAPTURE.REVERSED') && resource) {
+      await this.mobilePaymentService.flagPayPalCaptureEvent(
+        resource,
+        eventType === 'PAYMENT.CAPTURE.DENIED' ? 'DENIED' : 'REVERSED',
+      );
+      this.logger.log(`PayPal ${eventType} handled for ${resourceId ?? 'unknown'}`);
     }
 
     return { received: true };

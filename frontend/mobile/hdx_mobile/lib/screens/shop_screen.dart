@@ -4,6 +4,7 @@ import '../l10n/l10n_ext.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
 import '../config/app_theme.dart';
+import '../core/api_service.dart';
 import '../models/product.dart';
 import '../providers/cart_provider.dart';
 import '../services/shop_service.dart';
@@ -19,25 +20,29 @@ class ShopScreen extends StatefulWidget {
 }
 
 class _ShopScreenState extends State<ShopScreen> {
-  final ShopService _shopService = ShopService();
+  late final ShopService _shopService;
   List<Product> _products = [];
   bool _isLoading = true;
-  String? _error;
+  bool _loadFailed = false;
   ProductCategory? _selectedCategory;
 
   @override
   void initState() {
     super.initState();
+    _shopService = ShopService(Provider.of<ApiService>(context, listen: false));
     _loadProducts();
   }
 
   Future<void> _loadProducts() async {
-    setState(() { _isLoading = true; _error = null; });
+    setState(() { _isLoading = true; _loadFailed = false; });
     try {
       final products = await _shopService.getProducts();
+      if (!mounted) return;
       setState(() { _products = products; _isLoading = false; });
-    } catch (e) {
-      setState(() { _error = e.toString(); _isLoading = false; });
+    } catch (_) {
+      // Shown as the localized generic error state; no raw exception text.
+      if (!mounted) return;
+      setState(() { _loadFailed = true; _isLoading = false; });
     }
   }
 
@@ -86,7 +91,7 @@ class _ShopScreenState extends State<ShopScreen> {
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
-                : _error != null
+                : _loadFailed
                     ? FigmaEmptyState(
                         icon: Icons.error_outline,
                         title: context.l10n.shopLoadError,

@@ -2,30 +2,38 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
   Min,
+  Matches,
+  MaxLength,
   MinLength,
   ValidateNested,
 } from 'class-validator';
 
+/**
+ * Only productId (Product id or sku) and quantity are used. name and unitPrice
+ * are still accepted from older app builds but ignored: the server prices the
+ * cart from the Product catalogue.
+ */
 export class PaymentLineItemDto {
   @IsString()
   @MinLength(1)
   productId: string;
 
-  @IsString()
-  @MinLength(1)
-  name: string;
-
-  @IsNumber()
+  @IsInt()
   @Min(1)
   quantity: number;
 
+  @IsOptional()
+  @IsString()
+  name?: string;
+
+  @IsOptional()
   @IsNumber()
-  @Min(0)
-  unitPrice: number;
+  unitPrice?: number;
 }
 
 export class CreatePaymentDto {
@@ -80,6 +88,36 @@ export class CapturePayPalOrderDto {
   @IsOptional()
   @IsString()
   paypalOrderId?: string;
+}
+
+export class RefundPaymentDto {
+  @IsString()
+  @MinLength(1)
+  paymentId: string;
+
+  /** Partial refund in cents. Omit to refund the whole remaining amount. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  amountCents?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+
+  /** Client-generated (e.g. UUID); the same key always returns the same refund. */
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  @Matches(/^[A-Za-z0-9_.-]+$/)
+  idempotencyKey: string;
+}
+
+export class ReconcileRefundDto {
+  @IsString()
+  @MinLength(1)
+  refundId: string;
 }
 
 export class UpdatePaymentDto {

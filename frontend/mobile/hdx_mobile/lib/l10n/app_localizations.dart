@@ -152,6 +152,18 @@ abstract class AppLocalizations {
   /// **'WebView-Fehler: {description}'**
   String paypalWebViewError(String description);
 
+  /// No description provided for @paypalProcessing.
+  ///
+  /// In de, this message translates to:
+  /// **'Ihre Zahlung wird verarbeitet. Bitte warten Sie einen Moment.'**
+  String get paypalProcessing;
+
+  /// No description provided for @paypalStillProcessing.
+  ///
+  /// In de, this message translates to:
+  /// **'Ihre PayPal-Zahlung wird noch verarbeitet. Wir benachrichtigen Sie, sobald sie bestätigt ist.'**
+  String get paypalStillProcessing;
+
   /// No description provided for @paypalOrderFailed.
   ///
   /// In de, this message translates to:
@@ -391,6 +403,18 @@ abstract class AppLocalizations {
   /// In de, this message translates to:
   /// **'Erstattet'**
   String get statusRefunded;
+
+  /// No description provided for @statusPartiallyRefunded.
+  ///
+  /// In de, this message translates to:
+  /// **'Teilweise erstattet'**
+  String get statusPartiallyRefunded;
+
+  /// No description provided for @refundedAmountLabel.
+  ///
+  /// In de, this message translates to:
+  /// **'Erstatteter Betrag'**
+  String get refundedAmountLabel;
 
   /// No description provided for @statusCancelled.
   ///
