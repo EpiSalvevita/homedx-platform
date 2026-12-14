@@ -1,6 +1,7 @@
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hdx_mobile/core/api_service.dart';
+import 'package:hdx_mobile/core/constants.dart';
 import 'package:hdx_mobile/features/cube/cube_service.dart';
 
 import 'cube_test_harness.dart';
@@ -707,6 +708,101 @@ void main() {
           validity: 4,
         ).validityLabel,
         'Gerät abgelaufen',
+      );
+    });
+  });
+  group('PHI log gate (cubeTraceAllowed / resolveCubeVerbose)', () {
+    test('release never traces, even with verbose on', () {
+      expect(
+        cubeTraceAllowed(isReleaseMode: true, isDebugMode: false, verbose: true),
+        isFalse,
+      );
+      expect(
+        cubeTraceAllowed(isReleaseMode: true, isDebugMode: false, verbose: false),
+        isFalse,
+      );
+      expect(cubePollTraceAllowed(isReleaseMode: true, verbose: true), isFalse);
+    });
+
+    test('profile traces only when verbose is on', () {
+      expect(
+        cubeTraceAllowed(isReleaseMode: false, isDebugMode: false, verbose: false),
+        isFalse,
+      );
+      expect(
+        cubeTraceAllowed(isReleaseMode: false, isDebugMode: false, verbose: true),
+        isTrue,
+      );
+      expect(cubePollTraceAllowed(isReleaseMode: false, verbose: false), isFalse);
+      expect(cubePollTraceAllowed(isReleaseMode: false, verbose: true), isTrue);
+    });
+
+    test('debug always traces; poll traces follow verbose', () {
+      expect(
+        cubeTraceAllowed(isReleaseMode: false, isDebugMode: true, verbose: false),
+        isTrue,
+      );
+      expect(
+        cubeTraceAllowed(isReleaseMode: false, isDebugMode: true, verbose: true),
+        isTrue,
+      );
+      expect(cubePollTraceAllowed(isReleaseMode: false, verbose: false), isFalse);
+    });
+
+    test('CUBE_VERBOSE is forced false in release for every value', () {
+      for (final raw in [null, '', 'true', 'TRUE', ' 1 ', 'yes', 'on', 'false', 'junk']) {
+        expect(
+          AppConstants.resolveCubeVerbose(
+            isReleaseMode: true,
+            isDebugMode: false,
+            rawValue: raw,
+          ),
+          isFalse,
+          reason: 'raw=$raw',
+        );
+      }
+    });
+
+    test('profile: verbose only on an explicit true value', () {
+      bool profile(String? raw) => AppConstants.resolveCubeVerbose(
+            isReleaseMode: false,
+            isDebugMode: false,
+            rawValue: raw,
+          );
+      expect(profile(null), isFalse);
+      expect(profile(''), isFalse);
+      expect(profile('junk'), isFalse);
+      expect(profile('false'), isFalse);
+      expect(profile('0'), isFalse);
+      expect(profile('true'), isTrue);
+      expect(profile(' On '), isTrue);
+      expect(profile('1'), isTrue);
+      expect(profile('yes'), isTrue);
+    });
+
+    test('debug: verbose defaults on, explicit false turns it off', () {
+      bool debug(String? raw) => AppConstants.resolveCubeVerbose(
+            isReleaseMode: false,
+            isDebugMode: true,
+            rawValue: raw,
+          );
+      expect(debug(null), isTrue);
+      expect(debug('junk'), isTrue);
+      expect(debug('true'), isTrue);
+      expect(debug('false'), isFalse);
+      expect(debug('off'), isFalse);
+      expect(debug('no'), isFalse);
+    });
+
+    test('profile build with CUBE_VERBOSE unset writes no result-row traces', () {
+      final verbose = AppConstants.resolveCubeVerbose(
+        isReleaseMode: false,
+        isDebugMode: false,
+        rawValue: null,
+      );
+      expect(
+        cubeTraceAllowed(isReleaseMode: false, isDebugMode: false, verbose: verbose),
+        isFalse,
       );
     });
   });

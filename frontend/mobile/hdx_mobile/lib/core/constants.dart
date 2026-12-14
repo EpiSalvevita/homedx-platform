@@ -47,27 +47,43 @@ class AppConstants {
   static const String appVersion = '1.1.1';
 
   /// Verbose Cube / assay flow logs (`HDX_CUBE`, poll loops, step UI): per-
-  /// measurement result rows and full API responses. Defaults to **on** in
-  /// debug/profile builds (useful during development) and **off** in
-  /// release builds unless explicitly overridden via `.env`.
+  /// measurement result rows and full API responses. See
+  /// [resolveCubeVerbose] for the decision table.
   ///
-  /// Regulatory note: this used to default to `true` in all build modes,
-  /// meaning a release build with a missing/misconfigured `.env` could log
-  /// Cube measurement rows and API responses in production (see
-  /// docs/regulatory/gap-assessment.md §6). Explicit `.env` overrides
-  /// (`CUBE_VERBOSE=true`/`false`) still take precedence in any build mode
-  /// for debugging a specific release build.
+  /// Regulatory note (PHI): verbose logs can contain Cube result rows. They
+  /// are **never** enabled in release builds (an `.env` override is ignored
+  /// there) and in profile builds only when `CUBE_VERBOSE` is explicitly
+  /// true. See docs/regulatory/gap-assessment.md §6.
   static bool get cubeVerboseLogging {
+    String? raw;
     try {
-      final v = dotenv.env['CUBE_VERBOSE']?.trim().toLowerCase();
-      if (v == '0' || v == 'false' || v == 'no' || v == 'off') return false;
-      if (v == '1' || v == 'true' || v == 'yes' || v == 'on') return true;
-      return !kReleaseMode;
+      raw = dotenv.env['CUBE_VERBOSE'];
     } catch (_) {
-      // dotenv not loaded (e.g. unit tests) — default to verbose, matching
-      // debug/profile behavior above.
-      return true;
+      // dotenv not loaded (e.g. unit tests): treat as unset.
+      raw = null;
     }
+    return resolveCubeVerbose(
+      isReleaseMode: kReleaseMode,
+      isDebugMode: kDebugMode,
+      rawValue: raw,
+    );
+  }
+
+  /// Pure decision for [cubeVerboseLogging]:
+  /// - release: always `false` (`CUBE_VERBOSE` is ignored);
+  /// - profile: `true` only when `CUBE_VERBOSE` is explicitly true;
+  /// - debug: the explicit `CUBE_VERBOSE` value, default `true` when unset.
+  @visibleForTesting
+  static bool resolveCubeVerbose({
+    required bool isReleaseMode,
+    required bool isDebugMode,
+    required String? rawValue,
+  }) {
+    if (isReleaseMode) return false;
+    final v = rawValue?.trim().toLowerCase();
+    if (v == '0' || v == 'false' || v == 'no' || v == 'off') return false;
+    if (v == '1' || v == 'true' || v == 'yes' || v == 'on') return true;
+    return isDebugMode;
   }
 
   /// When false, Cube SDK skips cassette incubation timer (not clinically valid).

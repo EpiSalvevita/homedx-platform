@@ -41,6 +41,13 @@ android {
         jvmTarget = JavaVersion.VERSION_11.toString()
     }
 
+    // CubeBridge gates PHI-bearing logcat output on BuildConfig.DEBUG
+    // (false in release and profile builds). AGP 8 no longer generates
+    // BuildConfig by default.
+    buildFeatures {
+        buildConfig = true
+    }
+
     // Cube SDK config blobs must be readable via AssetManager.open(); keep them uncompressed.
     androidResources {
         noCompress += listOf("bin", "dat", "config", "cfg")

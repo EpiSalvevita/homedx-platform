@@ -10,17 +10,56 @@ part 'cube_sdk_messages.dart';
 /// Log tag filter: `flutter logs` / DevTools, or Android:
 /// `adb logcat | grep HDX_CUBE`
 ///
-/// Verbose timing + poll traces: set `CUBE_VERBOSE=true` in `.env` (default on).
-/// Disable with `CUBE_VERBOSE=false` for quieter logs.
+/// Traces may contain Cube result rows (PHI). They are written only in debug
+/// builds, or in profile builds with `CUBE_VERBOSE=true` set explicitly;
+/// never in release builds (see [cubeTraceAllowed]).
+/// Verbose timing + poll traces additionally need [AppConstants.cubeVerboseLogging]
+/// (default on in debug; `CUBE_VERBOSE=false` for quieter logs).
 const String _kCubeLogScope = 'HDX_CUBE';
 
+/// Pure gate for `HDX_CUBE` traces. Release builds never log, regardless of
+/// [verbose]; profile builds log only when [verbose] is true (which
+/// [AppConstants.resolveCubeVerbose] allows only for an explicit
+/// `CUBE_VERBOSE=true`); debug builds always log.
+@visibleForTesting
+bool cubeTraceAllowed({
+  required bool isReleaseMode,
+  required bool isDebugMode,
+  required bool verbose,
+}) {
+  if (isReleaseMode) return false;
+  return isDebugMode || verbose;
+}
+
+/// Pure gate for the high-volume poll traces: never in release, otherwise
+/// only when [verbose] is on.
+@visibleForTesting
+bool cubePollTraceAllowed({
+  required bool isReleaseMode,
+  required bool verbose,
+}) {
+  if (isReleaseMode) return false;
+  return verbose;
+}
+
 void _cubeTrace(String phase, String message) {
-  if (kReleaseMode && !AppConstants.cubeVerboseLogging) return;
+  if (!cubeTraceAllowed(
+    isReleaseMode: kReleaseMode,
+    isDebugMode: kDebugMode,
+    verbose: AppConstants.cubeVerboseLogging,
+  )) {
+    return;
+  }
   developer.log('[$phase] $message', name: _kCubeLogScope);
 }
 
 void _cubeTracePoll(String message) {
-  if (!AppConstants.cubeVerboseLogging) return;
+  if (!cubePollTraceAllowed(
+    isReleaseMode: kReleaseMode,
+    verbose: AppConstants.cubeVerboseLogging,
+  )) {
+    return;
+  }
   developer.log('[POLL] $message', name: _kCubeLogScope);
 }
 
