@@ -47,6 +47,11 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Error tracking is Dart-only and PHI-scrubbed in Dart hooks; native events bypass those hooks.
+             Keep the native Sentry SDK (sentry-android 7.22.4 via sentry_flutter 8.14.2) from auto-starting
+             and from loading its NDK crash handler. Re-verify these keys on every sentry_flutter upgrade. -->
+        <meta-data android:name="io.sentry.auto-init" android:value="false" />
+        <meta-data android:name="io.sentry.ndk.enable" android:value="false" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

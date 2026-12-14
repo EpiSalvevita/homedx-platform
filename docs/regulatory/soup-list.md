@@ -30,6 +30,7 @@
 | `helmet` | ^8.2.0 | HTTP security headers |
 | Node.js runtime | **24.24.0** (Docker `node:24.24.0-alpine`, CI `setup-node` pinned to 24.24.0; was Node 20, EOL April 2026); `engines` >=24 <25; Active/Maintenance LTS, end of life 2028-04-30 | Backend runtime (all in-scope backend code, bcrypt native addon, crypto, TLS); 2026-12-14 upgrade. Known anomalies: none known to affect homeDX; track Node.js security releases (nodejs.org/en/blog/vulnerability) and bump the pinned patch version in Dockerfile and CI together. Fitness for use: full backend e2e suite (13 suites, 92 tests) plus build, audit and Docker image build executed on 24.24.0, see CHANGELOG 2026-12-14 |
 | `nodemailer` | ^10.6.7 (was ^6.9.16; `@types/nodemailer` removed, 10.x ships its own types) | Transactional email (verification, password reset) via SMTP; 2026-12-14 upgrade clears the high advisories GHSA-mm7p-fcc7-pg87 et al. Requires Node >= 20 (backend runs on Node 24) |
+| `@sentry/node` (+ transitive `@sentry/core`, OpenTelemetry instrumentation) | ^10.78.0 | Error tracking client. Initialised only when `SENTRY_DSN` is set; PHI scrubbed in `beforeSend`/`beforeBreadcrumb` (`src/observability/scrub.ts`), `sendDefaultPii=false`, tracing 0. Pinned to major 10 because 11 drops `sendDefaultPii` for `dataCollection`. Not on the result path (2026-12-14) |
 | Transitive `proxy-addr` | **2.0.8** via `package.json` `overrides` | Express client-IP trust (`req.ip`); CVE-2026-90711 (GHSA-jqcg-44mw-7w3h) |
 | Transitive `express` | 5.2.1 (was 5.1.0), resolved via lockfile | HTTP server; pulled by `@nestjs/platform-express` 11.2.11 (2026-11-19) |
 | Transitive `body-parser` | 2.4.0 (was 2.2.0) | Request body parsing; DoS fixes |
@@ -66,6 +67,7 @@
 | `com.google.android.material:material` (Android, Gradle) | 1.6.0 | Android UI theme (Theme.MaterialComponents), pulled in for Stripe PaymentSheet; not result logic |
 | `androidx.appcompat:appcompat` (Android, Gradle, transitive via stripe_android) | 1.4.1 | Android UI base theme, pulled in for Stripe PaymentSheet; not result logic |
 | `webview_flutter` | ^4.9.0 | PayPal checkout |
+| `sentry_flutter` (+ `sentry`, native Sentry SDKs on Android/iOS) | 8.14.2 (exact pin) | Error tracking client. Initialised only when `SENTRY_DSN` is in `.env`; PHI scrubbed in `beforeSend`/`beforeBreadcrumb` (`lib/config/sentry_scrubber.dart`), screenshots/view hierarchy/user-interaction breadcrumbs off, tracing 0. Not on the result path (2026-12-14) |
 | `firebase_core`, `firebase_messaging` | ^3.8.1 / ^15.1.6 | Push notifications |
 | `google_fonts`, `cupertino_icons`, `intl`, `url_launcher` | — | UI/formatting, not regulated-surface |
 | Dev: `flutter_lints`, `flutter_launcher_icons` | — | Build tooling only |
@@ -83,6 +85,18 @@ Cube device integration agreement, not inferred from this repo.
 |---|---|---|---|---|---|
 | Cube analysis SDK (`cubelib`, AAR) | Android | TBD | TBD (Cube manufacturer) | `android/app/libs/cubelib-release.aar` (committed) | Bridge: `CubeAnalysisMethodChannel.kt` |
 | `CubeReader.xcframework` | iOS (min. iOS 17) | 1.3.0 | BIOSYNEX Technologies GmbH | Vendor zip `iOS-CubeReader-1.3.0.xcframework.zip` delivered 2026-11-12, SHA-256 `55f780b2d9dfd003d88afcd07451bd7334ec7825cbe2c8f5f0bc240e81fafec5`. **Not in git** (proprietary, "All Rights Reserved"); placed locally in `ios/CubeSDK/` and linked through the local `CubeReader` pod (`ios/CubeSDK/CubeReader.podspec`). CI builds without it. | Purpose: on-device test evaluation by the Cube, BLE communication, license handling, local measurement store (SwiftData). Bridge: `ios/Runner/Cube/` (`CubeReaderAdapter.swift`). Validation status: TBD. Known anomalies: TBD. Update process: TBD with BIOSYNEX. No CE status is claimed here. |
+
+## Infrastructure components (`deploy/prod/`, not shipped in the app)
+
+| Component | Version | Role |
+|---|---|---|
+| GlitchTip (`glitchtip/glitchtip`, own PostgreSQL 15.20 and Redis 7.4.12) | v5.2.1 (`GLITCHTIP_VERSION`, exact tag; upgrades tested first) | Self-hosted Sentry-compatible error tracking. Receives only scrubbed events. Anomaly/CVE tracking: GlitchTip release notes. Not on the result path |
+| nginx (`nginx` image) | 1.30.9-alpine | TLS termination, security headers, rate limiting, static Flutter web, reverse proxy |
+| PostgreSQL (`postgres` image) | 15.20 | Application database (regulated data store); upgrades per PROD_DEPLOY |
+| `age` | host package (1.x) | Encryption of database backups (`deploy/prod/backup/`); the private identity is kept offline |
+| Docker Engine / Compose v2 | host | Runtime. Provider-neutral EU host (see `docs/PROD_DEPLOY.md`) |
+
+Validation status and known anomalies for these: TBD (owner: operations/QMS).
 
 ## Known gaps in this process (not just this list)
 

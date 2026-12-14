@@ -8,6 +8,7 @@ import {
 import { ThrottlerException } from '@nestjs/throttler';
 import { Response } from 'express';
 import { sanitizeMobileError } from '../utils/mobile-error.util';
+import { captureUnexpected } from '../observability/sentry';
 
 const MOBILE_API_PREFIX = '/gg-homedx-json/gg-api/v1';
 
@@ -19,6 +20,15 @@ export class MobileExceptionFilter implements ExceptionFilter {
     const request = ctx.getRequest<{ url?: string; path?: string }>();
 
     const path = request.url?.split('?')[0] ?? request.path ?? '';
+
+    // Report only unexpected failures (not 4xx validation/auth) and not health probes
+    // (/health/ready answers 503 while the DB is down; that is monitored, not an app error).
+    // Events are PHI-scrubbed in beforeSend.
+    const isHealth = path === '/health' || path.startsWith('/health/');
+    if (!isHealth && (!(exception instanceof HttpException) || exception.getStatus() >= 500)) {
+      captureUnexpected(exception);
+    }
+
     if (!path.startsWith(MOBILE_API_PREFIX)) {
       if (exception instanceof HttpException) {
         const status = exception.getStatus();

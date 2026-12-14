@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import Stripe from 'stripe';
+import { safeErrorInfo } from '../utils/safe-error-info';
 
 @Injectable()
 export class StripeService {
@@ -55,7 +56,7 @@ export class StripeService {
         paymentIntentId: paymentIntent.id,
       };
     } catch (error) {
-      console.error('Stripe payment intent creation error:', error);
+      console.error('Stripe payment intent creation error:', safeErrorInfo(error));
       throw new Error(`Failed to create payment intent: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }

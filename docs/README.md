@@ -19,6 +19,8 @@ description: Documentation index for homeDX platform
 - `FOLDER_STRUCTURE.md` – Project layout and API entry points
 - `APPOINTMENTS_VIDEO.md` – Doctor appointments and Daily.co video calls
 - `NAS_DEPLOY.md` – LAN preview deploy (Docker on NAS)
+- `PROD_DEPLOY.md` – Production deployment (EU, Docker Compose, TLS, backups, GlitchTip error tracking)
+- `RUNBOOK.md` – Operations: monitoring, incident and PHI/vigilance escalation, restore, secret rotation
 - `RELEASE_SIGNING.md` – Android upload keystore, key.properties, AAB build, Play App Signing
 - `IOS_SETUP.md` – iOS build on a Mac with a free Apple ID and the local Cube SDK
 
@@ -38,5 +40,7 @@ Clients talk to the NestJS backend over **REST only**:
 - Mobile API: `POST /gg-homedx-json/gg-api/v1/<endpoint>`
 - Auth: `Authorization: Bearer <jwt>` or `x-auth-token` header
 - Public routes (login, register, status flags): no token required
+
+Infrastructure exception: `GET /health` and `GET /health/ready` (no prefix, public, no data) for probes.
 
 There is no `/graphql` endpoint in this repository.

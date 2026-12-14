@@ -1,0 +1,232 @@
+# Rendered by the nginx image entrypoint (envsubst limited to the variables in NGINX_ENVSUBST_FILTER).
+# This file lives in the http{} context.
+
+server_tokens off;
+
+# Docker's embedded DNS. Upstreams are resolved at request time (variables in proxy_pass), so nginx starts
+# and stays up when GlitchTip (or any upstream) is down, and follows recreated containers.
+resolver 127.0.0.11 valid=10s ipv6=off;
+
+# No query strings in access logs (they can carry tokens/identifiers).
+log_format homedx '$remote_addr [$time_local] "$request_method $uri" $status $body_bytes_sent "$http_user_agent"';
+# error_log level "error": upstream/client errors are logged, and nginx prints the request line (including a
+# query string) in those lines, so treat error.log as sensitive and keep it short-lived (Docker log rotation is
+# 10 MB x 5). Clients should not send secrets in query strings (the API is POST + JSON body).
+error_log /var/log/nginx/error.log error;
+# access_log is set per server block (a server-level access_log replaces the image's default
+# http-level "main" format, which would log query strings).
+
+# ---- TLS (shared) ----
+ssl_protocols TLSv1.2 TLSv1.3;
+ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+ssl_prefer_server_ciphers off;
+ssl_session_cache shared:SSL:10m;
+ssl_session_timeout 1d;
+ssl_session_tickets off;
+
+# ---- rate limiting (per client IP) ----
+# NOTE (CGNAT): many mobile users share one carrier-grade NAT address. The "auth" zone (5 requests/minute
+# per IP, burst 5) can therefore throttle legitimate users on busy carriers. Watch 429s on the auth
+# endpoints after launch and raise rate/burst if needed; the backend also throttles per IP/account.
+limit_req_zone $binary_remote_addr zone=api:10m rate=10r/s;
+limit_req_zone $binary_remote_addr zone=auth:10m rate=5r/m;
+limit_req_zone $binary_remote_addr zone=ingest:10m rate=20r/s;
+limit_conn_zone $binary_remote_addr zone=perip:10m;
+limit_req_status 429;
+limit_conn_status 429;
+
+# ---- HTTP: ACME challenges + redirect to the configured domain (never to the Host header) ----
+server {
+    listen 80 default_server;
+    server_name _;
+    access_log /var/log/nginx/access.log homedx;
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/acme;
+    }
+    location / {
+        return 301 https://${APP_DOMAIN}$request_uri;
+    }
+}
+server {
+    listen 80;
+    server_name ${ERRORS_DOMAIN};
+    access_log /var/log/nginx/access.log homedx;
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/acme;
+    }
+    location / {
+        return 301 https://${ERRORS_DOMAIN}$request_uri;
+    }
+}
+
+# ---- HTTPS: unknown SNI is rejected during the handshake ----
+server {
+    listen 443 ssl default_server;
+    ssl_reject_handshake on;
+}
+
+# ---- App + API (same origin) ----
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${APP_DOMAIN};
+    access_log /var/log/nginx/access.log homedx;
+
+    ssl_certificate         /etc/nginx/tls/${TLS_CERT_FILE};
+    ssl_certificate_key     /etc/nginx/tls/${TLS_KEY_FILE};
+
+    include /etc/nginx/snippets/security-headers.conf;
+
+    set $backend_upstream http://backend:4000;
+
+    root /usr/share/nginx/html;
+    index index.html;
+    client_max_body_size 1m;
+    limit_conn perip 40;
+
+    # Login / registration / password flows: strict rate limit. Case-insensitive and tolerant of a trailing
+    # slash because the backend's router is (Express defaults).
+    location ~* ^/gg-homedx-json/gg-api/v1/(login|register-account|request-password-reset|reset-password|verify-email|resend-verification-email)/?$ {
+        limit_req zone=auth burst=5 nodelay;
+        include /etc/nginx/snippets/security-headers.conf;
+        include /etc/nginx/snippets/proxy-common.conf;
+        proxy_pass $backend_upstream;
+    }
+
+    # Video upload (backend limit 100 MB); headroom for multipart overhead.
+    location ~* ^/gg-homedx-json/gg-api/v1/add-rapid-test-video/?$ {
+        limit_req zone=api burst=10 nodelay;
+        client_max_body_size 110m;
+        client_body_timeout 300s;
+        proxy_request_buffering off;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+        include /etc/nginx/snippets/security-headers.conf;
+        include /etc/nginx/snippets/proxy-common.conf;
+        proxy_pass $backend_upstream;
+    }
+
+    # Photo uploads (backend limit 10 MB).
+    location ~* ^/gg-homedx-json/gg-api/v1/(add-rapid-test-photo|add-identification-photo)/?$ {
+        limit_req zone=api burst=10 nodelay;
+        client_max_body_size 11m;
+        client_body_timeout 60s;
+        proxy_read_timeout 120s;
+        include /etc/nginx/snippets/security-headers.conf;
+        include /etc/nginx/snippets/proxy-common.conf;
+        proxy_pass $backend_upstream;
+    }
+
+    # Everything else on the API (incl. Stripe/PayPal webhooks).
+    location /gg-homedx-json/ {
+        limit_req zone=api burst=40 nodelay;
+        proxy_read_timeout 120s;
+        include /etc/nginx/snippets/security-headers.conf;
+        include /etc/nginx/snippets/proxy-common.conf;
+        proxy_pass $backend_upstream;
+    }
+
+    # Infrastructure probes (GET, no data returned).
+    location = /health {
+        limit_req zone=api burst=5 nodelay;
+        include /etc/nginx/snippets/security-headers.conf;
+        include /etc/nginx/snippets/proxy-common.conf;
+        proxy_pass $backend_upstream;
+    }
+    location = /health/ready {
+        limit_req zone=api burst=5 nodelay;
+        include /etc/nginx/snippets/security-headers.conf;
+        include /etc/nginx/snippets/proxy-common.conf;
+        proxy_pass $backend_upstream;
+    }
+
+    # Flutter web. index and the service worker must never be stale.
+    # CSP starts as Report-Only because enforcing could not be verified against a real browser session here
+    # (Flutter web loads CanvasKit/fonts from gstatic by default); no script 'unsafe-inline'. Violations go to the
+    # nowhere: reports would carry unscrubbed URLs (tokens, ids), so there is no report-uri. Enforcement needs the
+# checklist in docs/PROD_DEPLOY.md (section 4).
+    location ~ ^/(index\.html|flutter_service_worker\.js|flutter_bootstrap\.js|version\.json)$ {
+        expires -1;
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com https://www.gstatic.com; img-src 'self' data: blob: https://www.gstatic.com; connect-src 'self' https://www.gstatic.com https://fonts.gstatic.com https://fonts.googleapis.com; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+        try_files $uri =404;
+    }
+    location / {
+        expires 1h;
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com https://www.gstatic.com; img-src 'self' data: blob: https://www.gstatic.com; connect-src 'self' https://www.gstatic.com https://fonts.gstatic.com https://fonts.googleapis.com; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+        try_files $uri $uri/ /index.html;
+    }
+
+    gzip on;
+    gzip_types text/plain text/css application/javascript application/json application/wasm image/svg+xml;
+}
+
+# ---- Error tracking (GlitchTip): public vhost = SDK ingest ONLY ----
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${ERRORS_DOMAIN};
+    access_log /var/log/nginx/access.log homedx;
+
+    ssl_certificate     /etc/nginx/tls/${TLS_CERT_FILE};
+    ssl_certificate_key /etc/nginx/tls/${TLS_KEY_FILE};
+
+    include /etc/nginx/snippets/security-headers.conf;
+
+    set $glitchtip_upstream http://glitchtip-web:8000;
+
+    client_max_body_size 20m;
+    limit_conn perip 40;
+
+    # Apps send here from the public internet; authenticated by the DSN key. Reject path tricks on the raw URI.
+    location ~ ^/api/\d+/(envelope|store)/$ {
+        # Reject path tricks (checked on the path part of the raw URI only, not the query string).
+        if ($request_uri ~* "^[^?]*(\.\.|%2e|%2f|%5c|//)") { return 400; }
+        client_max_body_size 1m;
+        limit_req zone=ingest burst=60 nodelay;
+        include /etc/nginx/snippets/security-headers.conf;
+        include /etc/nginx/snippets/proxy-common.conf;
+        proxy_pass $glitchtip_upstream;
+    }
+
+    # Everything else (UI, API, admin) is NOT served on the public listener.
+    location / {
+        return 404;
+    }
+}
+
+# ---- GlitchTip UI/admin: separate listener, published only on the host's loopback (or a VPN address) ----
+# Access: ssh -L 8443:127.0.0.1:8443 <host>, then open https://localhost:8443 (certificate name mismatch is expected).
+# Only the origins listed in CSRF_TRUSTED_ORIGINS (docker-compose.yml: localhost and 127.0.0.1 on :8443) can log in;
+# a hosts-file alias for ERRORS_DOMAIN fails closed (CSRF 403) unless its https://<name>:8443 origin is added there.
+# Never publish this port on a public address.
+server {
+    listen 8443 ssl;
+    http2 on;
+    server_name _;
+    access_log /var/log/nginx/access.log homedx;
+
+    ssl_certificate     /etc/nginx/tls/${TLS_CERT_FILE};
+    ssl_certificate_key /etc/nginx/tls/${TLS_KEY_FILE};
+
+    include /etc/nginx/snippets/security-headers.conf;
+
+    set $glitchtip_upstream http://glitchtip-web:8000;
+
+    client_max_body_size 20m;
+
+    location / {
+        limit_req zone=api burst=40 nodelay;
+        proxy_http_version 1.1;
+        # Host is the public name so Django's ALLOWED_HOSTS check passes; the browser Origin is passed through
+        # unchanged and must be in CSRF_TRUSTED_ORIGINS. (Security headers are inherited from the server block.)
+        proxy_set_header Host ${ERRORS_DOMAIN};
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_pass $glitchtip_upstream;
+    }
+}
