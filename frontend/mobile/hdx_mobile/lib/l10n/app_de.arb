@@ -853,5 +853,28 @@
   "questResumePromptTitle": "Gespeicherter Entwurf vorhanden",
   "questResumePromptBody": "Möchten Sie an Ihrem gespeicherten Entwurf weiterarbeiten? Er wird erst geladen, wenn Sie das bestätigen.",
   "questResumeConfirm": "Entwurf fortsetzen",
-  "questResumeBack": "Zurück zur Liste"
+  "questResumeBack": "Zurück zur Liste",
+  "authConsentTermsText": "Ich akzeptiere die Nutzungsbedingungen.",
+  "authConsentTermsLink": "Nutzungsbedingungen lesen",
+  "authConsentPrivacyText": "Ich habe die Datenschutzhinweise zur Kenntnis genommen.",
+  "authConsentPrivacyLink": "Datenschutzhinweise lesen",
+  "authConsentRequiredHint": "Bitte bestätigen Sie beide Punkte, um sich zu registrieren.",
+  "authErrorLegalAcceptanceRequired": "Bitte akzeptieren Sie die Nutzungsbedingungen und bestätigen Sie, dass Sie die Datenschutzhinweise zur Kenntnis genommen haben.",
+  "authErrorLegalVersionMismatch": "Die Nutzungsbedingungen oder die Datenschutzhinweise wurden aktualisiert. Bitte lesen und bestätigen Sie sie erneut.",
+  "authErrorLegalVersionsUnavailable": "Die aktuellen Rechtstexte konnten nicht geladen werden. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+  "authErrorEmailNotVerified": "Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse.",
+  "authEmailNotVerifiedTitle": "Bitte E-Mail bestätigen",
+  "authEmailNotVerifiedBody": "Ihr Konto ist noch nicht bestätigt. Öffnen Sie den Link in unserer E-Mail, um sich anmelden zu können. Hier können Sie die E-Mail erneut anfordern.",
+  "authVerifyBannerTitle": "Bitte E-Mail bestätigen",
+  "authVerifyBannerBody": "Bestätigen Sie Ihre E-Mail-Adresse über den Link in unserer E-Mail.",
+  "authVerifyBannerDismiss": "Hinweis schließen",
+  "authConsentVersion": "Version {version}",
+  "@authConsentVersion": {
+    "description": "Version of a legal text shown next to its link at signup",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  }
 }

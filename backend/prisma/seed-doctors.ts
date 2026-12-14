@@ -74,6 +74,8 @@ async function main() {
         role: 'DOCTOR',
         firstName: doc.firstName,
         lastName: doc.lastName,
+        // Demo accounts must not be caught by EMAIL_VERIFICATION_REQUIRED_FROM.
+        emailVerified: true,
       },
       create: {
         email: doc.email,
@@ -81,6 +83,7 @@ async function main() {
         firstName: doc.firstName,
         lastName: doc.lastName,
         role: 'DOCTOR',
+        emailVerified: true,
       },
     });
 

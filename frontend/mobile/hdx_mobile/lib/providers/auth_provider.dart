@@ -10,8 +10,22 @@ class AuthProvider with ChangeNotifier {
   String? _userEmail;
   String? _userRole;
   String? _displayName;
+  String? _errorCode;
+  bool _emailBannerDismissed = false;
 
   AuthProvider(this._authService);
+
+  /// Machine-readable code of the last failed login/registration, if any.
+  String? get errorCode => _errorCode;
+
+  /// Session-scoped: the "please confirm your email" banner was dismissed.
+  bool get emailBannerDismissed => _emailBannerDismissed;
+
+  void dismissEmailBanner() {
+    if (_emailBannerDismissed) return;
+    _emailBannerDismissed = true;
+    notifyListeners();
+  }
 
   bool get isAuthenticated => _isAuthenticated;
   bool get isLoading => _isLoading;
@@ -56,6 +70,7 @@ class AuthProvider with ChangeNotifier {
 
   Future<bool> login(String email, String password) async {
     _isEstablishingSession = true;
+    _errorCode = null;
     _setLoading(true);
     _setError(null);
 
@@ -75,6 +90,7 @@ class AuthProvider with ChangeNotifier {
         return true;
       } else {
         _isEstablishingSession = false;
+        _errorCode = result.code;
         _setError(result.error ?? 'Login failed');
         return false;
       }
@@ -95,7 +111,10 @@ class AuthProvider with ChangeNotifier {
     bool registerAsDoctor = false,
     String? specialization,
     String? clinicAddress,
+    required String acceptedTermsVersion,
+    required String acceptedPrivacyVersion,
   }) async {
+    _errorCode = null;
     _setLoading(true);
     _setError(null);
     
@@ -108,12 +127,15 @@ class AuthProvider with ChangeNotifier {
         registerAsDoctor: registerAsDoctor,
         specialization: specialization,
         clinicAddress: clinicAddress,
+        acceptedTermsVersion: acceptedTermsVersion,
+        acceptedPrivacyVersion: acceptedPrivacyVersion,
       );
       
       if (result.success) {
         _setLoading(false);
         return true;
       } else {
+        _errorCode = result.code;
         _setError(result.error ?? 'Registration failed');
         return false;
       }
@@ -133,6 +155,7 @@ class AuthProvider with ChangeNotifier {
     _userEmail = null;
     _userRole = null;
     _displayName = null;
+    _emailBannerDismissed = false;
     notifyListeners();
 
     _setLoading(true);

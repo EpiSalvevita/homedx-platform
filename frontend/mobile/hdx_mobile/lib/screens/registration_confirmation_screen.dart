@@ -10,14 +10,19 @@ import '../widgets/auth_ui.dart';
 import '../widgets/figma_ui.dart';
 
 /// Shown after successful signup — prompts the user to verify their email.
+///
+/// With [emailNotVerified] it is the target of a login refused with
+/// `EMAIL_NOT_VERIFIED`: same resend flow, different heading and text.
 class RegistrationConfirmationScreen extends StatefulWidget {
   final String email;
   final bool isDoctor;
+  final bool emailNotVerified;
 
   const RegistrationConfirmationScreen({
     super.key,
     required this.email,
     this.isDoctor = false,
+    this.emailNotVerified = false,
   });
 
   @override
@@ -101,7 +106,9 @@ class _RegistrationConfirmationScreenState
               ),
               const SizedBox(height: 24),
               Text(
-                context.l10n.authRegistrationSuccessTitle,
+                widget.emailNotVerified
+                    ? context.l10n.authEmailNotVerifiedTitle
+                    : context.l10n.authRegistrationSuccessTitle,
                 textAlign: TextAlign.center,
                 style: FigmaUi.rubik(
                   fontSize: 26,
@@ -111,9 +118,11 @@ class _RegistrationConfirmationScreenState
               ),
               const SizedBox(height: 12),
               Text(
-                widget.isDoctor
-                    ? context.l10n.authConfirmationDoctorBody
-                    : context.l10n.authConfirmationBody,
+                widget.emailNotVerified
+                    ? context.l10n.authEmailNotVerifiedBody
+                    : widget.isDoctor
+                        ? context.l10n.authConfirmationDoctorBody
+                        : context.l10n.authConfirmationBody,
                 textAlign: TextAlign.center,
                 style: FigmaUi.bodyLight(fontSize: 18, color: AppTheme.textColorSecondary),
               ),

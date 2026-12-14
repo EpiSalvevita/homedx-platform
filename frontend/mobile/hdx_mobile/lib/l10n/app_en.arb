@@ -853,5 +853,20 @@
   "questResumePromptTitle": "Saved draft found",
   "questResumePromptBody": "Do you want to continue your saved draft? It is only loaded once you confirm.",
   "questResumeConfirm": "Continue draft",
-  "questResumeBack": "Back to the list"
+  "questResumeBack": "Back to the list",
+  "authConsentTermsText": "I accept the terms of use.",
+  "authConsentTermsLink": "Read the terms of use",
+  "authConsentPrivacyText": "I have read the privacy notice.",
+  "authConsentPrivacyLink": "Read the privacy notice",
+  "authConsentRequiredHint": "Please confirm both items to register.",
+  "authErrorLegalAcceptanceRequired": "Please accept the terms of use and confirm that you have read the privacy notice.",
+  "authErrorLegalVersionMismatch": "The terms of use or the privacy notice have been updated. Please read and confirm them again.",
+  "authErrorLegalVersionsUnavailable": "The current legal texts could not be loaded. Please check your connection and try again.",
+  "authErrorEmailNotVerified": "Please confirm your email address first.",
+  "authEmailNotVerifiedTitle": "Please confirm your email",
+  "authEmailNotVerifiedBody": "Your account is not confirmed yet. Open the link in our email to be able to sign in. You can request the email again here.",
+  "authVerifyBannerTitle": "Please confirm your email",
+  "authVerifyBannerBody": "Confirm your email address using the link in our email.",
+  "authVerifyBannerDismiss": "Dismiss notice",
+  "authConsentVersion": "Version {version}"
 }

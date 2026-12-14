@@ -130,6 +130,19 @@ docker compose down
 docker compose up -d --build
 ```
 
+## Client IPs behind nginx (TRUST_PROXY)
+
+nginx forwards the client address in `X-Forwarded-For` (`nginx.conf`, `nginx-tls.conf.example`). The backend ignores that header unless `TRUST_PROXY` is set, so without it the rate limits on login, registration and mail endpoints count every web user as the single nginx IP.
+
+**Do not set `TRUST_PROXY` while the backend port (`BACKEND_PORT`, default 4000) is reachable from the LAN.** The compose file publishes it (the APK may call it directly). Depending on Docker's userland proxy, direct connections to port 4000 can arrive with the Docker bridge gateway address, which lies inside the compose subnet; a client could then send its own `X-Forwarded-For` and appear as any IP. In that setup leave `TRUST_PROXY` unset (throttling then works per nginx/direct peer only).
+
+If all clients (web and APK) go through nginx and port 4000 is no longer published (remove the `ports` entry of `backend` or bind it to `127.0.0.1:${BACKEND_PORT:-4000}:4000`):
+
+- set `TRUST_PROXY` to the **nginx container address** (`docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' homedx-web`; pin it with a static `ipv4_address` so it survives recreation), or to the compose network subnet (`docker network inspect <project>_default`) once no other path reaches the backend;
+- recreate the backend container.
+
+The backend refuses at startup: `true`/`*`/`all`, `0.0.0.0/0`, `::/0`, hop counts above 3, IPv4 ranges wider than /8, IPv6 ranges wider than /32, IPv4-mapped ranges such as `::ffff:0:0/96`, and `uniquelocal`/`linklocal`.
+
 ## Troubleshooting
 
 - **Web loads but login fails:** API not reachable — check `http://NAS_IP:8080/gg-homedx-json/gg-api/v1/get-be-status-flags` (nginx proxies this). If you still call the API on :4002 from a browser, that origin must be in `CORS_ORIGINS`.

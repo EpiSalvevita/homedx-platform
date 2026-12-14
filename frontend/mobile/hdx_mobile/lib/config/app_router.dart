@@ -46,6 +46,17 @@ import '../providers/auth_provider.dart';
 import '../layout/web_app_shell.dart';
 import 'auth_routes.dart';
 
+/// Email for the confirmation screen, passed in GoRouter `extra` by signup
+/// and login so it never appears in the URL or web history. Empty after a
+/// reload (the screen then hides the resend button).
+String confirmationEmail(GoRouterState state) {
+  final extra = state.extra;
+  if (extra is Map && extra['email'] is String) {
+    return extra['email'] as String;
+  }
+  return '';
+}
+
 class AppRouter {
   static GoRouter createRouter(AuthProvider authProvider) {
     return GoRouter(
@@ -140,16 +151,23 @@ class AppRouter {
           path: '/signup/confirmation',
           name: 'signup-confirmation',
           builder: (context, state) {
-            final email = state.uri.queryParameters['email'] ?? '';
-            return RegistrationConfirmationScreen(email: email);
+            final email = confirmationEmail(state);
+            return RegistrationConfirmationScreen(
+              email: email,
+              emailNotVerified: state.uri.queryParameters['reason'] == 'unverified',
+            );
           },
         ),
         GoRoute(
           path: '/signup/doctor/confirmation',
           name: 'signup-doctor-confirmation',
           builder: (context, state) {
-            final email = state.uri.queryParameters['email'] ?? '';
-            return RegistrationConfirmationScreen(email: email, isDoctor: true);
+            final email = confirmationEmail(state);
+            return RegistrationConfirmationScreen(
+              email: email,
+              isDoctor: true,
+              emailNotVerified: state.uri.queryParameters['reason'] == 'unverified',
+            );
           },
         ),
         GoRoute(

@@ -4,7 +4,9 @@ import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
 import '../l10n/l10n_ext.dart';
 import '../config/app_theme.dart';
+import '../core/api_service.dart';
 import '../providers/auth_provider.dart';
+import '../services/legal_versions_service.dart';
 import '../utils/app_assets.dart';
 import '../utils/medical_specializations.dart';
 import '../utils/password_validation.dart';
@@ -35,11 +37,29 @@ class _SignupScreenState extends State<SignupScreen> {
   bool _obscureConfirmPassword = true;
   bool _autovalidate = false;
 
+  // Consent: unchecked by default; submit stays disabled until both are checked.
+  bool _acceptedTerms = false;
+  bool _acceptedPrivacy = false;
+  LegalVersions? _legalVersions;
+  late final LegalVersionsService _legalVersionsService;
+
+  bool get _consentGiven => _acceptedTerms && _acceptedPrivacy;
+
   @override
   void initState() {
     super.initState();
     _passwordController.addListener(_onPasswordChanged);
     _emailController.addListener(_onEmailChanged);
+    _legalVersionsService = LegalVersionsService(context.read<ApiService>());
+    _loadLegalVersions();
+  }
+
+  Future<LegalVersions?> _loadLegalVersions() async {
+    final versions = await _legalVersionsService.fetch();
+    if (mounted && versions != null) {
+      setState(() => _legalVersions = versions);
+    }
+    return versions;
   }
 
   void _onPasswordChanged() {
@@ -68,8 +88,24 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Future<void> _handleSignup() async {
+    if (!_consentGiven) return;
     setState(() => _autovalidate = true);
     if (!_formKey.currentState!.validate()) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
+    // Versions come from the server; never send a version we were not given.
+    final versions = _legalVersions ?? await _loadLegalVersions();
+    if (!mounted) return;
+    if (versions == null) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(l10n.authErrorLegalVersionsUnavailable),
+          backgroundColor: AppTheme.errorColor,
+        ),
+      );
+      return;
+    }
 
     final authProvider = context.read<AuthProvider>();
     final success = await authProvider.register(
@@ -80,16 +116,17 @@ class _SignupScreenState extends State<SignupScreen> {
       registerAsDoctor: widget.isDoctor,
       specialization: widget.isDoctor ? _specialization : null,
       clinicAddress: widget.isDoctor ? _clinicAddressController.text.trim() : null,
+      acceptedTermsVersion: versions.terms,
+      acceptedPrivacyVersion: versions.privacy,
     );
 
     if (success && mounted) {
       final confirmationPath =
           widget.isDoctor ? '/signup/doctor/confirmation' : '/signup/confirmation';
+      // Email via GoRouter extra, not the URL (keeps it out of web history).
       context.go(
-        Uri(
-          path: confirmationPath,
-          queryParameters: {'email': _emailController.text.trim()},
-        ).toString(),
+        confirmationPath,
+        extra: <String, String>{'email': _emailController.text.trim()},
       );
     } else if (mounted) {
       final error = authProvider.error;
@@ -97,6 +134,16 @@ class _SignupScreenState extends State<SignupScreen> {
         setState(() => _emailServerError = error);
         _formKey.currentState!.validate();
         return;
+      }
+
+      if (authProvider.errorCode == kLegalVersionMismatchCode) {
+        // The texts changed since the screen loaded: reload and ask again.
+        setState(() {
+          _legalVersions = null;
+          _acceptedTerms = false;
+          _acceptedPrivacy = false;
+        });
+        _loadLegalVersions();
       }
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -208,6 +255,111 @@ class _SignupScreenState extends State<SignupScreen> {
 
   Widget _fieldRowSpacer() => const SizedBox(width: 16);
 
+  Widget _consentRow({
+    required Key key,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+    required String text,
+    required String linkLabel,
+    required String legalPageType,
+    required String? version,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Checkbox(
+          key: key,
+          value: value,
+          activeColor: AppTheme.primaryBlue,
+          // Disabled until the server's required versions are loaded, so
+          // consent can only be given for a known version.
+          onChanged: _legalVersions == null ? null : (v) => onChanged(v ?? false),
+        ),
+        const SizedBox(width: 4),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                GestureDetector(
+                  onTap: _legalVersions == null ? null : () => onChanged(!value),
+                  child: Text(
+                    text,
+                    style: FigmaUi.rubik(fontSize: 15, color: AppTheme.textColor),
+                  ),
+                ),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 4,
+                  children: [
+                    Semantics(
+                      link: true,
+                      child: TextButton(
+                        // push keeps the filled-in form when the user comes back.
+                        onPressed: () => context.push('/legal/$legalPageType'),
+                        style: authLinkButtonStyle(
+                          padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 8),
+                        ),
+                        child: Text(
+                          linkLabel,
+                          style: FigmaUi.rubik(fontSize: 15, color: AppTheme.primaryBlue)
+                              .copyWith(decoration: TextDecoration.underline),
+                        ),
+                      ),
+                    ),
+                    if (version != null)
+                      Text(
+                        context.l10n.authConsentVersion(version),
+                        style: FigmaUi.bodyLight(
+                          fontSize: 14,
+                          color: AppTheme.textColorSecondary,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _consentSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _consentRow(
+          key: const ValueKey('signup-accept-terms'),
+          value: _acceptedTerms,
+          onChanged: (v) => setState(() => _acceptedTerms = v),
+          text: context.l10n.authConsentTermsText,
+          linkLabel: context.l10n.authConsentTermsLink,
+          legalPageType: 'TERMS_CONDITIONS',
+          version: _legalVersions?.terms,
+        ),
+        const SizedBox(height: 8),
+        _consentRow(
+          key: const ValueKey('signup-accept-privacy'),
+          value: _acceptedPrivacy,
+          onChanged: (v) => setState(() => _acceptedPrivacy = v),
+          text: context.l10n.authConsentPrivacyText,
+          linkLabel: context.l10n.authConsentPrivacyLink,
+          legalPageType: 'PRIVACY_POLICY',
+          version: _legalVersions?.privacy,
+        ),
+        if (!_consentGiven) ...[
+          const SizedBox(height: 8),
+          Text(
+            context.l10n.authConsentRequiredHint,
+            style: FigmaUi.bodyLight(fontSize: 14, color: AppTheme.textColorSecondary),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _passwordRulesHint() => PasswordRulesHint(password: _passwordController.text);
 
   List<Widget> _doctorFieldsAfterNames() {
@@ -311,12 +463,15 @@ class _SignupScreenState extends State<SignupScreen> {
           ),
           const SizedBox(height: 32),
           _buildFields(pairedRows: pairedRows),
-          const SizedBox(height: 32),
+          const SizedBox(height: 24),
+          _consentSection(),
+          const SizedBox(height: 24),
           Consumer<AuthProvider>(
             builder: (context, auth, _) => NeumorphicPillButton(
+              key: const ValueKey('signup-submit'),
               label: context.l10n.authRegister,
               loading: auth.isLoading,
-              onPressed: auth.isLoading ? null : _handleSignup,
+              onPressed: auth.isLoading || !_consentGiven ? null : _handleSignup,
             ),
           ),
           const SizedBox(height: 20),

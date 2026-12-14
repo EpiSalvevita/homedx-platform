@@ -6,6 +6,7 @@ import {
   getSmtpConfig,
   isFrontendUrlConfigured,
   isProductionEnv,
+  shouldLogMailLinks,
 } from '../config/env.config';
 import {
   passwordResetEmailHtml,
@@ -28,6 +29,10 @@ export class EmailService implements OnModuleInit {
           host: smtp.host,
           port: smtp.port,
           secure: smtp.secure,
+          // Bounded waits so a hanging SMTP server cannot pile up requests.
+          connectionTimeout: 10_000,
+          greetingTimeout: 10_000,
+          socketTimeout: 20_000,
           auth: {
             user: smtp.user,
             pass: smtp.pass,
@@ -43,7 +48,11 @@ export class EmailService implements OnModuleInit {
       if (isProductionEnv()) {
         this.logger.error(hint);
       } else {
-        this.logger.warn(`${hint} Dev links will be logged instead.`);
+        this.logger.warn(
+          shouldLogMailLinks()
+            ? `${hint} Links will be logged (MAIL_LOG_LINKS=true).`
+            : `${hint} Set MAIL_LOG_LINKS=true in development to log links locally.`,
+        );
       }
     }
 
@@ -116,7 +125,9 @@ export class EmailService implements OnModuleInit {
     devLogLabel: string;
     devLogUrl: string;
   }): Promise<boolean> {
-    if (!isProductionEnv()) {
+    // Links carry single-use secrets: only log them on explicit opt-in in
+    // development/test (MAIL_LOG_LINKS=true), never recipient or token otherwise.
+    if (shouldLogMailLinks()) {
       this.logger.log(`[dev] ${params.devLogLabel} for ${params.to}: ${params.devLogUrl}`);
     }
 
@@ -128,7 +139,9 @@ export class EmailService implements OnModuleInit {
     try {
       await this.transporter.sendMail({
         from: smtp?.from,
-        to: params.to,
+        // Object form: nodemailer uses the address verbatim instead of parsing
+        // the string as an address list (defense in depth next to IsSafeEmail).
+        to: { name: '', address: params.to },
         subject: params.subject,
         text: params.text,
         html: params.html,
@@ -136,8 +149,18 @@ export class EmailService implements OnModuleInit {
       this.logger.log(`Sent transactional email (${params.devLogLabel})`);
       return true;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Failed to send "${params.subject}": ${message}`);
+      // SMTP error text can echo addresses or server details: in production
+      // log only the error code/class.
+      const code =
+        (error as { code?: string })?.code ?? (error instanceof Error ? error.name : 'unknown');
+      const nodeEnv = process.env.NODE_ENV;
+      if (nodeEnv === 'development' || nodeEnv === 'test') {
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.error(`Failed to send "${params.subject}" (${code}): ${message}`);
+      } else {
+        // Production, staging or unset NODE_ENV: code/class only.
+        this.logger.error(`Failed to send transactional email (${params.devLogLabel}): ${code}`);
+      }
       return false;
     }
   }

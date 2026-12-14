@@ -9,6 +9,7 @@ import '../providers/notification_provider.dart';
 import '../models/app_notification.dart';
 import '../services/user_service.dart';
 import '../core/api_service.dart';
+import '../widgets/email_verification_banner.dart';
 import '../widgets/figma_ui.dart';
 import '../widgets/responsive_layout.dart';
 import '../widgets/web/web_page_header.dart';
@@ -162,6 +163,13 @@ class _HomeScreenState extends State<HomeScreen> {
             name: firstName,
             email: email,
             onTap: () => context.push('/profile'),
+          ),
+        ],
+        if (_userData?.emailVerified == false) ...[
+          SizedBox(height: kIsWeb ? 20 : 12),
+          EmailVerificationBanner(
+            emailVerified: _userData?.emailVerified,
+            email: email,
           ),
         ],
         if (_isLoading)

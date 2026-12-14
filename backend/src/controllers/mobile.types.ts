@@ -25,6 +25,8 @@ export interface TestResultResponse extends MobileResponse {
 
 export interface BackendStatusResponse extends MobileResponse {
   online?: boolean;
+  /** Current terms / privacy versions a new account must accept (register-account). */
+  legalVersions?: { terms: string; privacy: string };
 }
 
 export interface AddTestResponse extends MobileResponse {

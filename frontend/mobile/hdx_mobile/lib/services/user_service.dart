@@ -15,6 +15,9 @@ class UserData {
   final bool testAccount;
   final String authorized;
 
+  /// Null when the server did not send the flag (older backend): no banner then.
+  final bool? emailVerified;
+
   UserData({
     required this.id,
     required this.firstName,
@@ -29,6 +32,7 @@ class UserData {
     this.gender,
     this.testAccount = false,
     this.authorized = 'accepted',
+    this.emailVerified,
   });
 
   factory UserData.fromJson(Map<String, dynamic> json) {
@@ -46,6 +50,7 @@ class UserData {
       gender: json['gender']?.toString(),
       testAccount: json['testaccount'] == true,
       authorized: json['authorized']?.toString() ?? 'accepted',
+      emailVerified: json['emailVerified'] is bool ? json['emailVerified'] as bool : null,
     );
   }
 

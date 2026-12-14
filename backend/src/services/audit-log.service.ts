@@ -16,6 +16,8 @@ export class AuditLogService {
         return AuditAction.DELETE;
       case 'LOGIN':
         return AuditAction.LOGIN;
+      case 'LOGIN_REFUSED':
+        return AuditAction.LOGIN_REFUSED;
       case 'LOGOUT':
         return AuditAction.LOGOUT;
       case 'VIEW':

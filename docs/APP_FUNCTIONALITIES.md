@@ -11,7 +11,9 @@ Snapshot of what exists today in the backend vs the Flutter app, plus a short ba
 - **Backend:** `login`, `register-account`, `verify-email`, `resend-verification-email`, `request-password-reset`, `reset-password`, `get-user-data`, `update-user-data`, `init-authentication` (web session probe), `unset-authentication` (clear auth cookie)
 - **App:** login/signup (patient + doctor) with confirmation + resend; `/verify-email` from the mail link; forgot/reset password; profile view/edit; global 401 → logout; web uses cookie + `init-authentication`
 - **Mail:** SMTP (`SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM`); links use `WEB_APP_URL` / `FRONTEND_URL`. Signup and password-reset send mail when SMTP is configured. Tokens are stored hashed.
-- **Gap:** account deletion, profile image upload; login is not gated on `emailVerified` (existing accounts are mostly unverified)
+- **Email verification gate:** `EMAIL_VERIFICATION_REQUIRED_FROM` (ISO date, UTC). When set, accounts created on or after that date with `emailVerified=false` get `{ success: false, error: "EMAIL_NOT_VERIFIED" }` from `login` and no token. The code is only returned after the password matched (wrong password or unknown email still get the generic credentials error). Unset or empty = gate OFF. Older unverified accounts can still log in. `get-user-data` returns `emailVerified`; the app shows a dismissible "Bitte E-Mail bestätigen" banner with resend on the patient home and doctor dashboard (dismissal lasts for the session). On `EMAIL_NOT_VERIFIED` the login screen routes to `/signup/confirmation?reason=unverified` (doctor: `/signup/doctor/confirmation`) with the email in GoRouter `extra` (not in the URL), which offers resend. Refused logins write a `LOGIN_REFUSED` audit row (metadata only). Resend and password-reset mails are limited per account (60 s, 5/hour, atomic, neutral response, sent in the background). Emails are normalised (trim, lower-case) and looked up case-insensitively. Password reset marks the email verified. Emails with quotes, commas, semicolons, angle brackets or whitespace are rejected (`IsSafeEmail`).
+- **Terms and privacy acceptance at signup:** `register-account` requires `acceptedTermsVersion` and `acceptedPrivacyVersion` equal to the server's `TERMS_VERSION` / `PRIVACY_VERSION` (default `2026-12`). Missing: `LEGAL_ACCEPTANCE_REQUIRED`; different: `LEGAL_VERSION_MISMATCH` (checked before the email lookup). Accepted versions and timestamps are stored on `User` (`termsAcceptedVersion`, `termsAcceptedAt`, `privacyAcceptedVersion`, `privacyAcceptedAt`). The app reads the current versions from `get-be-status-flags` (`legalVersions`), shows two unchecked checkboxes (terms: acceptance; privacy: acknowledgement "Datenschutzhinweise zur Kenntnis genommen") with links to `/legal/TERMS_CONDITIONS` and `/legal/PRIVACY_POLICY`, and keeps submit disabled until both are checked.
+- **Gap:** account deletion, profile image upload; existing accounts have no recorded terms/privacy acceptance (columns are null) and there is no re-consent flow yet when `TERMS_VERSION` / `PRIVACY_VERSION` change (follow-up: prompt after login when the stored version differs from the current one, record the new acceptance). Privacy-policy acceptance is not the explicit GDPR Art. 9 consent for health data; that needs a legal decision.
 
 ### Rapid test & Cube flow
 
@@ -77,7 +79,8 @@ Snapshot of what exists today in the backend vs the Flutter app, plus a short ba
 
 - **Backend:** `get-be-status-flags`; `get-legal-page` (privacy, terms, impressum, cookies)
 - **App:** landing/about; legal screens load from API by type
-- **Gap:** explicit terms acceptance gate on signup (if product/legal requires it)
+- **Signup:** terms + privacy acceptance required (see Authentication); `get-be-status-flags` also returns `legalVersions`
+- **Gap:** re-consent for existing users when versions change; `LegalPage.version` in the DB is not linked to `TERMS_VERSION` / `PRIVACY_VERSION` (keep them in sync manually)
 
 ### Bluetooth & Cube
 
@@ -100,7 +103,7 @@ Rough order for product work — not a commitment.
 
 5. Refunds / receipt polish
 6. Dashboard summary (recent tests, unread notification count)
-7. Terms acceptance on signup (if required)
+7. Re-consent flow for existing users when terms/privacy versions change
 8. QR scanner (kit / certificate) if product needs it
 
 **Lower**

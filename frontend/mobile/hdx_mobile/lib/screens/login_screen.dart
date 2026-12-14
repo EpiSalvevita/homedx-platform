@@ -70,6 +70,17 @@ class _LoginScreenState extends State<LoginScreen> {
       // Offer the browser or password manager to save the credentials.
       TextInput.finishAutofillContext();
       context.go(homeRouteForRole(authProvider.userRole));
+    } else if (mounted && authProvider.errorCode == kEmailNotVerifiedCode) {
+      // Password was correct, but this account must confirm its email first.
+      // Reuse the confirmation screen, which can resend the verification email.
+      // The email travels in GoRouter `extra`, not the URL, so it does not
+      // end up in browser history (web). After a reload the screen simply
+      // hides the resend button.
+      final path = widget.isDoctor ? '/signup/doctor/confirmation' : '/signup/confirmation';
+      context.go(
+        Uri(path: path, queryParameters: {'reason': 'unverified'}).toString(),
+        extra: <String, String>{'email': _emailController.text.trim()},
+      );
     } else if (mounted) {
       final error = localizeLoginError(authProvider.error ?? context.l10n.authLoginFailed, l10n: context.l10n);
       setState(() => _loginError = error);

@@ -1874,4 +1874,59 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get questResumeBack => 'Zurück zur Liste';
+
+  @override
+  String get authConsentTermsText => 'Ich akzeptiere die Nutzungsbedingungen.';
+
+  @override
+  String get authConsentTermsLink => 'Nutzungsbedingungen lesen';
+
+  @override
+  String get authConsentPrivacyText =>
+      'Ich habe die Datenschutzhinweise zur Kenntnis genommen.';
+
+  @override
+  String get authConsentPrivacyLink => 'Datenschutzhinweise lesen';
+
+  @override
+  String get authConsentRequiredHint =>
+      'Bitte bestätigen Sie beide Punkte, um sich zu registrieren.';
+
+  @override
+  String get authErrorLegalAcceptanceRequired =>
+      'Bitte akzeptieren Sie die Nutzungsbedingungen und bestätigen Sie, dass Sie die Datenschutzhinweise zur Kenntnis genommen haben.';
+
+  @override
+  String get authErrorLegalVersionMismatch =>
+      'Die Nutzungsbedingungen oder die Datenschutzhinweise wurden aktualisiert. Bitte lesen und bestätigen Sie sie erneut.';
+
+  @override
+  String get authErrorLegalVersionsUnavailable =>
+      'Die aktuellen Rechtstexte konnten nicht geladen werden. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.';
+
+  @override
+  String get authErrorEmailNotVerified =>
+      'Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse.';
+
+  @override
+  String get authEmailNotVerifiedTitle => 'Bitte E-Mail bestätigen';
+
+  @override
+  String get authEmailNotVerifiedBody =>
+      'Ihr Konto ist noch nicht bestätigt. Öffnen Sie den Link in unserer E-Mail, um sich anmelden zu können. Hier können Sie die E-Mail erneut anfordern.';
+
+  @override
+  String get authVerifyBannerTitle => 'Bitte E-Mail bestätigen';
+
+  @override
+  String get authVerifyBannerBody =>
+      'Bestätigen Sie Ihre E-Mail-Adresse über den Link in unserer E-Mail.';
+
+  @override
+  String get authVerifyBannerDismiss => 'Hinweis schließen';
+
+  @override
+  String authConsentVersion(String version) {
+    return 'Version $version';
+  }
 }
