@@ -121,6 +121,10 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
                       _heading(l10n.deleteAccountRetainedHeading),
                       const SizedBox(height: 8),
                       _paragraph(l10n.deleteAccountRetainedBody),
+                      const SizedBox(height: 20),
+                      _notice(Icons.download_outlined, l10n.deleteAccountDownloadHint),
+                      const SizedBox(height: 12),
+                      _notice(Icons.event_busy_outlined, l10n.deleteAccountAppointmentsWarning),
                       const SizedBox(height: 32),
                       ProfileInsetField(
                         key: const Key('deleteAccountPassword'),
@@ -157,10 +161,11 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
                       if (_showConfirmError)
                         Text(
                           l10n.deleteAccountConfirmRequired,
+                          key: const Key('deleteAccountConfirmRequired'),
                           style: FigmaUi.rubik(
                             fontSize: 13,
-                            fontWeight: FontWeight.w400,
-                            color: AppTheme.textColor,
+                            fontWeight: FontWeight.w500,
+                            color: AppTheme.errorColor,
                           ),
                         ),
                       if (_error != null) ...[
@@ -226,6 +231,20 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
   Widget _heading(String text) => Text(
         text,
         style: FigmaUi.rubik(fontSize: 18, fontWeight: FontWeight.w600, color: AppTheme.textColor),
+      );
+
+  Widget _notice(IconData icon, String text) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 20, color: AppTheme.primaryBlue),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: FigmaUi.rubik(fontSize: 15, fontWeight: FontWeight.w500, color: AppTheme.textColor),
+            ),
+          ),
+        ],
       );
 
   Widget _paragraph(String text) => Text(

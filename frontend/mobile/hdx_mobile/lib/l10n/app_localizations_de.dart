@@ -1897,7 +1897,15 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get deleteAccountRetainedBody =>
-      'Testergebnisse (einschließlich der Messdaten des Cube und der Fotos des Testgeräts), Zertifikatsdaten, Zahlungen und Protokolleinträge bleiben ohne Ihren Namen und Ihre Kontaktdaten (pseudonymisiert) gespeichert, solange Aufbewahrungspflichten dies erfordern.';
+      'Testergebnisse (einschließlich der Messdaten des Cube und der Fotos des Testgeräts), Zertifikatsdaten, Zahlungen, vergangene Termine (Datum, Ärztin oder Arzt, Status) und Protokolleinträge bleiben ohne Ihren Namen und Ihre Kontaktdaten (pseudonymisiert) gespeichert, solange Aufbewahrungspflichten dies erfordern.';
+
+  @override
+  String get deleteAccountDownloadHint =>
+      'Wenn Sie Ihre Zertifikate behalten möchten, laden Sie die PDFs vor der Löschung herunter. Danach sind sie nicht mehr abrufbar.';
+
+  @override
+  String get deleteAccountAppointmentsWarning =>
+      'Alle bevorstehenden Termine werden storniert, auch ein Termin zur ärztlichen Abklärung nach einem positiven Ergebnis.';
 
   @override
   String get deleteAccountPasswordLabel => 'Aktuelles Passwort';

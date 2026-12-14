@@ -49,19 +49,8 @@ export class AppointmentService {
       where: { id: params.doctorId },
       include: { user: true },
     });
-    if (!doctor || !doctor.isActive) {
+    if (!doctor || !doctor.isActive || doctor.user.deletedAt) {
       throw new NotFoundException('Doctor not found');
-    }
-
-    const conflict = await this.prisma.appointment.findFirst({
-      where: {
-        doctorId: params.doctorId,
-        scheduledAt: params.appointmentTime,
-        status: { in: ['PENDING', 'CONFIRMED'] },
-      },
-    });
-    if (conflict) {
-      throw new BadRequestException('Selected slot is no longer available');
     }
 
     const appointmentType = params.type?.toLowerCase() === 'in-person' ? 'IN_PERSON' : 'ONLINE';
@@ -77,7 +66,41 @@ export class AppointmentService {
       }
     }
 
-    const appointment = await this.prisma.appointment.create({
+    // Re-check inside a transaction that takes the same row locks as account
+    // deletion (patient User row, then DoctorProfile row), so a booking cannot
+    // slip in while the doctor or the patient is being deleted.
+    const appointment = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${params.patientId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT "id" FROM "DoctorProfile" WHERE "id" = ${params.doctorId} FOR UPDATE`;
+      const [patient, lockedDoctor] = await Promise.all([
+        tx.user.findUnique({ where: { id: params.patientId }, select: { deletedAt: true, status: true } }),
+        tx.doctorProfile.findUnique({
+          where: { id: params.doctorId },
+          select: { isActive: true, user: { select: { deletedAt: true, status: true } } },
+        }),
+      ]);
+      if (!patient || patient.deletedAt || patient.status !== 'ACTIVE') {
+        throw new ForbiddenException('User account is not active');
+      }
+      if (
+        !lockedDoctor ||
+        !lockedDoctor.isActive ||
+        lockedDoctor.user.deletedAt ||
+        lockedDoctor.user.status !== 'ACTIVE'
+      ) {
+        throw new NotFoundException('Doctor not found');
+      }
+      const conflict = await tx.appointment.findFirst({
+        where: {
+          doctorId: params.doctorId,
+          scheduledAt: params.appointmentTime,
+          status: { in: ['PENDING', 'CONFIRMED'] },
+        },
+      });
+      if (conflict) {
+        throw new BadRequestException('Selected slot is no longer available');
+      }
+      return tx.appointment.create({
       data: {
         patientId: params.patientId,
         doctorId: params.doctorId,
@@ -94,6 +117,7 @@ export class AppointmentService {
         doctor: { include: { user: true } },
         patient: true,
       },
+    });
     });
 
     await this.notificationService.create({
@@ -211,10 +235,9 @@ export class AppointmentService {
       type: 'APPOINTMENT_CANCELLED',
       title: 'Termin storniert',
       message: notificationMessage,
-      data: JSON.stringify({
-        appointmentId,
-        cancellationMessage: trimmedMessage ?? null,
-      }),
+      // The free-text message is only shown in the notification text; it is
+      // not duplicated into the data payload.
+      data: JSON.stringify({ appointmentId }),
     });
 
     return this.toListItem(updated);

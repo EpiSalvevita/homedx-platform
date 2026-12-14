@@ -272,6 +272,22 @@ model QuestionnaireSubmission {
   @@index([linkedRapidTestId])
 }
 
+/// Uploaded files that must be deleted (e.g. after an account deletion). Rows
+/// are written in the same transaction as the database change and removed only
+/// once the file is gone, so a failed unlink is retried instead of forgotten.
+/// objectPath is "<folder>/<objectName>" (random UUID file names, no PII).
+model PendingFileDeletion {
+  id         String   @id @default(cuid())
+  objectPath String
+  reason     String
+  attempts   Int      @default(0)
+  lastError  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([createdAt])
+}
+
 model LegalPage {
   id        String          @id @default(cuid())
   type      LegalPageType

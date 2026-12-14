@@ -15,3 +15,9 @@ export function accountDeletionDoctorAppointmentsMessage(lang?: string): string 
 export function accountDeletionAlreadyDeletedMessage(lang?: string): string {
   return isEn(lang) ? 'This account has already been deleted.' : 'Dieses Konto wurde bereits gelöscht.';
 }
+
+export function accountDeletionLockedMessage(lang?: string): string {
+  return isEn(lang)
+    ? 'Too many failed attempts. Account deletion is blocked for 24 hours. Please try again later or contact support.'
+    : 'Zu viele fehlgeschlagene Versuche. Die Kontolöschung ist für 24 Stunden gesperrt. Bitte versuchen Sie es später erneut oder wenden Sie sich an den Support.';
+}

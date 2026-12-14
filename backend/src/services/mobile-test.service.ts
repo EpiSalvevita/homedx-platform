@@ -69,26 +69,64 @@ export class MobileTestService {
   }
 
   /**
-   * The attach methods return the previously stored "<folder>/<objectName>"
-   * (or null) so the caller can delete the replaced file instead of leaving an
-   * unreferenced personal media file on disk.
+   * Stores a media reference on the caller's own test and returns the replaced
+   * "<folder>/<objectName>" (or null) so the caller can delete the old file.
+   *
+   * - The write is conditional on the owner AND on the account not being
+   *   deleted (deletedAt null), so a request that passed the guard before an
+   *   account deletion cannot re-attach personal media to the anonymised row.
+   * - Replacing an existing file is refused once the test is COMPLETED or has a
+   *   certificate (the media then belongs to a finished/certified record).
+   * - The replace is atomic: the update only applies if the column still holds
+   *   the value read before, otherwise it fails instead of losing a file.
+   * A failed condition throws; the controller then deletes the new file.
    */
-  async attachPhoto(userId: string, rapidTestId: string, objectName: string): Promise<string | null> {
-    const test = await this.assertTestOwner(rapidTestId, userId);
-    await this.prisma.rapidTest.update({
+  private async attachMedia(
+    userId: string,
+    rapidTestId: string,
+    column: 'photoUrl' | 'videoUrl' | 'identityCard1Url' | 'identityCard2Url',
+    newPath: string,
+  ): Promise<string | null> {
+    const test = await this.prisma.rapidTest.findUnique({
       where: { id: rapidTestId },
-      data: { photoUrl: this.mediaPath('photos', objectName) },
+      select: {
+        userId: true,
+        status: true,
+        photoUrl: true,
+        videoUrl: true,
+        identityCard1Url: true,
+        identityCard2Url: true,
+        _count: { select: { certificates: true } },
+      },
     });
-    return test.photoUrl;
+    if (!test || test.userId !== userId) {
+      throw new ForbiddenException('Rapid test not found');
+    }
+    const previous = test[column];
+    if (previous && (test.status === 'COMPLETED' || test._count.certificates > 0)) {
+      throw new ForbiddenException('Rapid test media cannot be replaced');
+    }
+    const updated = await this.prisma.rapidTest.updateMany({
+      where: {
+        id: rapidTestId,
+        userId,
+        user: { is: { deletedAt: null } },
+        [column]: previous,
+      },
+      data: { [column]: newPath },
+    });
+    if (updated.count !== 1) {
+      throw new ForbiddenException('Rapid test not found');
+    }
+    return previous;
+  }
+
+  async attachPhoto(userId: string, rapidTestId: string, objectName: string): Promise<string | null> {
+    return this.attachMedia(userId, rapidTestId, 'photoUrl', this.mediaPath('photos', objectName));
   }
 
   async attachVideo(userId: string, rapidTestId: string, objectName: string): Promise<string | null> {
-    const test = await this.assertTestOwner(rapidTestId, userId);
-    await this.prisma.rapidTest.update({
-      where: { id: rapidTestId },
-      data: { videoUrl: this.mediaPath('videos', objectName) },
-    });
-    return test.videoUrl;
+    return this.attachMedia(userId, rapidTestId, 'videoUrl', this.mediaPath('videos', objectName));
   }
 
   async attachIdentificationPhoto(
@@ -97,15 +135,13 @@ export class MobileTestService {
     objectName: string,
     type: string,
   ): Promise<string | null> {
-    const test = await this.assertTestOwner(rapidTestId, userId);
-    const path = this.mediaPath('identification', objectName);
     const isBack = type === 'back' || type === 'identityCard2';
-    const data = isBack ? { identityCard2Url: path } : { identityCard1Url: path };
-    await this.prisma.rapidTest.update({
-      where: { id: rapidTestId },
-      data,
-    });
-    return isBack ? test.identityCard2Url : test.identityCard1Url;
+    return this.attachMedia(
+      userId,
+      rapidTestId,
+      isBack ? 'identityCard2Url' : 'identityCard1Url',
+      this.mediaPath('identification', objectName),
+    );
   }
 
   async finalizeSubmission(

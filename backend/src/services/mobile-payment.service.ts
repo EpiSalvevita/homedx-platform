@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { PaymentService } from './payment.service';
@@ -39,6 +40,7 @@ export interface MobilePaymentRecord {
 @Injectable()
 export class MobilePaymentService {
   private static readonly DEFAULT_CURRENCY = 'EUR';
+  private readonly logger = new Logger(MobilePaymentService.name);
 
   constructor(
     private readonly paymentService: PaymentService,
@@ -243,6 +245,7 @@ export class MobilePaymentService {
       if (payment.status === 'COMPLETED') {
         return;
       }
+      if (this.refuseCancelled(payment, paymentIntentId)) return;
       await this.markPaymentCompleted(payment.id, payment.userId, paymentIntentId);
       return;
     }
@@ -257,6 +260,7 @@ export class MobilePaymentService {
     if (!linked || linked.status === 'COMPLETED') {
       return;
     }
+    if (this.refuseCancelled(linked, paymentIntentId)) return;
 
     await this.prisma.payment.update({
       where: { id: paymentId },
@@ -282,6 +286,8 @@ export class MobilePaymentService {
     if (!payment || payment.status === 'COMPLETED') {
       return;
     }
+    // Do not capture money for a payment cancelled by an account deletion.
+    if (this.refuseCancelled(payment, orderId)) return;
 
     try {
       await this.paypalService.captureOrder(orderId);
@@ -301,14 +307,23 @@ export class MobilePaymentService {
     userId: string,
     transactionId: string,
   ): Promise<void> {
-    const payment = await this.prisma.payment.update({
-      where: { id: paymentId },
+    // Conditional: a payment cancelled in the meantime (account deletion) is
+    // never flipped to COMPLETED.
+    const updated = await this.prisma.payment.updateMany({
+      where: { id: paymentId, status: { not: 'CANCELLED' } },
       data: {
         status: 'COMPLETED',
         transactionId,
         completedAt: new Date(),
       },
     });
+    if (updated.count !== 1) {
+      this.logger.error(
+        `Completion refused for CANCELLED payment paymentId=${paymentId} ref=${transactionId}; check provider and refund manually if captured`,
+      );
+      return;
+    }
+    const payment = await this.prisma.payment.findUniqueOrThrow({ where: { id: paymentId } });
 
     await this.mobileNotificationService.notifyUser(userId, {
       type: 'PAYMENT_SUCCESS',
@@ -316,6 +331,22 @@ export class MobilePaymentService {
       message: `Ihre Zahlung über ${payment.amount} ${payment.currency} wurde bestätigt.`,
       data: { paymentId: payment.id },
     });
+  }
+
+  /**
+   * A CANCELLED payment (e.g. cancelled by an account deletion) is never
+   * completed by a late webhook. If the provider already took the money this
+   * needs a manual refund, so it is logged as an error (ids only).
+   */
+  private refuseCancelled(
+    payment: { id: string; status: string; failureReason: string | null },
+    providerRef: string,
+  ): boolean {
+    if (payment.status !== 'CANCELLED') return false;
+    this.logger.error(
+      `Late provider confirmation for CANCELLED payment ignored paymentId=${payment.id} reason=${payment.failureReason ?? 'n/a'} ref=${providerRef}; check provider and refund manually if captured`,
+    );
+    return true;
   }
 
   private async assertPaymentOwner(paymentId: string, userId: string) {

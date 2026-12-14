@@ -3515,8 +3515,20 @@ abstract class AppLocalizations {
   /// No description provided for @deleteAccountRetainedBody.
   ///
   /// In de, this message translates to:
-  /// **'Testergebnisse (einschließlich der Messdaten des Cube und der Fotos des Testgeräts), Zertifikatsdaten, Zahlungen und Protokolleinträge bleiben ohne Ihren Namen und Ihre Kontaktdaten (pseudonymisiert) gespeichert, solange Aufbewahrungspflichten dies erfordern.'**
+  /// **'Testergebnisse (einschließlich der Messdaten des Cube und der Fotos des Testgeräts), Zertifikatsdaten, Zahlungen, vergangene Termine (Datum, Ärztin oder Arzt, Status) und Protokolleinträge bleiben ohne Ihren Namen und Ihre Kontaktdaten (pseudonymisiert) gespeichert, solange Aufbewahrungspflichten dies erfordern.'**
   String get deleteAccountRetainedBody;
+
+  /// No description provided for @deleteAccountDownloadHint.
+  ///
+  /// In de, this message translates to:
+  /// **'Wenn Sie Ihre Zertifikate behalten möchten, laden Sie die PDFs vor der Löschung herunter. Danach sind sie nicht mehr abrufbar.'**
+  String get deleteAccountDownloadHint;
+
+  /// No description provided for @deleteAccountAppointmentsWarning.
+  ///
+  /// In de, this message translates to:
+  /// **'Alle bevorstehenden Termine werden storniert, auch ein Termin zur ärztlichen Abklärung nach einem positiven Ergebnis.'**
+  String get deleteAccountAppointmentsWarning;
 
   /// No description provided for @deleteAccountPasswordLabel.
   ///

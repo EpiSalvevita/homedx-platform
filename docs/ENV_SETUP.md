@@ -70,6 +70,8 @@ Push delivery is optional: without `FIREBASE_SERVICE_ACCOUNT_JSON`, the backend 
 
 `ACCOUNT_RETENTION_YEARS` is a placeholder until legal/PRRC confirm the retention period for records of deleted accounts. It is only recorded in the deletion audit entry; nothing is purged automatically yet.
 
+`HOMEDX_FILE_DELETION_SWEEP` (optional, `true`/`false`) controls the retry sweep for queued file deletions (`PendingFileDeletion`, startup and every 15 minutes). Default: on, except under tests.
+
 ## Flutter App Environment Variables
 
 Create or update `frontend/mobile/hdx_mobile/.env`:

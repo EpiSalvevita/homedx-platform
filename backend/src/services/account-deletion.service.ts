@@ -2,11 +2,12 @@ import { ConflictException, ForbiddenException, Injectable, Logger } from '@nest
 import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
 import { PrismaService } from './prisma.service';
-import { FileUploadService } from './file-upload.service';
+import { PendingFileDeletionService } from './pending-file-deletion.service';
 import { getAccountRetentionYears } from '../config/env.config';
 import {
   accountDeletionAlreadyDeletedMessage,
   accountDeletionDoctorAppointmentsMessage,
+  accountDeletionLockedMessage,
   accountDeletionWrongPasswordMessage,
 } from '../utils/account-deletion-messages';
 
@@ -16,26 +17,36 @@ const OPEN_APPOINTMENT_STATUSES = ['PENDING', 'CONFIRMED'] as const;
 /** Look-back window so consults that have already started are included. */
 const RUNNING_APPOINTMENT_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
+/** Failed re-authentication lockout: max attempts per window, then refuse. */
+export const REAUTH_MAX_FAILURES = 10;
+export const REAUTH_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** AuditLog.description marker for a failed delete-account re-authentication. */
+export const REAUTH_FAILED_MARKER = 'account-deletion:reauth-failed';
+
+/** Neutral replacement texts for other users' appointment notifications. */
+const NEUTRAL_APPOINTMENT_MESSAGES: Record<string, string> = {
+  APPOINTMENT_CANCELLED: 'Ein Termin wurde storniert.',
+  APPOINTMENT_CONFIRMED: 'Ein Termin wurde bestätigt.',
+  APPOINTMENT_REMINDER: 'Erinnerung an einen Termin.',
+};
+const NEUTRAL_APPOINTMENT_FALLBACK = 'Benachrichtigung zu einem Termin.';
+
 /** True while the appointment has not ended yet (upcoming or in progress). */
 function notEnded(a: { scheduledAt: Date; durationMin: number }, now: Date): boolean {
   return a.scheduledAt.getTime() + a.durationMin * 60_000 > now.getTime();
 }
 
-/**
- * Upload folders whose files are deleted with the account:
- * - identification: ID document photos
- * - videos: test-procedure videos (show the person)
- * - certificates: rendered certificate PDFs (print the full name)
- * Test-device photos (photos/) are kept as part of the pseudonymised test
- * record (they show the test cassette, not the person).
- */
-const DELETED_MEDIA_FOLDERS = ['identification', 'videos', 'certificates'];
-
 export const DELETED_USER_FIRST_NAME = 'Deleted';
 export const DELETED_USER_LAST_NAME = 'User';
+export const DELETED_EMAIL_DOMAIN = 'deleted.invalid';
 
+/** Tombstone email: unique, not guessable from the user id alone, never deliverable. */
 export function deletedUserEmail(userId: string): string {
-  return `deleted-${userId}@deleted.invalid`;
+  return `deleted-${userId}-${randomBytes(6).toString('hex')}@${DELETED_EMAIL_DOMAIN}`;
+}
+
+export function isDeletedEmailDomain(email: string | undefined | null): boolean {
+  return Boolean(email?.trim().toLowerCase().endsWith(`@${DELETED_EMAIL_DOMAIN}`));
 }
 
 export interface AccountDeletionResult {
@@ -43,12 +54,19 @@ export interface AccountDeletionResult {
   counts: Record<string, number>;
 }
 
+function chunk<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
 /**
  * In-app account deletion (GDPR Art. 17) with the product decision ANONYMISE:
- * personal data is deleted or overwritten in one transaction; test results,
- * certificates, payments and audit logs are kept, linked to the anonymised
- * user row, for a retention period that is still TBD (ACCOUNT_RETENTION_YEARS,
- * to be confirmed by legal/PRRC; nothing purges automatically yet).
+ * profile PII is deleted or overwritten in one transaction; test results,
+ * certificates, payments, past appointments and audit logs are kept
+ * pseudonymised, linked to the anonymised user row, for a retention period
+ * that is still TBD (ACCOUNT_RETENTION_YEARS, to be confirmed by legal/PRRC;
+ * nothing purges automatically yet).
  */
 @Injectable()
 export class AccountDeletionService {
@@ -56,7 +74,7 @@ export class AccountDeletionService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly fileUploadService: FileUploadService,
+    private readonly pendingFileDeletion: PendingFileDeletionService,
   ) {}
 
   async deleteAccount(userId: string, password: string, lang?: string): Promise<AccountDeletionResult> {
@@ -68,22 +86,48 @@ export class AccountDeletionService {
       throw new ForbiddenException(accountDeletionAlreadyDeletedMessage(lang));
     }
 
+    // Per-account lockout after repeated failed re-authentication.
+    const recentFailures = await this.prisma.auditLog.count({
+      where: {
+        userId,
+        description: REAUTH_FAILED_MARKER,
+        createdAt: { gt: new Date(Date.now() - REAUTH_WINDOW_MS) },
+      },
+    });
+    if (recentFailures >= REAUTH_MAX_FAILURES) {
+      throw new ForbiddenException(accountDeletionLockedMessage(lang));
+    }
+
     // Re-authentication. Forbidden (not 401) so the client does not treat a
     // typo as an expired session and log the user out.
     const passwordMatches = await bcrypt.compare(password, user.password);
     if (!passwordMatches) {
+      try {
+        // Metadata only.
+        await this.prisma.auditLog.create({
+          data: {
+            userId,
+            action: 'DELETE',
+            entityType: 'USER',
+            entityId: userId,
+            description: REAUTH_FAILED_MARKER,
+          },
+        });
+      } catch {
+        this.logger.warn(`Audit log write failed for delete-account re-auth userId=${userId}`);
+      }
       throw new ForbiddenException(accountDeletionWrongPasswordMessage(lang));
     }
 
     const now = new Date();
     const doctorProfileId = user.doctorProfile?.id ?? null;
     const unusablePasswordHash = await bcrypt.hash(randomBytes(48).toString('hex'), 12);
-
     const lookback = new Date(now.getTime() - RUNNING_APPOINTMENT_LOOKBACK_MS);
 
-    const { counts, mediaPaths } = await this.prisma.$transaction(async (tx) => {
+    const { counts, pendingIds } = await this.prisma.$transaction(async (tx) => {
       // Claim the row first: the update takes a row lock, so a concurrent
-      // second request waits and then finds deletedAt set (no double run).
+      // second request (or a booking that locks this user) waits and then
+      // finds deletedAt set.
       const claimed = await tx.user.updateMany({
         where: { id: userId, deletedAt: null },
         data: { deletedAt: now },
@@ -93,8 +137,10 @@ export class AccountDeletionService {
       }
 
       // Doctors with upcoming or running consults must not silently disappear
-      // on patients.
+      // on patients. The profile row lock serialises against bookings, which
+      // take the same lock (AppointmentService.bookAppointment).
       if (doctorProfileId) {
+        await tx.$queryRaw`SELECT "id" FROM "DoctorProfile" WHERE "id" = ${doctorProfileId} FOR UPDATE`;
         const open = await tx.appointment.findMany({
           where: {
             doctorId: doctorProfileId,
@@ -108,6 +154,7 @@ export class AccountDeletionService {
         }
       }
 
+      // --- Media and certificate PDFs -------------------------------------
       const tests = await tx.rapidTest.findMany({
         where: { userId },
         select: { id: true, videoUrl: true, identityCard1Url: true, identityCard2Url: true },
@@ -121,19 +168,59 @@ export class AccountDeletionService {
         ...certificates.map((c) => c.pdfUrl),
       ].filter((p): p is string => typeof p === 'string' && p.length > 0);
 
-      // Personal media references; the test rows themselves are retained.
       const testsUpdated = await tx.rapidTest.updateMany({
         where: { userId },
         data: { videoUrl: null, identityCard1Url: null, identityCard2Url: null, identityCardId: null },
       });
-      // Certificate rows retained; the stored PDF (prints the name) is deleted.
+      // Certificate rows retained (status unchanged); the PDF (prints the name) is deleted.
       const certificatesUpdated = await tx.certificate.updateMany({
         where: { userId, pdfUrl: { not: null } },
         data: { pdfUrl: null },
       });
+      // Durable: rows are committed with the anonymisation and removed only
+      // once the file is gone.
+      const pendingIds = await this.pendingFileDeletion.enqueue(tx, mediaPaths, 'ACCOUNT_DELETED');
 
-      // Upcoming or running appointments as patient: cancel, notify the doctor
-      // without PII.
+      // --- Other users' notifications about this user's appointments --------
+      const ownAppointments = await tx.appointment.findMany({
+        where: {
+          OR: [{ patientId: userId }, ...(doctorProfileId ? [{ doctorId: doctorProfileId }] : [])],
+        },
+        select: { id: true },
+      });
+      let notificationsScrubbed = 0;
+      for (const ids of chunk(
+        ownAppointments.map((a) => a.id),
+        100,
+      )) {
+        const affected = await tx.notification.findMany({
+          where: {
+            userId: { not: userId },
+            OR: ids.map((id) => ({ data: { contains: id } })),
+          },
+          select: { id: true, type: true, data: true },
+        });
+        for (const n of affected) {
+          let appointmentId: string | null = null;
+          try {
+            const parsed = JSON.parse(n.data ?? '{}') as { appointmentId?: unknown };
+            appointmentId = typeof parsed.appointmentId === 'string' ? parsed.appointmentId : null;
+          } catch {
+            appointmentId = null;
+          }
+          if (!appointmentId || !ids.includes(appointmentId)) continue;
+          await tx.notification.update({
+            where: { id: n.id },
+            data: {
+              message: NEUTRAL_APPOINTMENT_MESSAGES[n.type] ?? NEUTRAL_APPOINTMENT_FALLBACK,
+              data: JSON.stringify({ appointmentId }),
+            },
+          });
+          notificationsScrubbed++;
+        }
+      }
+
+      // --- Appointments -----------------------------------------------------
       const futureAppointments = (
         await tx.appointment.findMany({
           where: {
@@ -152,7 +239,7 @@ export class AccountDeletionService {
       if (futureAppointments.length > 0) {
         await tx.appointment.updateMany({
           where: { id: { in: futureAppointments.map((a) => a.id) } },
-          data: { status: 'CANCELLED', videoRoomName: null, videoRoomUrl: null },
+          data: { status: 'CANCELLED' },
         });
         await tx.notification.createMany({
           data: futureAppointments.map((a) => ({
@@ -164,11 +251,20 @@ export class AccountDeletionService {
           })),
         });
       }
-      // Free-text notes on any appointment of this patient may hold PII.
-      const appointmentNotesCleared = await tx.appointment.updateMany({
-        where: { patientId: userId, notes: { not: null } },
-        data: { notes: null },
+      // Past appointment rows are retained (date, doctor, status, test type,
+      // linked test).
+      // Notes are written by the patient, so they are cleared only for this
+      // user's own patient appointments; video room references for both roles.
+      const appointmentsScrubbed = await tx.appointment.updateMany({
+        where: { patientId: userId },
+        data: { notes: null, videoRoomName: null, videoRoomUrl: null },
       });
+      if (doctorProfileId) {
+        await tx.appointment.updateMany({
+          where: { doctorId: doctorProfileId },
+          data: { videoRoomName: null, videoRoomUrl: null },
+        });
+      }
 
       if (doctorProfileId) {
         await tx.doctorAvailability.deleteMany({ where: { doctorId: doctorProfileId } });
@@ -178,11 +274,25 @@ export class AccountDeletionService {
         });
       }
 
+      // --- Payments ---------------------------------------------------------
+      // Open payments are cancelled; the payment service refuses to complete a
+      // CANCELLED payment from a late webhook (see MobilePaymentService).
+      const paymentsCancelled = await tx.payment.updateMany({
+        where: { userId, status: 'PENDING' },
+        data: { status: 'CANCELLED', failureReason: 'ACCOUNT_DELETED' },
+      });
+
       const notificationsDeleted = await tx.notification.deleteMany({ where: { userId } });
       // All questionnaire rows: the v04 catalogue has free-text (textarea)
-      // answers, so submitted rows can hold PII as well as drafts. Questionnaires
-      // are not in the retained categories. See CHANGELOG / PR for the decision.
+      // answers, so submitted rows can hold PII as well as drafts.
       const questionnairesDeleted = await tx.questionnaireSubmission.deleteMany({ where: { userId } });
+
+      // Existing audit rows stay (description, action, entity, time) but any
+      // free-form value or client metadata a writer may have stored is removed.
+      const auditRowsScrubbed = await tx.auditLog.updateMany({
+        where: { userId },
+        data: { ipAddress: null, userAgent: null, oldValues: null, newValues: null },
+      });
 
       await tx.user.update({
         where: { id: userId },
@@ -206,7 +316,6 @@ export class AccountDeletionService {
           emailVerificationTokenHash: null,
           emailVerificationExpiresAt: null,
           status: 'INACTIVE',
-          deletedAt: now,
           tokenVersion: { increment: 1 },
         },
       });
@@ -215,10 +324,13 @@ export class AccountDeletionService {
         rapidTestsRetained: testsUpdated.count,
         certificatePdfsUnlinked: certificatesUpdated.count,
         appointmentsCancelled: futureAppointments.length,
-        appointmentNotesCleared: appointmentNotesCleared.count,
+        appointmentsScrubbed: appointmentsScrubbed.count,
+        otherUsersNotificationsScrubbed: notificationsScrubbed,
         notificationsDeleted: notificationsDeleted.count,
         questionnaireSubmissionsDeleted: questionnairesDeleted.count,
-        mediaFilesScheduled: mediaPaths.length,
+        paymentsCancelled: paymentsCancelled.count,
+        auditRowsScrubbed: auditRowsScrubbed.count,
+        mediaFilesQueued: pendingIds.length,
       };
 
       // Metadata only: no names, email, IP or user agent.
@@ -238,21 +350,23 @@ export class AccountDeletionService {
         },
       });
 
-      return { counts, mediaPaths };
+      return { counts, pendingIds };
     });
 
-    // Files only after commit: a rollback must not lose files of a live account.
-    const fileCounts = await this.fileUploadService.deleteStoredPaths(mediaPaths, DELETED_MEDIA_FOLDERS);
+    // Files only after commit: a rollback must not lose files of a live
+    // account. Failures stay queued and are retried (startup + periodic).
+    let fileResult = { deleted: 0, missing: 0, failed: pendingIds.length, remaining: [] as string[] };
+    try {
+      fileResult = await this.pendingFileDeletion.process(pendingIds);
+    } catch {
+      this.logger.warn(`Account deletion: pending file processing failed, will retry userId=${userId}`);
+    }
     this.logger.log(
-      `Account deleted userId=${userId} files deleted=${fileCounts.deleted} missing=${fileCounts.missing} failed=${fileCounts.failed} skipped=${fileCounts.skipped}`,
+      `Account deleted userId=${userId} files deleted=${fileResult.deleted} missing=${fileResult.missing} pending=${fileResult.failed}`,
     );
-    if (fileCounts.failed > 0 || fileCounts.skipped > 0) {
-      // The DB references are already cleared, so this log line is the only
-      // trace for a manual cleanup. Object names are random UUID file names
-      // ("<folder>/<folder>_<uuid>.<ext>"), not personal data.
-      const leftovers = fileCounts.leftover.join(',');
-      this.logger.error(
-        `Account deletion left media undeleted userId=${userId} failed=${fileCounts.failed} skipped=${fileCounts.skipped} objects=${leftovers}`,
+    if (fileResult.failed > 0) {
+      this.logger.warn(
+        `Account deletion left media pending deletion userId=${userId} objects=${fileResult.remaining.join(',')}`,
       );
     }
 
@@ -260,9 +374,9 @@ export class AccountDeletionService {
       deletedAt: now,
       counts: {
         ...counts,
-        mediaFilesDeleted: fileCounts.deleted,
-        mediaFilesMissing: fileCounts.missing,
-        mediaFilesFailed: fileCounts.failed + fileCounts.skipped,
+        mediaFilesDeleted: fileResult.deleted,
+        mediaFilesMissing: fileResult.missing,
+        mediaFilesPending: fileResult.failed,
       },
     };
   }

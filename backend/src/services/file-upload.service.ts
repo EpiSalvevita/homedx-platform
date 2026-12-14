@@ -176,42 +176,33 @@ export class FileUploadService implements OnModuleInit {
   }
 
   /**
-   * Deletes stored objects given as "<folder>/<objectName>" (the form kept in
-   * the database). Only folders in allowedFolders are touched and only the
-   * base name of the object is used, so a stored value cannot escape uploads/.
-   * Missing files are tolerated. Returns counts, plus the object names that
-   * could not be deleted (random UUID names, for a manual cleanup).
+   * Deletes one stored object given as "<folder>/<objectName>" (the form kept
+   * in the database). Only folders in allowedFolders are touched and only the
+   * base name is used, so a stored value cannot escape uploads/.
    */
-  async deleteStoredPaths(
-    relativePaths: string[],
+  async unlinkStoredPath(
+    relativePath: string,
     allowedFolders: string[],
-  ): Promise<{ deleted: number; missing: number; failed: number; skipped: number; leftover: string[] }> {
-    const counts = { deleted: 0, missing: 0, failed: 0, skipped: 0, leftover: [] as string[] };
-    // Leftover entries are reduced to safe characters so a stored value can
-    // never inject arbitrary text into logs.
-    const safe = (v: string) => v.replace(/[^A-Za-z0-9._/-]/g, '?').slice(0, 120);
-    for (const rel of relativePaths) {
-      const parts = String(rel).split('/');
-      const folder = parts.length === 2 ? parts[0] : '';
-      const base = parts.length === 2 ? path.basename(parts[1]) : '';
-      if (!allowedFolders.includes(folder) || !base || base === '.' || base === '..') {
-        counts.skipped++;
-        counts.leftover.push(safe(String(rel)));
-        continue;
-      }
-      try {
-        await fs.promises.unlink(path.join(process.cwd(), this.uploadDir, folder, base));
-        counts.deleted++;
-      } catch (error) {
-        if ((error as { code?: string }).code === 'ENOENT') {
-          counts.missing++;
-        } else {
-          counts.failed++;
-          counts.leftover.push(safe(`${folder}/${base}`));
-        }
-      }
+  ): Promise<{ outcome: 'deleted' | 'missing' | 'failed' | 'invalid'; code?: string }> {
+    const parts = String(relativePath).split('/');
+    const folder = parts.length === 2 ? parts[0] : '';
+    const base = parts.length === 2 ? path.basename(parts[1]) : '';
+    if (!allowedFolders.includes(folder) || !base || base === '.' || base === '..' || base !== parts[1]) {
+      return { outcome: 'invalid', code: 'INVALID_PATH' };
     }
-    return counts;
+    try {
+      await fs.promises.unlink(path.join(process.cwd(), this.uploadDir, folder, base));
+      return { outcome: 'deleted' };
+    } catch (error) {
+      const code = (error as { code?: string }).code ?? 'UNKNOWN';
+      if (code === 'ENOENT') return { outcome: 'missing' };
+      return { outcome: 'failed', code: code.replace(/[^A-Z0-9_]/gi, '').slice(0, 32) || 'UNKNOWN' };
+    }
+  }
+
+  /** Reduces a stored object path to safe characters for logs. */
+  static safeObjectPath(value: string): string {
+    return String(value).replace(/[^A-Za-z0-9._/-]/g, '?').slice(0, 120);
   }
 
   /** Removes a previously stored object (used when attaching it failed). */

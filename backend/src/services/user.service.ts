@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { User } from '@prisma/client';
 import { PrismaService } from './prisma.service';
@@ -64,10 +64,16 @@ export class UserService {
     if (data.country !== undefined) updateData.country = data.country;
     if (data.gender !== undefined) updateData.gender = data.gender;
 
-    return this.prisma.user.update({
-      where: { id },
+    // Conditional on the account not being deleted: a request that passed the
+    // guard before an account deletion must not write PII onto the anonymised row.
+    const updated = await this.prisma.user.updateMany({
+      where: { id, deletedAt: null },
       data: updateData,
     });
+    if (updated.count !== 1) {
+      throw new ForbiddenException('User account is not active');
+    }
+    return this.prisma.user.findUniqueOrThrow({ where: { id } });
   }
 
   async remove(id: string): Promise<User> {

@@ -3,6 +3,7 @@ import {
   IsIn,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   MinLength,
   ValidateIf,
@@ -31,6 +32,8 @@ export class RegisterDto extends LangBodyDto {
   lastname: string;
 
   @IsEmail()
+  // Reserved for tombstones of deleted accounts.
+  @Matches(/^(?!.*@deleted\.invalid\s*$)/i, { message: 'email domain is not allowed' })
   email: string;
 
   @IsString()

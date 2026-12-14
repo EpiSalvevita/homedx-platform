@@ -13,6 +13,7 @@ import {
 import { registrationEmailExistsMessage } from '../utils/registration-messages';
 import { isStrongPassword } from '../auth/password-policy';
 import { AuditLogService } from './audit-log.service';
+import { isDeletedEmailDomain } from './account-deletion.service';
 import { EmailService } from './email.service';
 import {
   emailVerificationInvalidMessage,
@@ -184,6 +185,10 @@ export class AuthService {
       lang?: string;
     },
   ) {
+    if (isDeletedEmailDomain(email)) {
+      // Reserved for tombstones of deleted accounts.
+      throw new BadRequestException('email domain is not allowed');
+    }
     const existingUser = await this.prisma.user.findUnique({ where: { email } });
     if (existingUser) {
       throw new BadRequestException(registrationEmailExistsMessage(options?.lang));

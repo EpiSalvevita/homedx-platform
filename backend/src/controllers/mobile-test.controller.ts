@@ -232,7 +232,12 @@ export class MobileTestController {
       // unreferenced personal media stays on disk (it could not be found again,
       // e.g. on account deletion).
       if (typeof previous === 'string' && previous !== `${folder}/${uploadResult.objectName}`) {
-        await this.fileUploadService.deleteStoredPaths([previous], [folder]);
+        const { outcome } = await this.fileUploadService.unlinkStoredPath(previous, [folder]);
+        if (outcome === 'failed' || outcome === 'invalid') {
+          this.logger.warn(
+            `Replaced media file could not be deleted object=${FileUploadService.safeObjectPath(previous)}`,
+          );
+        }
       }
       return { success: true, objectName: uploadResult.objectName };
     } catch (error) {

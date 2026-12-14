@@ -49,10 +49,14 @@ export class MobileNotificationService {
   }
 
   async registerPushToken(userId: string, pushToken: string): Promise<void> {
-    await this.prisma.user.update({
-      where: { id: userId },
+    // Conditional: never store a push token on a deleted (anonymised) account.
+    const updated = await this.prisma.user.updateMany({
+      where: { id: userId, deletedAt: null },
       data: { pushToken },
     });
+    if (updated.count !== 1) {
+      throw new ForbiddenException('User account is not active');
+    }
   }
 
   async notifyUser(
