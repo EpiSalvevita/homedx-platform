@@ -1,0 +1,233 @@
+# homeDX production stack (provider-neutral, any EU host with Docker Compose v2).
+# Usage: see docs/PROD_DEPLOY.md.   cp .env.example .env && chmod 600 .env
+#
+# Networks
+#   edge        nginx <-> backend <-> glitchtip (has outbound internet; needed for SMTP, Stripe, FCM, Daily)
+#   db          backend <-> postgres.            internal: no route to the internet
+#   errors_db   glitchtip <-> its postgres/redis. internal: no route to the internet
+# Only nginx publishes ports (80, 443). Postgres/redis are never published.
+
+name: homedx-prod
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:15
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-homedx}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-homedx}
+    volumes:
+      - homedx_pgdata:/var/lib/postgresql/data
+    networks: [db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy:
+      resources:
+        limits: { cpus: "2.0", memory: 2G }
+    logging: *logging
+
+  backend:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile.prod
+    image: homedx-backend:${HOMEDX_VERSION:-latest}
+    restart: unless-stopped
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      # Migrations run on container start (docker-entrypoint.sh: prisma migrate deploy).
+      DATABASE_URL: postgresql://${POSTGRES_USER:-homedx}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-homedx}?schema=public
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      CORS_ORIGINS: https://${APP_DOMAIN:?set APP_DOMAIN in .env}
+      FRONTEND_URL: https://${APP_DOMAIN}
+      APP_URL: https://${APP_DOMAIN}
+      TRUST_PROXY_HOPS: "1"
+      HOMEDX_SEED_DOCTORS: "false"
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      DAILY_API_KEY: ${DAILY_API_KEY:-}
+      DAILY_DOMAIN: ${DAILY_DOMAIN:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      PAYPAL_CLIENT_ID: ${PAYPAL_CLIENT_ID:-}
+      PAYPAL_CLIENT_SECRET: ${PAYPAL_CLIENT_SECRET:-}
+      PAYPAL_WEBHOOK_ID: ${PAYPAL_WEBHOOK_ID:-}
+      PAYPAL_MODE: ${PAYPAL_MODE:-live}
+      FIREBASE_SERVICE_ACCOUNT_JSON: ${FIREBASE_SERVICE_ACCOUNT_JSON:-}
+      QUESTIONNAIRE_REVIEWER_USER_IDS: ${QUESTIONNAIRE_REVIEWER_USER_IDS:-}
+      SENTRY_DSN: ${BACKEND_SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: production
+      SENTRY_RELEASE: ${HOMEDX_VERSION:-}
+      SENTRY_TRACES_SAMPLE_RATE: "0"
+    volumes:
+      # Uploaded test media / ID photos / certificates (PHI). Back up and encrypt at rest.
+      - homedx_uploads:/app/uploads
+    networks: [edge, db]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/health/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits: { cpus: "2.0", memory: 1G }
+    logging: *logging
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN in .env}
+      ERRORS_DOMAIN: ${ERRORS_DOMAIN:?set ERRORS_DOMAIN in .env}
+      TLS_CERT_FILE: ${TLS_CERT_FILE:-fullchain.pem}
+      TLS_KEY_FILE: ${TLS_KEY_FILE:-privkey.pem}
+      # Only these variables are substituted into the nginx templates.
+      NGINX_ENVSUBST_FILTER: "^(APP_DOMAIN|ERRORS_DOMAIN|TLS_CERT_FILE|TLS_KEY_FILE)$$"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/templates:/etc/nginx/templates:ro
+      - ./nginx/snippets:/etc/nginx/snippets:ro
+      - ${TLS_DIR:-./certs}:/etc/nginx/tls:ro
+      - ${WEB_ROOT:-./web}:/usr/share/nginx/html:ro
+      - ${ACME_WEBROOT:-./acme}:/var/www/acme:ro
+    networks: [edge]
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 256M }
+    logging: *logging
+
+  # ---- GlitchTip: self-hosted, Sentry-compatible error tracking ----
+  glitchtip-db:
+    image: postgres:15
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: glitchtip
+      POSTGRES_PASSWORD: ${GLITCHTIP_DB_PASSWORD:?set GLITCHTIP_DB_PASSWORD in .env}
+      POSTGRES_DB: glitchtip
+    volumes:
+      - glitchtip_pgdata:/var/lib/postgresql/data
+    networks: [errors_db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U glitchtip -d glitchtip"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+    logging: *logging
+
+  glitchtip-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    networks: [errors_db]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 192M }
+    logging: *logging
+
+  glitchtip-migrate:
+    image: glitchtip/glitchtip:${GLITCHTIP_VERSION:-v5}
+    restart: "no"
+    command: ./manage.py migrate
+    depends_on:
+      glitchtip-db: { condition: service_healthy }
+      glitchtip-redis: { condition: service_healthy }
+    environment: &glitchtip_env
+      DATABASE_URL: postgresql://glitchtip:${GLITCHTIP_DB_PASSWORD}@glitchtip-db:5432/glitchtip
+      REDIS_URL: redis://glitchtip-redis:6379/0
+      VALKEY_URL: redis://glitchtip-redis:6379/0
+      SECRET_KEY: ${GLITCHTIP_SECRET_KEY:?set GLITCHTIP_SECRET_KEY in .env}
+      GLITCHTIP_DOMAIN: https://${ERRORS_DOMAIN}
+      PORT: "8000"
+      DEFAULT_FROM_EMAIL: ${GLITCHTIP_FROM_EMAIL:-glitchtip@localhost}
+      EMAIL_URL: ${GLITCHTIP_EMAIL_URL:-consolemail://}
+      ENABLE_USER_REGISTRATION: ${GLITCHTIP_ENABLE_REGISTRATION:-false}
+      ENABLE_ORGANIZATION_CREATION: "false"
+      GLITCHTIP_MAX_EVENT_LIFE_DAYS: ${GLITCHTIP_RETENTION_DAYS:-30}
+    networks: [errors_db]
+    logging: *logging
+
+  glitchtip-web:
+    image: glitchtip/glitchtip:${GLITCHTIP_VERSION:-v5}
+    restart: unless-stopped
+    depends_on:
+      glitchtip-migrate: { condition: service_completed_successfully }
+    environment: *glitchtip_env
+    volumes:
+      - glitchtip_uploads:/code/uploads
+    networks: [edge, errors_db]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/_health/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+    logging: *logging
+
+  glitchtip-worker:
+    image: glitchtip/glitchtip:${GLITCHTIP_VERSION:-v5}
+    restart: unless-stopped
+    command: ./bin/run-celery-with-beat.sh
+    depends_on:
+      glitchtip-migrate: { condition: service_completed_successfully }
+    environment: *glitchtip_env
+    volumes:
+      - glitchtip_uploads:/code/uploads
+    networks: [edge, errors_db]
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+    logging: *logging
+
+networks:
+  edge: {}
+  db:
+    internal: true
+  errors_db:
+    internal: true
+
+volumes:
+  homedx_pgdata:
+  homedx_uploads:
+  glitchtip_pgdata:
+  glitchtip_uploads:

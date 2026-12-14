@@ -76,6 +76,7 @@ dependencies:
   flutter_stripe: ^11.1.0  # Stripe SDK for secure credit card payments (PCI compliant)
   webview_flutter: ^4.9.0  # For PayPal Checkout
   url_launcher: ^6.3.1
+  sentry_flutter: ^8.14.2
 
 dev_dependencies:
   flutter_test:

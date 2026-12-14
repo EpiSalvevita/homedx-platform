@@ -5,6 +5,7 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'config/sentry_init.dart';
 import 'config/stripe_init.dart';
 import 'config/push_init.dart';
 import 'config/app_theme.dart';
@@ -30,6 +31,11 @@ Future<void> main() async {
 
   await dotenv.load(fileName: '.env');
 
+  // Error tracking is active only when SENTRY_DSN is set in .env (PHI-scrubbed).
+  await runWithErrorTracking(_bootstrap);
+}
+
+Future<void> _bootstrap() async {
   if (!kIsWeb) {
     await initStripe();
   }

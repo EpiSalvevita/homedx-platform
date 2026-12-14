@@ -1,0 +1,150 @@
+# Rendered by the nginx image entrypoint (envsubst limited to the variables listed in
+# NGINX_ENVSUBST_FILTER). This file lives in the http{} context.
+
+server_tokens off;
+
+# No query strings in access logs (they can carry tokens/identifiers).
+log_format homedx '$remote_addr [$time_local] "$request_method $uri" $status $body_bytes_sent "$http_user_agent"';
+# access_log is set per server block below: a server-level access_log replaces the image's default
+# http-level one, which uses the "main" format and would log query strings.
+
+# ---- rate limiting (per client IP) ----
+limit_req_zone $binary_remote_addr zone=api:10m rate=10r/s;
+limit_req_zone $binary_remote_addr zone=auth:10m rate=5r/m;
+limit_req_zone $binary_remote_addr zone=ingest:10m rate=20r/s;
+limit_conn_zone $binary_remote_addr zone=perip:10m;
+limit_req_status 429;
+limit_conn_status 429;
+
+# ---- HTTP: ACME challenges + redirect ----
+server {
+    listen 80 default_server;
+    server_name _;
+    access_log /var/log/nginx/access.log homedx;
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/acme;
+    }
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+# ---- App + API (same origin) ----
+server {
+    listen 443 ssl;
+    http2 on;
+    access_log /var/log/nginx/access.log homedx;
+    server_name ${APP_DOMAIN};
+
+    ssl_certificate     /etc/nginx/tls/${TLS_CERT_FILE};
+    ssl_certificate_key /etc/nginx/tls/${TLS_KEY_FILE};
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    include /etc/nginx/snippets/security-headers.conf;
+
+    root /usr/share/nginx/html;
+    index index.html;
+    client_max_body_size 1m;
+    limit_conn perip 40;
+
+    # Login / registration / password flows: strict rate limit.
+    location ~ ^/gg-homedx-json/gg-api/v1/(login|register-account|request-password-reset|reset-password|verify-email|resend-verification-email)$ {
+        limit_req zone=auth burst=5 nodelay;
+        include /etc/nginx/snippets/security-headers.conf;
+        include /etc/nginx/snippets/proxy-common.conf;
+        proxy_pass http://backend:4000;
+    }
+
+    # Media uploads (backend limits: images 10 MB, video 100 MB). Headroom for multipart overhead.
+    location ~ ^/gg-homedx-json/gg-api/v1/(add-rapid-test-photo|add-rapid-test-video|add-identification-photo)$ {
+        limit_req zone=api burst=10 nodelay;
+        client_max_body_size 120m;
+        client_body_timeout 300s;
+        proxy_request_buffering off;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+        include /etc/nginx/snippets/security-headers.conf;
+        include /etc/nginx/snippets/proxy-common.conf;
+        proxy_pass http://backend:4000;
+    }
+
+    # Everything else on the API (incl. Stripe/PayPal webhooks).
+    location /gg-homedx-json/ {
+        limit_req zone=api burst=40 nodelay;
+        proxy_read_timeout 120s;
+        include /etc/nginx/snippets/security-headers.conf;
+        include /etc/nginx/snippets/proxy-common.conf;
+        proxy_pass http://backend:4000;
+    }
+
+    # Infrastructure probes (GET, no data returned).
+    location = /health {
+        limit_req zone=api burst=5 nodelay;
+        include /etc/nginx/snippets/security-headers.conf;
+        include /etc/nginx/snippets/proxy-common.conf;
+        proxy_pass http://backend:4000;
+    }
+    location = /health/ready {
+        limit_req zone=api burst=5 nodelay;
+        include /etc/nginx/snippets/security-headers.conf;
+        include /etc/nginx/snippets/proxy-common.conf;
+        proxy_pass http://backend:4000;
+    }
+
+    # Flutter web. index and the service worker must never be stale.
+    location ~ ^/(index\.html|flutter_service_worker\.js|flutter_bootstrap\.js|version\.json)$ {
+        expires -1;
+        include /etc/nginx/snippets/security-headers.conf;
+        # Report-only until verified against the deployed build (CanvasKit/fonts CDN origins);
+        # then switch to Content-Security-Policy. See docs/PROD_DEPLOY.md.
+        add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com https://www.gstatic.com; img-src 'self' data: blob: https://www.gstatic.com; connect-src 'self' https://${ERRORS_DOMAIN} https://www.gstatic.com https://fonts.gstatic.com https://fonts.googleapis.com; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+        try_files $uri =404;
+    }
+    location / {
+        expires 1h;
+        include /etc/nginx/snippets/security-headers.conf;
+        try_files $uri $uri/ /index.html;
+    }
+
+    gzip on;
+    gzip_types text/plain text/css application/javascript application/json application/wasm image/svg+xml;
+}
+
+# ---- Error tracking (GlitchTip) ----
+server {
+    listen 443 ssl;
+    http2 on;
+    access_log /var/log/nginx/access.log homedx;
+    server_name ${ERRORS_DOMAIN};
+
+    ssl_certificate     /etc/nginx/tls/${TLS_CERT_FILE};
+    ssl_certificate_key /etc/nginx/tls/${TLS_KEY_FILE};
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    include /etc/nginx/snippets/security-headers.conf;
+    client_max_body_size 20m;
+    limit_conn perip 40;
+
+    # SDK ingest endpoints (mobile apps send here from the public internet).
+    location ~ ^/api/\d+/(envelope|store)/$ {
+        limit_req zone=ingest burst=60 nodelay;
+        include /etc/nginx/snippets/security-headers.conf;
+        include /etc/nginx/snippets/proxy-common.conf;
+        proxy_pass http://glitchtip-web:8000;
+    }
+    location / {
+        limit_req zone=api burst=40 nodelay;
+        include /etc/nginx/snippets/security-headers.conf;
+        include /etc/nginx/snippets/proxy-common.conf;
+        proxy_pass http://glitchtip-web:8000;
+    }
+}

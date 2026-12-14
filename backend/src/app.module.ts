@@ -12,6 +12,7 @@ import { CertificatesModule } from './modules/certificates/certificates.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { QuestionnairesModule } from './modules/questionnaires/questionnaires.module';
 import { LegalModule } from './modules/legal/legal.module';
+import { HealthController } from './controllers/health.controller';
 
 const isTestEnv = process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID !== undefined;
 
@@ -35,6 +36,7 @@ const isTestEnv = process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID 
     QuestionnairesModule,
     LegalModule,
   ],
+  controllers: [HealthController],
   providers: [
     {
       provide: APP_GUARD,

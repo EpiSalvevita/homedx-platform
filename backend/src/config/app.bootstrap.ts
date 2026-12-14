@@ -5,6 +5,15 @@ import { MobileExceptionFilter } from '../filters/mobile-exception.filter';
 import { getCorsOrigins } from './env.config';
 
 export function configureApp(app: INestApplication): void {
+  // Behind a reverse proxy (deploy/prod): trust N proxy hops so req.ip (rate limiting) is the client IP.
+  const trustProxy = process.env.TRUST_PROXY_HOPS?.trim();
+  if (trustProxy) {
+    const hops = Number.parseInt(trustProxy, 10);
+    (app.getHttpAdapter().getInstance() as { set: (k: string, v: unknown) => void }).set(
+      'trust proxy',
+      Number.isFinite(hops) ? hops : false,
+    );
+  }
   app.use(helmet());
   app.use(cookieParser());
   app.useGlobalFilters(new MobileExceptionFilter());

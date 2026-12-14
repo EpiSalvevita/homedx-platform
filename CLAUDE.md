@@ -8,10 +8,11 @@ homeDX is a **software accessory** to the Cube rapid-test reader. The phone conn
 
 ## Layout
 
-- `backend/` — NestJS 11 + Prisma + PostgreSQL, port 4000. REST API under `/gg-homedx-json/gg-api/v1`, **every endpoint is POST**. Controllers: `src/controllers/mobile-*.controller.ts`. Feature modules: `src/modules/`. Schema: `prisma/schema.prisma`.
+- `backend/` — NestJS 11 + Prisma + PostgreSQL, port 4000. REST API under `/gg-homedx-json/gg-api/v1`, **every endpoint is POST** (the only exception is infrastructure: `GET /health` and `GET /health/ready`, outside the prefix, public, no data, for container/uptime probes; `src/controllers/health.controller.ts`). Controllers: `src/controllers/mobile-*.controller.ts`. Feature modules: `src/modules/`. Schema: `prisma/schema.prisma`.
 - `frontend/mobile/hdx_mobile/` — Flutter app (Android, iOS, web). Provider, **GoRouter only** (no `Navigator.push`). HTTP goes through `lib/core/api_service.dart`. Cube integration: `lib/features/cube/`.
 - `docs/IOS_SETUP.md` — Mac setup for the iOS build (Cube SDK is local and gitignored, in `frontend/mobile/hdx_mobile/ios/CubeSDK/`).
 - `deploy/nas/` — LAN preview deploy (Docker, nginx). See `docs/NAS_DEPLOY.md`.
+- `deploy/prod/` — production stack (nginx TLS, backend, Postgres, GlitchTip, backup scripts). See `docs/PROD_DEPLOY.md` and `docs/RUNBOOK.md`. Error tracking (`backend/src/observability/`, `lib/config/sentry_*.dart`) must never receive PHI; do not weaken the scrubbers.
 - `docs/` — setup and component docs. `docs/regulatory/` — MDR/IVDR material.
 - `work/` — non-code project work (strategy, roadmap, brand). See the work rules below.
 - `vendor/` — Cube reference material (gitignored). `flutter/` — local Flutter SDK checkout, **do not edit**.
