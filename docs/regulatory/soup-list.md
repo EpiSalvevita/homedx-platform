@@ -1,7 +1,7 @@
 # SOUP List (Software of Unknown Provenance)
 
 **Date generated:** 2026-07-02  
-**Updated:** 2026-10-07 (`proxy-addr` 2.0.8 override); 2026-11-17 (iOS CubeReader SDK); 2026-12-14 (nodemailer 10.6.7); 2026-11-19 (Nest 11.2.11, `@nestjs/jwt` 11.0.2, resolved transitive runtime upgrades incl. express, multer, jsonwebtoken/jws/jwa)  
+**Updated:** 2026-10-07 (`proxy-addr` 2.0.8 override); 2026-11-17 (iOS CubeReader SDK); 2026-11-19 (Nest 11.2.11, `@nestjs/jwt` 11.0.2, resolved transitive runtime upgrades incl. express, multer, jsonwebtoken/jws/jwa); 2026-12-14 (nodemailer 10.6.7, `npm audit fix` transitive runtime upgrades)  
 **Scope:** direct dependencies of `backend/` and `frontend/mobile/hdx_mobile/`.
 
 > Per IEC 62304, SOUP items are third-party components not developed for
@@ -38,6 +38,11 @@
 | Transitive `file-type` | 21.3.4 | Used by `@nestjs/common` file validation; DoS fix |
 | Transitive `jsonwebtoken` | 9.0.3 (was 9.0.2) | JWT sign/verify (auth) |
 | Transitive `jws` / `jwa` | 4.0.1 / 2.0.1 (were 3.2.2 / 1.4.2) | JWT signature primitives (auth). jws 3 to 4 only changes the `jwa` major and rejects empty HMAC secrets (GHSA-869p-cjfg-cm3x); `getJwtSecret()` already throws on an empty secret. Guard pins `algorithms: ['HS256']`; negative-path e2e in `backend/test/jwt-auth-negative.e2e-spec.ts` |
+| Transitive `validator` | 13.15.35 (was 13.15.15) | Used by `class-validator`: DTO validation incl. Cube submission (2026-12-14, `npm audit fix`) |
+| Transitive `axios` | 1.22.0 (was 1.13.2) | PayPal SDK path via `@apimatic/axios-client-adapter`; `proxy-from-env` dropped, `https-proxy-agent` 5.0.1 / `agent-base` 6.0.2 now nested under axios; `follow-redirects` 1.16.3 (was 1.15.11), `form-data` 4.0.7 (was 4.0.5) |
+| Transitive `websocket-driver` / `websocket-extensions` | 0.8.3 / 0.3.0 (were 0.7.5 / 0.1.4) | Via `firebase-admin` (push notifications); critical advisory fix |
+| Transitive `fast-xml-parser` | 5.12.1 (was 5.9.3) | Via Google/AWS SDK chain; new dependency majors: `@nodable/entities` 3.1.0 (was 2.2.0), `is-unsafe` 2.0.3 (was 1.0.1), `xml-naming` 0.3.1 (was 0.1.0); patch/minor: `fast-xml-builder` 1.3.2, `strnum` 2.5.1, `path-expression-matcher` 1.6.2 |
+| Transitive `@grpc/grpc-js` / `protobufjs` / `@google-cloud/storage` / `@fastify/busboy` | 1.14.7 / 7.6.6 / 7.22.0 / 3.2.7 (were 1.14.4 / 7.6.4 / 7.21.0 / 3.2.0) | Firebase/Google Cloud client chain and multipart parsing (patch/minor, `npm audit fix`) |
 | `class-validator`, `class-transformer` | ^0.14.2 / ^0.5.1 | Input validation (incl. Cube/RapidTest DTOs) |
 | `cookie-parser` | ^1.4.7 | Auth cookie handling |
 | `reflect-metadata`, `rxjs`, `tslib` | — | Framework runtime deps |
