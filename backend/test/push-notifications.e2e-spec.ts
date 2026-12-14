@@ -14,7 +14,9 @@ jest.mock('firebase-admin', () => ({
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/services/prisma.service';
 import { MobileNotificationService } from '../src/services/mobile-notification.service';
-import { PUSH_BODY_DEFAULT } from '../src/services/push.service';
+import { PUSH_BODY_DEFAULT, PUSH_BODY_MAX_LENGTH } from '../src/services/push.service';
+import { AuthService } from '../src/services/auth.service';
+import { createHash } from 'crypto';
 import { CubeService } from '../src/services/cube.service';
 import { NotificationService } from '../src/services/notification.service';
 import { bootstrapTestApp } from './test-app';
@@ -193,7 +195,7 @@ describe('Push notifications (e2e, firebase-admin mocked)', () => {
   });
 
   it('drops unknown routes and malformed ids', async () => {
-await prisma.user.update({ where: { id: userA }, data: { pushToken: 'fcm-token-v' } });
+    await prisma.user.update({ where: { id: userA }, data: { pushToken: 'fcm-token-v' } });
     await notifier.notifyUser(userA, {
       type: 'PAYMENT_SUCCESS',
       title: 't',
@@ -223,7 +225,7 @@ await prisma.user.update({ where: { id: userA }, data: { pushToken: 'fcm-token-v
   });
 
   it('certificate-ready path pushes route certificate with the id, after the in-app record', async () => {
-await prisma.user.update({ where: { id: userA }, data: { pushToken: 'fcm-token-c' } });
+    await prisma.user.update({ where: { id: userA }, data: { pushToken: 'fcm-token-c' } });
     const notificationService = moduleFixture.get(NotificationService);
     const createSpy = jest.spyOn(notificationService, 'create');
     const cube = new CubeService(
@@ -245,5 +247,45 @@ await prisma.user.update({ where: { id: userA }, data: { pushToken: 'fcm-token-c
       sendMock.mock.invocationCallOrder[0],
     );
     createSpy.mockRestore();
+  });
+
+  it('PUSH_NOTIFICATION_BODY overrides the body; over-long values fall back to the default', async () => {
+    await prisma.user.update({ where: { id: userA }, data: { pushToken: 'fcm-token-o' } });
+    try {
+      process.env.PUSH_NOTIFICATION_BODY = 'Custom neutral text';
+      await notifier.notifyUser(userA, { type: 'PAYMENT_SUCCESS', title: 't', message: 'm' });
+      expect(sendMock.mock.calls[0][0].notification.body).toBe('Custom neutral text');
+
+      process.env.PUSH_NOTIFICATION_BODY = 'x'.repeat(PUSH_BODY_MAX_LENGTH + 1);
+      await notifier.notifyUser(userA, { type: 'PAYMENT_SUCCESS', title: 't', message: 'm' });
+      expect(sendMock.mock.calls[1][0].notification.body).toBe(PUSH_BODY_DEFAULT);
+    } finally {
+      delete process.env.PUSH_NOTIFICATION_BODY;
+    }
+  });
+
+  it('logout (unset-authentication) clears the push token', async () => {
+    await prisma.user.update({ where: { id: userA }, data: { pushToken: 'fcm-token-l' } });
+    await request(app.getHttpServer())
+      .post(`${API}/unset-authentication`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({})
+      .expect(201);
+    expect(await token(userA)).toBeNull();
+  });
+
+  it('password reset clears the push token', async () => {
+    const authService = moduleFixture.get(AuthService);
+    const rawToken = 'push-e2e-reset-token';
+    await prisma.user.update({
+      where: { id: userB },
+      data: {
+        pushToken: 'fcm-token-p',
+        passwordResetTokenHash: createHash('sha256').update(rawToken).digest('hex'),
+        passwordResetExpiresAt: new Date(Date.now() + 3600_000),
+      },
+    });
+    await authService.resetPassword(rawToken, 'NewPassw0rd!x');
+    expect(await token(userB)).toBeNull();
   });
 });

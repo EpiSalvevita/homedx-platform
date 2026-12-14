@@ -10,6 +10,7 @@ class FakeGateway implements PushGateway {
   String? token = 'tok-1';
   PushMessage? initial;
   bool deleted = false;
+  bool failInitial = false;
   int deleteCount = 0;
   Completer<void>? holdToken;
   Completer<void>? holdInitial;
@@ -40,6 +41,7 @@ class FakeGateway implements PushGateway {
   @override
   Future<PushMessage?> getInitialMessage() async {
     await holdInitial?.future;
+    if (failInitial) throw Exception('no launch message');
     return initial;
   }
 }
@@ -279,11 +281,70 @@ void main() {
       expect(api.registered.where((t) => t == 'tok-9'), hasLength(1));
     });
 
+    test('stale in-flight start is not reused after stop + re-login', () async {
+      gateway.holdToken = Completer<void>();
+      final first = controller.start(); // user 1, blocked in getToken
+      await pump();
+      await pump();
+      final stopping = controller.stop(); // timed-out logout, not awaited
+      final second = controller.start(); // user 2 logs in
+      gateway.holdToken!.complete();
+      await Future.wait([first, second, stopping]);
+
+      expect(gateway.deleteCount, 0);
+      expect(api.registered, isNotEmpty);
+      expect(controller.currentToken, 'tok-1');
+      gateway.refresh.add('tok-2');
+      await pump();
+      expect(api.registered.last, 'tok-2');
+    });
+
+    test('a failing getInitialMessage does not skip registration', () async {
+      gateway.failInitial = true;
+      await controller.start();
+      expect(api.registered, ['tok-1']);
+    });
+
     test('taps refresh the unread badge', () async {
       await controller.start();
       gateway.opened.add(const PushMessage(data: {'route': 'notifications'}));
       await pump();
       expect(opened, 1);
+    });
+  });
+
+  group('PushController busy flows', () {
+    test('tap during an active measurement shows the notice instead of navigating', () async {
+      final gateway = FakeGateway();
+      final navigated = <String>[];
+      final notices = <PushMessage>[];
+      var busy = true;
+      final controller = PushController(
+        gateway: gateway,
+        api: FakeApi(),
+        onForeground: notices.add,
+        navigate: navigated.add,
+        isBusy: () => busy,
+      );
+      await controller.start();
+      gateway.opened.add(const PushMessage(data: {'route': 'certificate', 'id': 'c1'}));
+      await Future<void>.delayed(Duration.zero);
+      expect(navigated, isEmpty);
+      expect(notices, hasLength(1));
+
+      busy = false;
+      gateway.opened.add(const PushMessage(data: {'route': 'certificate', 'id': 'c1'}));
+      await Future<void>.delayed(Duration.zero);
+      expect(navigated, ['/certificates/c1']);
+    });
+
+    test('uninterruptible locations', () {
+      expect(PushRoute.isUninterruptible('/tests/crp/bluetooth-check'), isTrue);
+      expect(PushRoute.isUninterruptible('/tests/crp/submission'), isTrue);
+      expect(PushRoute.isUninterruptible('/appointments/a1/call'), isTrue);
+      expect(PushRoute.isUninterruptible('/doctor/appointments/a1/call'), isTrue);
+      expect(PushRoute.isUninterruptible('/home'), isFalse);
+      expect(PushRoute.isUninterruptible('/notifications'), isFalse);
     });
   });
 }

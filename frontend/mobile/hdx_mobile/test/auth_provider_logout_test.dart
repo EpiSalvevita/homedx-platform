@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hdx_mobile/providers/auth_provider.dart';
@@ -66,14 +68,29 @@ void main() {
     });
   });
 
-  test('re-entrant logout (e.g. 401 during unregister) runs the hook once', () async {
+  test('re-entrant logout (401 during unregister) does not deadlock or re-run the hook', () async {
     var calls = 0;
     auth.beforeLogout = () async {
       calls++;
-      await auth.logout(); // what apiService.onUnauthorized would trigger
+      auth.logout(); // what apiService.onUnauthorized does: not awaited
     };
     await auth.logout();
     expect(calls, 1);
+    expect(events, ['service.logout']);
+  });
+
+  test('a second logout() awaits the first and the service logs out once', () async {
+    final gate = Completer<void>();
+    auth.beforeLogout = () => gate.future;
+    var firstDone = false;
+    var secondDone = false;
+    final first = auth.logout().then((_) => firstDone = true);
+    final second = auth.logout().then((_) => secondDone = true);
+    await Future<void>.delayed(Duration.zero);
+    expect(secondDone, isFalse);
+    gate.complete();
+    await Future.wait([first, second]);
+    expect(firstDone && secondDone, isTrue);
     expect(events, ['service.logout']);
   });
 }

@@ -27,6 +27,7 @@ export const PUSH_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
  * PUSH_NOTIFICATION_BODY if the PRRC prefers other wording.
  */
 export const PUSH_BODY_DEFAULT = 'Neue Benachrichtigung / New notification';
+export const PUSH_BODY_MAX_LENGTH = 120;
 export const PUSH_ANDROID_CHANNEL_ID = 'homedx_default';
 
 const INVALID_TOKEN_CODES = new Set([
@@ -71,7 +72,7 @@ export class PushService {
       if (id) data.id = id;
       await admin.messaging().send({
         token,
-        notification: { body: process.env.PUSH_NOTIFICATION_BODY?.trim() || PUSH_BODY_DEFAULT },
+        notification: { body: this.resolveBody() },
         data,
         android: { notification: { channelId: PUSH_ANDROID_CHANNEL_ID } },
       });
@@ -87,6 +88,21 @@ export class PushService {
       }
       return false;
     }
+  }
+
+  /**
+   * PRRC-controlled configuration: PUSH_NOTIFICATION_BODY replaces the default
+   * text. It is capped so a misconfiguration cannot turn the push into a
+   * content channel; longer values are ignored.
+   */
+  private resolveBody(): string {
+    const configured = process.env.PUSH_NOTIFICATION_BODY?.trim();
+    if (!configured) return PUSH_BODY_DEFAULT;
+    if (configured.length > PUSH_BODY_MAX_LENGTH) {
+      this.logger.warn(`PUSH_NOTIFICATION_BODY exceeds ${PUSH_BODY_MAX_LENGTH} chars, using default`);
+      return PUSH_BODY_DEFAULT;
+    }
+    return configured;
   }
 
   private async invalidateToken(userId: string, token: string): Promise<void> {

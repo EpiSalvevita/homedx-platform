@@ -52,6 +52,11 @@ class PushController {
   /// Called with a whitelisted GoRouter location after a notification tap.
   final void Function(String location) navigate;
 
+  /// True while an uninterruptible flow (Cube measurement, submission, video
+  /// call) is on screen. A tap then shows the in-app notice via [onForeground]
+  /// instead of navigating away.
+  final bool Function() isBusy;
+
   /// Called when a tap opened the app, so the unread badge can refresh.
   final void Function()? onOpened;
 
@@ -63,6 +68,7 @@ class PushController {
     required this.onForeground,
     required this.navigate,
     this.onOpened,
+    this.isBusy = _never,
     this.isDoctor = _never,
   });
 
@@ -73,6 +79,7 @@ class PushController {
   bool _started = false;
   int _epoch = 0;
   Future<void>? _starting;
+  int _startingEpoch = -1;
 
   bool get isStarted => _started;
   String? get currentToken => _token;
@@ -82,14 +89,17 @@ class PushController {
   /// Call after login / session restore.
   Future<void> start() {
     if (_started) return Future.value();
+    // Only share an in-flight run that belongs to the current epoch; a run
+    // cancelled by stop() must not stand in for the new session's start.
     final running = _starting;
-    if (running != null) return running;
+    if (running != null && _startingEpoch == _epoch) return running;
     final epoch = ++_epoch;
     late final Future<void> run;
     run = _start(epoch).whenComplete(() {
       if (identical(_starting, run)) _starting = null;
     });
     _starting = run;
+    _startingEpoch = epoch;
     return run;
   }
 
@@ -103,7 +113,12 @@ class PushController {
 
       // Read the launch message before the permission prompt so a cold-start
       // tap is not delayed by it.
-      final initial = await gateway.getInitialMessage();
+      PushMessage? initial;
+      try {
+        initial = await gateway.getInitialMessage();
+      } catch (_) {
+        // A failing launch-message lookup must not skip permission/registration.
+      }
       if (_stale(epoch)) return;
       if (initial != null) _handleTap(initial);
 
@@ -126,6 +141,7 @@ class PushController {
     if (!_started && _starting == null) return;
     _started = false;
     final epoch = ++_epoch;
+    final inFlight = _starting; // captured before any await
 
     final subs = List<StreamSubscription<dynamic>>.of(_subs);
     _subs.clear();
@@ -133,7 +149,6 @@ class PushController {
       await sub.cancel();
     }
 
-    final inFlight = _starting;
     if (inFlight != null) {
       try {
         await inFlight;
@@ -172,6 +187,11 @@ class PushController {
   void _handleTap(PushMessage message) {
     onOpened?.call();
     final location = PushRoute.parse(message.data, isDoctor: isDoctor());
-    if (location != null) navigate(location);
+    if (location == null) return;
+    if (isBusy()) {
+      onForeground(message);
+      return;
+    }
+    navigate(location);
   }
 }

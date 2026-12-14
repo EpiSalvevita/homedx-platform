@@ -8,6 +8,14 @@ class PushRoute {
 
   static final RegExp _idPattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 
+  /// Locations where a notification tap must not navigate away: an active Cube
+  /// measurement/submission or a video call.
+  static bool isUninterruptible(String location) {
+    return location.startsWith('/tests/') ||
+        location.startsWith('/bluetooth/scan') ||
+        location.endsWith('/call');
+  }
+
   /// Returns a GoRouter location, or null when the payload is not whitelisted.
   static String? parse(Map<String, dynamic> data, {bool isDoctor = false}) {
     final route = data['route'];

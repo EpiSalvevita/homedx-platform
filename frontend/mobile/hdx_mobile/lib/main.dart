@@ -121,6 +121,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       api: widget.notificationService,
       isDoctor: () => widget.authProvider.isDoctor,
       navigate: _router.go,
+      isBusy: () => PushRoute.isUninterruptible(
+        _router.routeInformationProvider.value.uri.path,
+      ),
       onForeground: _showForegroundNotice,
       onOpened: widget.notificationProvider.refresh,
     );
