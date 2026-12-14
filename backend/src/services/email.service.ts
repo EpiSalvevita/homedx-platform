@@ -29,6 +29,10 @@ export class EmailService implements OnModuleInit {
           host: smtp.host,
           port: smtp.port,
           secure: smtp.secure,
+          // Bounded waits so a hanging SMTP server cannot pile up requests.
+          connectionTimeout: 10_000,
+          greetingTimeout: 10_000,
+          socketTimeout: 20_000,
           auth: {
             user: smtp.user,
             pass: smtp.pass,
@@ -149,11 +153,13 @@ export class EmailService implements OnModuleInit {
       // log only the error code/class.
       const code =
         (error as { code?: string })?.code ?? (error instanceof Error ? error.name : 'unknown');
-      if (isProductionEnv()) {
-        this.logger.error(`Failed to send transactional email (${params.devLogLabel}): ${code}`);
-      } else {
+      const nodeEnv = process.env.NODE_ENV;
+      if (nodeEnv === 'development' || nodeEnv === 'test') {
         const message = error instanceof Error ? error.message : String(error);
         this.logger.error(`Failed to send "${params.subject}" (${code}): ${message}`);
+      } else {
+        // Production, staging or unset NODE_ENV: code/class only.
+        this.logger.error(`Failed to send transactional email (${params.devLogLabel}): ${code}`);
       }
       return false;
     }

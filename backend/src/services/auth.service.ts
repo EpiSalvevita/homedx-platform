@@ -323,33 +323,39 @@ export class AuthService {
     }
 
     const tokenHash = this.hashSecretToken(token);
-    const user = await this.prisma.user.findFirst({
+    const hashedPassword = await bcrypt.hash(newPassword, 12);
+    // Needed to revoke the refresh token families after the reset.
+    const target = await this.prisma.user.findFirst({
+      where: { passwordResetTokenHash: tokenHash, passwordResetExpiresAt: { gt: new Date() } },
+      select: { id: true },
+    });
+    if (!target) {
+      throw new BadRequestException(passwordResetInvalidMessage(lang));
+    }
+    // Consume the token in one conditional statement: with concurrent
+    // requests only one can match the hash, so a link works exactly once.
+    const consumed = await this.prisma.user.updateMany({
       where: {
+        id: target.id,
         passwordResetTokenHash: tokenHash,
         passwordResetExpiresAt: { gt: new Date() },
       },
-    });
-
-    if (!user) {
-      throw new BadRequestException(passwordResetInvalidMessage(lang));
-    }
-
-    const hashedPassword = await bcrypt.hash(newPassword, 12);
-    await this.prisma.user.update({
-      where: { id: user.id },
       data: {
         password: hashedPassword,
         passwordResetTokenHash: null,
         passwordResetExpiresAt: null,
-        tokenVersion: user.tokenVersion + 1,
+        tokenVersion: { increment: 1 },
         // The reset link arrived in this mailbox, so ownership is proven.
         emailVerified: true,
         emailVerificationTokenHash: null,
         emailVerificationExpiresAt: null,
       },
     });
+    if (consumed.count !== 1) {
+      throw new BadRequestException(passwordResetInvalidMessage(lang));
+    }
     // tokenVersion (above) kills access tokens; this kills every refresh token family.
-    await this.sessionService.revokeAllForUser(user.id);
+    await this.sessionService.revokeAllForUser(target.id);
 
     return { message: passwordResetSuccessMessage(lang) };
   }
@@ -416,15 +422,16 @@ export class AuthService {
       });
     }
 
-    const sent = await this.emailService.sendVerificationEmail({
-      to: user.email,
-      firstName: user.firstName,
-      token: rawToken,
-      lang: options?.lang,
-    });
-    if (!sent && isProductionEnv()) {
-      this.logger.error(`Verification email was not delivered for userId=${user.id}`);
-    }
+    this.sendInBackground(
+      this.emailService.sendVerificationEmail({
+        to: user.email,
+        firstName: user.firstName,
+        token: rawToken,
+        lang: options?.lang,
+      }),
+      'Verification',
+      user.id,
+    );
 
     const { password: _, ...result } = user;
 
@@ -441,25 +448,22 @@ export class AuthService {
 
   async verifyEmail(token: string, lang?: string): Promise<{ message: string }> {
     const tokenHash = this.hashSecretToken(token);
-    const user = await this.prisma.user.findFirst({
+    // Single conditional statement: the token is consumed at most once.
+    const consumed = await this.prisma.user.updateMany({
       where: {
         emailVerificationTokenHash: tokenHash,
         emailVerificationExpiresAt: { gt: new Date() },
       },
-    });
-
-    if (!user) {
-      throw new BadRequestException(emailVerificationInvalidMessage(lang));
-    }
-
-    await this.prisma.user.update({
-      where: { id: user.id },
       data: {
         emailVerified: true,
         emailVerificationTokenHash: null,
         emailVerificationExpiresAt: null,
       },
     });
+
+    if (consumed.count !== 1) {
+      throw new BadRequestException(emailVerificationInvalidMessage(lang));
+    }
 
     return { message: emailVerificationSuccessMessage(lang) };
   }

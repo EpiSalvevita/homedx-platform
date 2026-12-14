@@ -29,6 +29,7 @@
 | `firebase-admin` | ^13.4.0 | Push notifications |
 | `helmet` | ^8.2.0 | HTTP security headers |
 | `nodemailer` | ^10.6.7 (was ^6.9.16; `@types/nodemailer` removed, 10.x ships its own types) | Transactional email (verification, password reset) via SMTP; 2026-12-14 upgrade clears the high advisories GHSA-mm7p-fcc7-pg87 et al. Requires Node >= 20 (Docker image is node:20) |
+| `ipaddr.js` | **1.9.1** (exact; same version `proxy-addr` 2.0.8 already resolves, so no new code in the tree) | Startup validation of `TRUST_PROXY` (CIDR parsing, refusal of IPv4-mapped/compatible IPv6 ranges); added 2026-12-14 |
 | Transitive `proxy-addr` | **2.0.8** via `package.json` `overrides` | Express client-IP trust (`req.ip`); CVE-2026-90711 (GHSA-jqcg-44mw-7w3h) |
 | Transitive `express` | 5.2.1 (was 5.1.0), resolved via lockfile | HTTP server; pulled by `@nestjs/platform-express` 11.2.11 (2026-11-19) |
 | Transitive `body-parser` | 2.4.0 (was 2.2.0) | Request body parsing; DoS fixes |

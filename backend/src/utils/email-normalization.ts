@@ -17,7 +17,8 @@ export function NormalizeEmail(): PropertyDecorator {
  * lower(input) through a parameterised raw query rather than Prisma's
  * `mode: 'insensitive'` (ILIKE), so `_` and `%` in an address cannot act as
  * wildcards. If two legacy accounts differ only in case, the oldest wins
- * (see the collision query in CHANGELOG.md).
+ * (ties broken by id; see the collision query in CHANGELOG.md). Backed by the
+ * index "User_email_lower_idx" on lower("email").
  */
 export async function findUserByEmailInsensitive(
   prisma: Pick<PrismaClient, '$queryRaw' | 'user'>,
@@ -25,7 +26,7 @@ export async function findUserByEmailInsensitive(
 ): Promise<User | null> {
   const normalized = normalizeEmail(email);
   const rows = await prisma.$queryRaw<Array<{ id: string }>>`
-    SELECT "id" FROM "User" WHERE lower("email") = ${normalized} ORDER BY "createdAt" ASC LIMIT 1`;
+    SELECT "id" FROM "User" WHERE lower("email") = ${normalized} ORDER BY "createdAt" ASC, "id" ASC LIMIT 1`;
   if (rows.length === 0) return null;
   return prisma.user.findUnique({ where: { id: rows[0].id } });
 }

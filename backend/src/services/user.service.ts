@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { findUserByEmailInsensitive } from '../utils/email-normalization';
+import { findUserByEmailInsensitive, normalizeEmail } from '../utils/email-normalization';
 import * as bcrypt from 'bcrypt';
 import { User } from '@prisma/client';
 import { PrismaService } from './prisma.service';
@@ -34,7 +34,7 @@ export class UserService {
     const hashedPassword = await bcrypt.hash(data.password, 12);
     return this.prisma.user.create({
       data: {
-        email: data.email,
+        email: normalizeEmail(data.email),
         password: hashedPassword,
         firstName: data.firstName,
         lastName: data.lastName,
