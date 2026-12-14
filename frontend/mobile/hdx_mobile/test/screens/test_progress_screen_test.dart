@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hdx_mobile/screens/test_progress_screen.dart';
 import 'package:hdx_mobile/core/api_service.dart';
@@ -207,5 +208,157 @@ void main() {
     // After the retry, the screen should be back in the in-progress UI.
     expect(find.text('Messung fehlgeschlagen'), findsNothing);
     expect(find.text('Messung wird vorbereitet...'), findsOneWidget);
+  });
+
+  group('DEMO no-incubation banner', () {
+    const banner = Key('demo-no-incubation-banner');
+    tearDown(() => dotenv.loadFromString(envString: '', isOptional: true));
+
+    testWidgets('shows when CUBE_USE_TIMER=false (timer off)', (tester) async {
+      dotenv.loadFromString(envString: 'CUBE_USE_TIMER=false');
+      await tester.pumpWidget(wrap(TestProgressScreen(
+        cubeService: fake,
+        testTypeId: 'rheumacheck',
+        testTypeName: 'RheumaCheck',
+      )));
+
+      expect(find.byKey(banner), findsOneWidget);
+      expect(find.text('DEMO – ohne Inkubation, kein gültiges Ergebnis'), findsOneWidget);
+      // Non-dismissible: no close control inside the banner.
+      expect(
+        find.descendant(of: find.byKey(banner), matching: find.byType(IconButton)),
+        findsNothing,
+      );
+    });
+
+    testWidgets('hidden when the timer is on', (tester) async {
+      dotenv.loadFromString(envString: 'CUBE_USE_TIMER=true');
+      await tester.pumpWidget(wrap(TestProgressScreen(
+        cubeService: fake,
+        testTypeId: 'rheumacheck',
+        testTypeName: 'RheumaCheck',
+      )));
+
+      expect(find.byKey(banner), findsNothing);
+      expect(find.text('DEMO – ohne Inkubation, kein gültiges Ergebnis'), findsNothing);
+    });
+
+    testWidgets('shows when this run skips the timer (useTimer: false)', (tester) async {
+      dotenv.loadFromString(envString: 'CUBE_USE_TIMER=true');
+      await tester.pumpWidget(wrap(TestProgressScreen(
+        cubeService: fake,
+        testTypeId: 'rheumacheck',
+        testTypeName: 'RheumaCheck',
+        useTimer: false,
+      )));
+
+      expect(find.byKey(banner), findsOneWidget);
+    });
+
+    testWidgets('stays visible on the measurement error state', (tester) async {
+      dotenv.loadFromString(envString: 'CUBE_USE_TIMER=false');
+      await tester.pumpWidget(wrap(TestProgressScreen(
+        cubeService: fake,
+        testTypeId: 'rheumacheck',
+        testTypeName: 'RheumaCheck',
+      )));
+      await tester.pump();
+      fake.nextResult.complete(CubeTestResult(success: false, error: 'boom'));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      expect(find.text('Messung fehlgeschlagen'), findsOneWidget);
+      expect(find.byKey(banner), findsOneWidget);
+    });
+  });
+
+  group('orientation layout (tablet landscape vs portrait)', () {
+    Future<void> pumpAt(WidgetTester tester, Size size, double textScale) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: TestProgressScreen(
+            cubeService: fake,
+            testTypeId: 'rheumacheck',
+            testTypeName: 'RheumaCheck',
+          ),
+        ),
+      ));
+      await tester.pump();
+    }
+
+    // Layout only: what is shown must be identical; nothing may overflow.
+    for (final textScale in [1.0, 1.3]) {
+      testWidgets('timer step: card and step list scroll together at textScale $textScale',
+          (tester) async {
+        await pumpAt(tester, const Size(1280, 800), textScale);
+        fake.capturedOnStep!(const CubeStepUpdate(
+          step: CubeMeasureStep.timerRunning,
+          label: 'Inkubationszeit: 1:30 Min verbleibend',
+          secondsLeft: 90,
+        ));
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('01:30'), findsOneWidget);
+        final list = tester.widget<ListView>(find.byType(ListView));
+        expect(list.shrinkWrap, isTrue);
+        expect(list.physics, isA<NeverScrollableScrollPhysics>());
+      });
+    }
+
+    testWidgets('rotating mid-measurement keeps step, timer and the single run',
+        (tester) async {
+      await pumpAt(tester, const Size(800, 1280), 1.0);
+      final listensBefore = fake.listenCount;
+      fake.capturedOnStep!(const CubeStepUpdate(
+        step: CubeMeasureStep.timerRunning,
+        label: 'Inkubationszeit: 1:30 Min verbleibend',
+        secondsLeft: 90,
+      ));
+      await tester.pump();
+      expect(find.text('01:30'), findsOneWidget);
+
+      // Rotate to landscape and back.
+      for (final size in const [Size(1280, 800), Size(800, 1280)]) {
+        tester.view.physicalSize = size;
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(find.text('01:30'), findsOneWidget);
+        expect(find.byIcon(Icons.timer), findsOneWidget);
+      }
+      // No restart of the measurement and no second event subscription.
+      expect(fake.runCount, 1);
+      expect(fake.listenCount, listensBefore);
+    });
+
+    testWidgets('portrait keeps the original Expanded step list', (tester) async {
+      await pumpAt(tester, const Size(400, 860), 1.0);
+      expect(tester.takeException(), isNull);
+      final list = tester.widget<ListView>(find.byType(ListView));
+      expect(list.shrinkWrap, isFalse);
+    });
+
+    testWidgets('error state with a long SDK message scrolls instead of overflowing',
+        (tester) async {
+      await pumpAt(tester, const Size(1280, 800), 1.3);
+      final longError = List.filled(30, 'Cube SDK Fehler: Code 42.').join(' ');
+      fake.nextResult.complete(CubeTestResult(success: false, error: longError));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Messung fehlgeschlagen'), findsOneWidget);
+      expect(find.text(longError), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Erneut versuchen'), 100);
+      expect(find.text('Erneut versuchen'), findsOneWidget);
+    });
   });
 }

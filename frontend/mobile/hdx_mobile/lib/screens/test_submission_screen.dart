@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../config/app_theme.dart';
 import '../core/api_service.dart';
 import '../services/test_service.dart';
+import '../widgets/demo_no_incubation_banner.dart';
 import '../widgets/figma_ui.dart';
 import '../l10n/l10n_ext.dart';
 
@@ -122,7 +123,7 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
         blueTopBar: true,
         onBack: () => context.go('/home'),
       ),
-      body: ListView(
+      body: DemoNoIncubationBanner.above(ListView(
         padding: const EdgeInsets.all(AppTheme.screenHorizontalPadding),
         children: [
           Text(
@@ -173,7 +174,7 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
             onPressed: _submitting ? null : _submit,
           ),
         ],
-      ),
+      )),
     );
   }
 

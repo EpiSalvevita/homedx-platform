@@ -132,7 +132,7 @@
     }
   },
   "apptConsultationType": "Beratungstyp",
-  "apptVideoViaHomeDx": "Videoanruf über HomeDX",
+  "apptVideoViaHomeDx": "Videoanruf über RheumaCheck",
   "apptAvailable": "Verfügbare Termine",
   "apptNoSlots": "Keine verfügbaren Termine",
   "apptNoSlotsRetry": "Bitte versuchen Sie es später erneut.",
@@ -534,6 +534,10 @@
   "testMeasurementFailed": "Messung fehlgeschlagen",
   "testBackToStart": "Zurück zum Start",
   "testIncubationTime": "Inkubationszeit",
+  "demoNoIncubationBanner": "DEMO – ohne Inkubation, kein gültiges Ergebnis",
+  "@demoNoIncubationBanner": {
+    "description": "Non-dismissible banner on the Cube test progress/result screens when the build skips the incubation timer (demo builds only)."
+  },
   "testRemaining": "verbleibend",
   "testInsertWhiteCassette": "Weiße Kassette einlegen",
   "testInsertTestCassette": "Testkassette einlegen",
@@ -730,7 +734,7 @@
   "certLoading": "Wird geladen…",
   "certNotFound": "Dokument nicht gefunden",
   "certPdfDownload": "PDF-Download",
-  "certPdfDownloadHint": "Öffnen Sie die HomeDX-App auf Ihrem Smartphone, um dieses Dokument als PDF zu teilen.",
+  "certPdfDownloadHint": "Öffnen Sie die RheumaCheck-App auf Ihrem Smartphone, um dieses Dokument als PDF zu teilen.",
   "certPdfSaved": "PDF gespeichert: {path}",
   "@certPdfSaved": {
     "placeholders": {
@@ -754,8 +758,8 @@
   "questLoadError": "Fragebögen konnten nicht geladen werden",
   "questEmpty": "Keine Fragebögen verfügbar",
   "questEmptyMessage": "Sobald Fragebögen freigeschaltet sind, erscheinen sie hier.",
-  "questHubIntroDoctor": "Im Rahmen von RheumaCheck erfassen diese Fragebögen strukturierte Angaben aus Sicht des Rheumanetzwerks und zur Implementierbarkeit in der Praxis. Ihre Antworten unterstützen die Begleitforschung und die Weiterentwicklung von HomeDX — sie ersetzen keine Diagnose und geben keine Behandlungsempfehlungen.",
-  "questHubIntroPatient": "Im Rahmen von RheumaCheck helfen diese Fragebögen, Ihre Angaben vor dem Test und Ihr Feedback nach der Nutzung strukturiert zu erfassen. So können wir HomeDX verbessern und die Versorgung besser verstehen. Die Fragebögen ersetzen keine ärztliche Diagnose.",
+  "questHubIntroDoctor": "Im Rahmen von RheumaCheck erfassen diese Fragebögen strukturierte Angaben aus Sicht des Rheumanetzwerks und zur Implementierbarkeit in der Praxis. Ihre Antworten unterstützen die Begleitforschung und die Weiterentwicklung von RheumaCheck — sie ersetzen keine Diagnose und geben keine Behandlungsempfehlungen.",
+  "questHubIntroPatient": "Im Rahmen von RheumaCheck helfen diese Fragebögen, Ihre Angaben vor dem Test und Ihr Feedback nach der Nutzung strukturiert zu erfassen. So können wir RheumaCheck verbessern und die Versorgung besser verstehen. Die Fragebögen ersetzen keine ärztliche Diagnose.",
   "questBadgeBeforeTest": "Vor dem Test",
   "questBadgeNetwork": "Rheumanetzwerk",
   "questBadgeAfterUse": "Nach Nutzung",

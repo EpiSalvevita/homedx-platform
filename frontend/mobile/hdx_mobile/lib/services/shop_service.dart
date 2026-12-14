@@ -46,8 +46,8 @@ class ShopService {
       // Test Devices
       Product(
         id: 'test-device-1',
-        name: 'HomeDX Testgerät Pro',
-        description: 'Professionelles Testgerät für zu Hause. Bluetooth-fähig, kompatibel mit allen HomeDX Teststreifen.',
+        name: 'RheumaCheck Testgerät Pro',
+        description: 'Professionelles Testgerät für zu Hause. Bluetooth-fähig, kompatibel mit allen RheumaCheck Teststreifen.',
         price: 199.99,
         currency: 'EUR',
         type: ProductType.physical,
@@ -57,8 +57,8 @@ class ShopService {
       ),
       Product(
         id: 'test-device-2',
-        name: 'HomeDX Testgerät Basic',
-        description: 'Einfaches Testgerät für den Einstieg. Kompatibel mit allen HomeDX Teststreifen.',
+        name: 'RheumaCheck Testgerät Basic',
+        description: 'Einfaches Testgerät für den Einstieg. Kompatibel mit allen RheumaCheck Teststreifen.',
         price: 99.99,
         currency: 'EUR',
         type: ProductType.physical,

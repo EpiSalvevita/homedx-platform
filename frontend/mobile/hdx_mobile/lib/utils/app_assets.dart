@@ -1,3 +1,5 @@
+import '../core/constants.dart';
+
 /// Bundled image paths under [assets/images/].
 ///
 /// Brand files come from `work/brand/style-guide/` (official logos + illustrations).
@@ -39,11 +41,27 @@ class AppAssets {
   /// Head crops from the official doctor characters (circle-friendly).
   static const String doctorAvatarFemale =
       'assets/images/illustrations/doctor-avatar-female.png';
+  /// Headscarf variant (from female-3). Only assigned explicitly by name,
+  /// never drawn from the random pool.
+  static const String doctorAvatarFemaleHijab =
+      'assets/images/illustrations/doctor-avatar-female-hijab.png';
   static const String doctorAvatarMale =
       'assets/images/illustrations/doctor-avatar-male.png';
 
-  static const List<String> doctorAvatarsFemale = [doctorAvatarFemale];
-  static const List<String> doctorAvatarsMale = [doctorAvatarMale];
+  /// Hair / skin-tone variants of the two official characters, so doctors
+  /// are distinguishable in lists.
+  static const List<String> doctorAvatarsFemale = [
+    doctorAvatarFemale,
+    'assets/images/illustrations/doctor-avatar-female-2.png',
+    'assets/images/illustrations/doctor-avatar-female-3.png',
+    'assets/images/illustrations/doctor-avatar-female-4.png',
+  ];
+  static const List<String> doctorAvatarsMale = [
+    doctorAvatarMale,
+    'assets/images/illustrations/doctor-avatar-male-2.png',
+    'assets/images/illustrations/doctor-avatar-male-3.png',
+    'assets/images/illustrations/doctor-avatar-male-4.png',
+  ];
   static const List<String> doctorPortraits = [
     ...doctorAvatarsFemale,
     ...doctorAvatarsMale,
@@ -66,6 +84,9 @@ class AppAssets {
     'mia',
     'hanna',
     'lena',
+    'haya',
+    'nour',
+    'katharina',
   };
   static const Set<String> _maleGivenNames = {
     'michael',
@@ -81,6 +102,20 @@ class AppAssets {
     'lukas',
     'max',
     'paul',
+    'robert',
+    'harald',
+    'frank',
+  };
+
+  /// Fixed faces for the NAS demo doctors so no two of them look alike.
+  /// Applied only in demo builds ([AppConstants.demoDoctorAvatars]); a real
+  /// doctor is never given a fixed face because of their first name.
+  static const Map<String, String> _demoDoctorAvatars = {
+    'haya': 'assets/images/illustrations/doctor-avatar-female-2.png',
+    'nour': doctorAvatarFemaleHijab,
+    'katharina': 'assets/images/illustrations/doctor-avatar-female-4.png',
+    'robert': 'assets/images/illustrations/doctor-avatar-male-4.png',
+    'harald': doctorAvatarMale,
   };
 
   static int _stableHash(String value) {
@@ -103,8 +138,15 @@ class AppAssets {
 
   /// Same doctor always maps to the same face. Women get the female
   /// illustration, men the male one — not a blind hash over both.
-  static String doctorPortraitFor(String doctorId, {String? doctorName}) {
+  ///
+  /// [demoFaces] (default [AppConstants.demoDoctorAvatars]) enables the fixed
+  /// demo-doctor faces; otherwise the face only comes from the id hash.
+  static String doctorPortraitFor(String doctorId, {String? doctorName, bool? demoFaces}) {
     final given = doctorName == null ? '' : givenNameFromDisplayName(doctorName);
+    if (demoFaces ?? AppConstants.demoDoctorAvatars) {
+      final demo = _demoDoctorAvatars[given];
+      if (demo != null) return demo;
+    }
     final List<String> pool;
     if (_femaleGivenNames.contains(given)) {
       pool = doctorAvatarsFemale;

@@ -7,6 +7,8 @@ import '../features/cube/cube_service.dart';
 import '../core/constants.dart';
 import '../utils/cube_test_config_assets.dart';
 import '../widgets/neumorphic.dart';
+import '../widgets/demo_no_incubation_banner.dart';
+import '../widgets/responsive_layout.dart';
 import '../l10n/l10n_ext.dart';
 
 /// Full-screen step-by-step measurement progress.
@@ -187,74 +189,108 @@ class _TestProgressScreenState extends State<TestProgressScreen>
         ),
       ),
       body: SafeArea(
-        child: _errorMessage != null ? _buildError(theme) : _buildProgress(theme),
+        child: DemoNoIncubationBanner.above(
+          force: !widget.useTimer,
+          NativeContentWidth(
+            child: _errorMessage != null ? _buildError(theme) : _buildProgress(theme),
+          ),
+        ),
       ),
     ),
     );
   }
 
   Widget _buildError(ThemeData theme) {
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          NeumorphicContainer(
-            padding: const EdgeInsets.all(24),
-            child: Icon(Icons.error_outline, size: 80, color: AppTheme.errorColor),
+    // Scrolls when the SDK error text or the font scale is large (e.g. tablet
+    // landscape); the min height keeps it centred otherwise.
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: (constraints.maxHeight - 48).clamp(0.0, double.infinity),
           ),
-          const SizedBox(height: 32),
-          Text(
-            context.l10n.testMeasurementFailed,
-            style: theme.textTheme.displaySmall?.copyWith(
-              fontWeight: FontWeight.bold,
-              color: AppTheme.textColor,
-            ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 16),
-          Text(
-            _errorMessage!,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: AppTheme.textColorSecondary,
-              height: 1.4,
-            ),
-          ),
-          const SizedBox(height: 40),
-          NeumorphicButton(
-            isPrimary: true,
-            onPressed: () {
-              setState(() {
-                _errorMessage = null;
-                _currentStep = CubeMeasureStep.starting;
-                _currentLabel = null;
-                _secondsLeft = null;
-              });
-              _startMeasurement();
-            },
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.refresh, color: Colors.white),
-                SizedBox(width: 12),
-                Text(context.l10n.retry),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          NeumorphicButton(
-            onPressed: () => context.go('/home'),
-            child: Text(context.l10n.testBackToStart),
-          ),
-        ],
+          child: _buildErrorContent(theme),
+        ),
       ),
     );
   }
 
+  Widget _buildErrorContent(ThemeData theme) {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        NeumorphicContainer(
+          padding: const EdgeInsets.all(24),
+          child: Icon(Icons.error_outline, size: 80, color: AppTheme.errorColor),
+        ),
+        const SizedBox(height: 32),
+        Text(
+          context.l10n.testMeasurementFailed,
+          style: theme.textTheme.displaySmall?.copyWith(
+            fontWeight: FontWeight.bold,
+            color: AppTheme.textColor,
+          ),
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 16),
+        Text(
+          _errorMessage!,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyLarge?.copyWith(
+            color: AppTheme.textColorSecondary,
+            height: 1.4,
+          ),
+        ),
+        const SizedBox(height: 40),
+        NeumorphicButton(
+          isPrimary: true,
+          onPressed: () {
+            setState(() {
+              _errorMessage = null;
+              _currentStep = CubeMeasureStep.starting;
+              _currentLabel = null;
+              _secondsLeft = null;
+            });
+            _startMeasurement();
+          },
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.refresh, color: Colors.white),
+              SizedBox(width: 12),
+              Text(context.l10n.retry),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        NeumorphicButton(
+          onPressed: () => context.go('/home'),
+          child: Text(context.l10n.testBackToStart),
+        ),
+      ],
+    );
+  }
+
   Widget _buildProgress(ThemeData theme) {
+    const padding = EdgeInsets.symmetric(horizontal: 24, vertical: 16);
+    // Landscape (tablets only; phones are portrait-locked): the card and the
+    // step list scroll together instead of squeezing the list under the card.
+    if (!kIsWeb && MediaQuery.orientationOf(context) == Orientation.landscape) {
+      return SingleChildScrollView(
+        padding: padding,
+        child: Column(
+          children: [
+            const SizedBox(height: 16),
+            _buildActiveStepCard(theme),
+            const SizedBox(height: 32),
+            _buildStepsList(theme, shrinkWrap: true),
+          ],
+        ),
+      );
+    }
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+      padding: padding,
       child: Column(
         children: [
           const SizedBox(height: 16),
@@ -348,11 +384,14 @@ class _TestProgressScreenState extends State<TestProgressScreen>
     );
   }
 
-  Widget _buildStepsList(ThemeData theme) {
+  Widget _buildStepsList(ThemeData theme, {bool shrinkWrap = false}) {
     final steps = _allSteps;
     final currentIdx = steps.indexWhere((s) => s.step == _currentStep);
 
     return ListView.builder(
+      shrinkWrap: shrinkWrap,
+      physics: shrinkWrap ? const NeverScrollableScrollPhysics() : null,
+      padding: shrinkWrap ? EdgeInsets.zero : null,
       itemCount: steps.length,
       itemBuilder: (context, index) {
         final s = steps[index];

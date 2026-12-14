@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hdx_mobile/screens/test_result_screen.dart';
@@ -189,5 +190,36 @@ void main() {
     expect(find.text('Gültig'), findsOneWidget);
     expect(find.text('Ungültig'), findsOneWidget);
     expect(find.text('Unklar'), findsNothing);
+  });
+
+  group('DEMO no-incubation banner', () {
+    const banner = Key('demo-no-incubation-banner');
+    tearDown(() => dotenv.loadFromString(envString: '', isOptional: true));
+
+    Future<void> pumpPositive(WidgetTester tester) => _pumpWithRouter(
+          tester,
+          TestResultScreen(
+            testTypeName: 'RheumaCheck',
+            testTypeId: 'rheumacheck',
+            result: CubeTestResult(success: true, result: 'POSITIVE'),
+          ),
+        );
+
+    testWidgets('shows above the result when the timer is off', (tester) async {
+      dotenv.loadFromString(envString: 'CUBE_USE_TIMER=false');
+      await pumpPositive(tester);
+
+      expect(find.byKey(banner), findsOneWidget);
+      expect(find.text('DEMO – ohne Inkubation, kein gültiges Ergebnis'), findsOneWidget);
+      // The result itself is unchanged.
+      expect(find.byKey(const Key('book-specialist-cta')), findsOneWidget);
+    });
+
+    testWidgets('hidden when the timer is on', (tester) async {
+      dotenv.loadFromString(envString: 'CUBE_USE_TIMER=true');
+      await pumpPositive(tester);
+
+      expect(find.byKey(banner), findsNothing);
+    });
   });
 }

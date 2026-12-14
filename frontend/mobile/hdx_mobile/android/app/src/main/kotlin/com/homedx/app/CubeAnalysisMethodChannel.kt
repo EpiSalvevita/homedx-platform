@@ -106,6 +106,8 @@ class CubeBridge(
                         "unit" to r.unit,
                         "class" to r.resultClass,
                         "validity" to r.validity,
+                        // UID of the measurement this row belongs to (checked in Dart).
+                        "measureLink" to r.measureLink,
                     )
                 },
             )
@@ -439,6 +441,20 @@ class CubeBridge(
                     return result.error("invalid_args", "index is required", null)
                 }
                 val measurements = viewModel.measurements.value
+                // Prefer the UID: during a device DB read the list keeps growing,
+                // so a list position from an earlier getMeasurements may now
+                // point at a different (older) measurement.
+                val uid = call.argument<String>("uid")
+                if (uid != null) {
+                    val byUid = measurements?.firstOrNull { it.uid == uid }
+                    if (byUid == null) {
+                        cubeTrace("selectMeasurement ERROR: uid not found size=${measurements?.size}")
+                        return result.error("invalid_args", "Measurement uid not found", null)
+                    }
+                    cubeTrace("selectMeasurement by uid cfg=${byUid.cfgName}")
+                    viewModel.selectMeasurement(byUid)
+                    return result.success(true)
+                }
                 if (measurements == null || index < 0 || index >= measurements.size) {
                     cubeTrace("selectMeasurement ERROR: index=$index size=${measurements?.size}")
                     return result.error("invalid_args", "Measurement index out of range", null)
@@ -450,7 +466,14 @@ class CubeBridge(
             }
 
             "getMeasurements" -> {
-                val measurements = viewModel.measurements.value ?: emptyList()
+                val loaded = viewModel.measurements.value
+                // Snapshot callers must tell "no measurements" from "list not
+                // loaded yet"; an empty snapshot would let an old record look new.
+                if (loaded == null && call.argument<Boolean>("requireLoaded") == true) {
+                    result.error("NOT_LOADED", "Measurement list not loaded yet", null)
+                    return
+                }
+                val measurements = loaded ?: emptyList()
                 cubeTrace("getMeasurements → ${measurements.size} row(s)")
                 result.success(measurements.mapIndexed { idx, m ->
                     mapOf(
@@ -475,6 +498,8 @@ class CubeBridge(
                         "unit" to r.unit,
                         "class" to r.resultClass,
                         "validity" to r.validity,
+                        // UID of the measurement this row belongs to (checked in Dart).
+                        "measureLink" to r.measureLink,
                     )
                 })
             }

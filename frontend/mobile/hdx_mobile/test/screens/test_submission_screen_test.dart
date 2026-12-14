@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hdx_mobile/screens/test_submission_screen.dart';
@@ -80,4 +81,29 @@ void main() {
     expect(api.finalizeCalls, 1);
     expect(find.text('Results'), findsOneWidget);
   });
+
+  for (final timerOff in [true, false]) {
+    testWidgets('DEMO no-incubation banner ${timerOff ? 'shows' : 'is hidden'} when the timer is ${timerOff ? 'off' : 'on'}',
+        (tester) async {
+      dotenv.loadFromString(envString: 'CUBE_USE_TIMER=${!timerOff}');
+      addTearDown(() => dotenv.loadFromString(envString: '', isOptional: true));
+      await tester.pumpWidget(
+        Provider<ApiService>.value(
+          value: _SubmissionMockApi(),
+          child: const MaterialApp(
+            home: TestSubmissionScreen(
+              testTypeId: 'rheumacheck',
+              testTypeName: 'RheumaCheck',
+              rapidTestId: 'rt-1',
+              cubeResult: 'NEGATIVE',
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byKey(const Key('demo-no-incubation-banner')), timerOff ? findsOneWidget : findsNothing);
+      expect(find.text('Cube-Ergebnis: NEGATIVE'), findsOneWidget);
+    });
+  }
 }

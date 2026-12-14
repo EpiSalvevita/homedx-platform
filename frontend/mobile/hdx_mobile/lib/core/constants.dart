@@ -41,7 +41,7 @@ class AppConstants {
   static const String keyUserRole = 'user_role';
 
   // App Configuration
-  static const String appName = 'HomeDX';
+  static const String appName = 'RheumaCheck';
   // Keep in sync with the `version:` field in pubspec.yaml (marketing
   // version only, no build number — see CHANGELOG.md for release notes).
   static const String appVersion = '1.1.1';
@@ -67,6 +67,18 @@ class AppConstants {
       // dotenv not loaded (e.g. unit tests) — default to verbose, matching
       // debug/profile behavior above.
       return true;
+    }
+  }
+
+  /// Fixed demo-doctor avatars by first name (`AppAssets.doctorPortraitFor`).
+  /// Off unless `DEMO_DOCTOR_AVATARS=true` is set explicitly (the NAS demo
+  /// build does this), so real doctors never get a face by first name.
+  static bool get demoDoctorAvatars {
+    try {
+      final v = dotenv.env['DEMO_DOCTOR_AVATARS']?.trim().toLowerCase();
+      return v == '1' || v == 'true' || v == 'yes' || v == 'on';
+    } catch (_) {
+      return false;
     }
   }
 

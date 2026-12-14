@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Hdx Mobile</string>
+	<string>RheumaCheck</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -46,7 +46,7 @@
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>homeDX verbindet sich per Bluetooth mit dem Cube-Lesegerät, um das vom Gerät ermittelte Testergebnis zu empfangen.</string>
+	<string>RheumaCheck verbindet sich per Bluetooth mit dem Cube-Lesegerät, um das vom Gerät ermittelte Testergebnis zu empfangen.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>

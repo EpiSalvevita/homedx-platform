@@ -36,10 +36,10 @@ Set your NAS LAN IP (find it in the NAS network settings):
 ```bash
 cd homedx-platform/deploy/nas
 chmod +x build-artifacts.sh
-HOMEDX_NAS_IP=192.168.1.50 ./build-artifacts.sh
+HOMEDX_NAS_IP=192.168.178.88 ./build-artifacts.sh
 ```
 
-This fills `deploy/nas/web/` and `deploy/nas/downloads/hdx-mobile.apk`.
+This fills `deploy/nas/web/` and `deploy/nas/downloads/hdx-mobile.apk` (with `HOMEDX_DEMO_NO_INCUBATION=1`: `downloads/hdx-mobile-demo-noincubation.apk` instead; see *Remote demo on a tablet*).
 
 The script temporarily sets `frontend/mobile/hdx_mobile/.env` to the NAS API URL for the
 build, then **restores** your previous local `.env` (or removes the temp file if none existed).
@@ -47,7 +47,7 @@ Safe to run in the same tree you use for WSL/web/phone day-to-day.
 
 Copy the whole `deploy/nas` folder to the NAS (SCP, SMB share, or git pull on NAS after push).
 
-`API_BASE_URL` is **baked into** the web/APK build — rebuild if the NAS IP changes.
+`API_BASE_URL` is **baked into** the web/APK build — rebuild if the NAS IP changes. The APK calls the API through nginx (`http://NAS_IP:WEB_PORT`, which proxies `/gg-homedx-json/`), so it does not depend on `BACKEND_PORT`.
 
 ## 3. Start the stack on the NAS
 
@@ -121,6 +121,44 @@ Nginx reverse-proxies `/gg-homedx-json/` to the API, so the web build uses **sam
 ## 7. Demo logins
 
 See `docs/APPOINTMENTS_VIDEO.md` for doctor accounts after seed (e.g. `anna.weber@homedx.local`).
+
+## Remote demo on a tablet (WireGuard, no USB)
+
+Use the Android APK on a tablet away from the office, with a real Cube over Bluetooth and the NAS as backend, reached through the FritzBox WireGuard VPN. No PC or USB cable is needed during the demo.
+
+**Why a special build:** release APKs deny plain HTTP except to `localhost`/`127.0.0.1` (`android/app/src/main/res/xml/network_security_config.xml`). On Android 7+ that file also overrides `usesCleartextTraffic`, so the debug build does not help either. `build-artifacts.sh` sets `HDX_LAN_CLEARTEXT_HOSTS` to the NAS IP for the APK build, and `android/app/build.gradle.kts` then packages a network config that additionally allows cleartext to that host only. Traffic over the internet is encrypted by WireGuard; plain HTTP is used only from the tunnel exit to the NAS. Gradle only accepts RFC1918 IPs or `*.fritz.box` names (`.box` is a public TLD, so such a name only stays on the LAN when the FritzBox is your DNS; prefer the IP), and fails if the variable is set for an app bundle (AAB). `build-artifacts.sh` also rejects a `HOMEDX_NAS_IP` that is not a private IPv4 address and non-numeric ports.
+
+**Caveats:**
+- **Keep WireGuard on.** `192.168.178.0/24` is the FritzBox default subnet, so on someone else's Wi-Fi without the tunnel, another device can hold `.88`. The app would then send logins and results to it unencrypted.
+- **Synthetic data only.** The NAS database must contain demo accounts and synthetic results only, never real patient data.
+- **Internal demos only.** The APK is debug-signed with a cleartext exception. Do not hand it out beyond internal demos, and do not ship a store build with `HDX_LAN_CLEARTEXT_HOSTS` set (do not `export` it in your shell). Such builds carry the version suffix `-landemo` (e.g. `1.1.1-landemo` under Settings → Apps).
+
+**One-time setup**
+1. FritzBox: **Internet → Freigaben → VPN (WireGuard)** → add a connection for a single device → download/scan the config.
+2. Tablet: install the **WireGuard** app, import the config. Full tunnel, or `AllowedIPs` containing `192.168.178.0/24`.
+
+**Before each demo (from the dev machine, on the LAN)**
+1. Update the NAS stack to the code you want to show: `git pull` on the NAS (or copy `deploy/nas` + `backend`), then `docker compose up -d --build`. Migrations run on boot.
+2. Build the APK against the NAS IP (the bare IP works without DNS through the tunnel):
+   ```bash
+   cd deploy/nas
+   HOMEDX_NAS_IP=192.168.178.88 HOMEDX_SKIP_WEB=1 ./build-artifacts.sh
+   ```
+   Optional: `HOMEDX_NAS_HOSTNAME=salvenas.fritz.box` (also allow that name). `HOMEDX_SKIP_APK=1` rebuilds only the web app. Release builds always run the real Cube incubation timer (`lib/core/constants.dart`). For a short demo, `HOMEDX_DEMO_NO_INCUBATION=1` builds a **profile** APK with `CUBE_USE_TIMER=false`: the Cube measures at once and the **results are not clinically valid**. Use it only with demo accounts and never on a real sample whose result matters.
+   - The demo build is written to **`downloads/hdx-mobile-demo-noincubation.apk`**, never to `downloads/hdx-mobile.apk`. Each build deletes the other file from `deploy/nas/downloads/`, so the normal link never serves the demo build.
+   - The demo app shows a fixed, non-dismissible banner "DEMO – ohne Inkubation, kein gültiges Ergebnis" on the test progress, submission and result screens.
+   - The NAS build also sets `DEMO_DOCTOR_AVATARS=true` (fixed avatars for the demo doctors; off in every other build).
+3. Copy the APK you built to the NAS (see *Copying artifacts to the NAS* below). When you switch between the normal and the demo build, also delete the other APK from the NAS `downloads/` folder.
+
+**On the tablet**
+1. Connect WireGuard. Check `http://192.168.178.88:8080/` opens in Chrome.
+2. Download and install `http://192.168.178.88:8080/downloads/hdx-mobile.apk` (demo build: `…/downloads/hdx-mobile-demo-noincubation.apk`). It is signed with the dev machine's debug keystore, so it installs over a `flutter run` build from the same machine.
+3. Log in with a demo account, then run the flow: Bluetooth scan → Cube → test → result → history → booking.
+
+**Troubleshooting**
+- *Login fails / timeout:* WireGuard not connected, or the APK was built for another IP or port (`API_BASE_URL` is baked in; it must be the nginx port, `:8080`, not `:4000`, which another service owns on the NAS). Test `http://192.168.178.88:8080/gg-homedx-json/gg-api/v1/get-be-status-flags` in the tablet browser (POST endpoint; any HTTP answer proves reachability).
+- *`*.fritz.box` names do not resolve:* the tunnel does not use the FritzBox as DNS. Use the IP.
+- *App closes during the Cube test (release only):* plug in USB once and check `adb logcat` for `ClassNotFoundException`/`NoSuchMethodError` in `de.chembio.cubelib`; the keep rules live in `android/app/proguard-rules.pro`.
 
 ## 8. Stop / update
 

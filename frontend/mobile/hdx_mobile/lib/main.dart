@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
@@ -20,6 +21,33 @@ import 'providers/cart_provider.dart';
 import 'providers/locale_provider.dart';
 import 'services/notification_service.dart';
 import 'providers/notification_provider.dart';
+import 'widgets/responsive_layout.dart';
+
+/// Logical size of the physical display (preferred: it does not depend on the
+/// window and is known before the first frame), else of the first view.
+/// Null while neither has been reported.
+Size? _deviceLogicalSize() {
+  final dispatcher = PlatformDispatcher.instance;
+  for (final display in dispatcher.displays) {
+    if (!display.size.isEmpty && display.devicePixelRatio > 0) {
+      return display.size / display.devicePixelRatio;
+    }
+  }
+  for (final view in dispatcher.views) {
+    if (!view.physicalSize.isEmpty && view.devicePixelRatio > 0) {
+      return view.physicalSize / view.devicePixelRatio;
+    }
+  }
+  return null;
+}
+
+Future<void> _applyOrientationPolicy({required bool isTablet}) {
+  return SystemChrome.setPreferredOrientations(
+    isTablet
+        ? DeviceOrientation.values
+        : const [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown],
+  );
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -31,6 +59,25 @@ Future<void> main() async {
   await dotenv.load(fileName: '.env');
 
   if (!kIsWeb) {
+    // Phones: portrait only. Tablets (shortest side >= 600dp) may also rotate
+    // to landscape; their content stays in the centred NativeContentWidth
+    // column.
+    final logicalSize = _deviceLogicalSize();
+    if (logicalSize == null) {
+      // Cold start from the launcher: Android may not have reported any size
+      // yet. Start portrait (safe for phones) and decide after the first frame.
+      await _applyOrientationPolicy(isTablet: false);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final size = _deviceLogicalSize();
+        if (size != null && AppBreakpoints.isTabletDisplay(size)) {
+          _applyOrientationPolicy(isTablet: true);
+        }
+      });
+    } else {
+      await _applyOrientationPolicy(
+        isTablet: AppBreakpoints.isTabletDisplay(logicalSize),
+      );
+    }
     await initStripe();
   }
 
@@ -129,7 +176,7 @@ class _MyAppState extends State<MyApp> {
         builder: (context) {
           final locale = context.watch<LocaleProvider>().locale;
           return MaterialApp.router(
-            title: 'HomeDX',
+            title: 'RheumaCheck',
             debugShowCheckedModeBanner: false,
             theme: AppTheme.lightTheme,
             scrollBehavior: const AppScrollBehavior(),

@@ -74,6 +74,6 @@ class WebNavConfig {
     if (path.startsWith('/results/')) return l10n.navResult;
     if (path.startsWith('/tests')) return l10n.navTests;
     if (path.startsWith('/bluetooth')) return 'Bluetooth';
-    return 'HomeDX';
+    return 'RheumaCheck';
   }
 }
