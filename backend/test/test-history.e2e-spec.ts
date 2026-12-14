@@ -75,17 +75,25 @@ describe('POST /get-test-history (e2e)', () => {
       },
     });
 
-    // 7 owner tests: 4 share one createdAt (cursor must break ties by id),
-    // one older, two newer. Results cover every status the app labels.
+    // Owner tests. Effective date = COALESCE(testDate, createdAt); testDate
+    // deliberately differs from createdAt on most rows so that ordering by
+    // createdAt would give a different (wrong) order.
     const tie = new Date('2026-06-01T10:00:00.000Z');
+    const d = (iso: string) => new Date(iso);
     const owner = [
-      { id: 'hist-t-a', createdAt: tie, status: 'COMPLETED', result: 'POSITIVE' },
-      { id: 'hist-t-b', createdAt: tie, status: 'COMPLETED', result: 'NEGATIVE' },
-      { id: 'hist-t-c', createdAt: tie, status: 'COMPLETED', result: 'INVALID' },
-      { id: 'hist-t-d', createdAt: tie, status: 'COMPLETED', result: 'INCONCLUSIVE' },
-      { id: 'hist-old', createdAt: new Date('2026-01-01T08:00:00.000Z'), status: 'PENDING', result: null },
-      { id: 'hist-new1', createdAt: new Date('2026-07-01T09:00:00.000Z'), status: 'IN_PROGRESS', result: null },
-      { id: 'hist-new2', createdAt: new Date('2026-07-02T09:00:00.000Z'), status: 'COMPLETED', result: null },
+      // Four rows share one effective date but have different createdAt:
+      // page boundaries inside this group must break ties by id only.
+      { id: 'hist-t-a', createdAt: d('2026-05-01T00:00:00.000Z'), testDate: tie, status: 'COMPLETED', result: 'POSITIVE' },
+      { id: 'hist-t-b', createdAt: d('2026-08-15T00:00:00.000Z'), testDate: tie, status: 'COMPLETED', result: 'NEGATIVE' },
+      { id: 'hist-t-c', createdAt: d('2026-03-01T00:00:00.000Z'), testDate: tie, status: 'COMPLETED', result: 'INVALID' },
+      { id: 'hist-t-d', createdAt: tie, testDate: tie, status: 'COMPLETED', result: 'INCONCLUSIVE' },
+      // Newest createdAt of all, but measured long ago: belongs near the end.
+      { id: 'hist-old', createdAt: d('2026-08-20T00:00:00.000Z'), testDate: d('2026-02-01T08:00:00.000Z'), status: 'COMPLETED', result: 'NEGATIVE' },
+      // testDate == createdAt (what the COALESCE fallback would yield).
+      { id: 'hist-new1', createdAt: d('2026-07-01T09:00:00.000Z'), testDate: d('2026-07-01T09:00:00.000Z'), status: 'IN_PROGRESS', result: null },
+      { id: 'hist-new2', createdAt: d('2026-07-02T09:00:00.000Z'), testDate: d('2026-07-03T09:00:00.000Z'), status: 'COMPLETED', result: null },
+      // Pending test created first; a later Cube measurement gives it a newer testDate.
+      { id: 'hist-p-late', createdAt: d('2026-01-01T08:00:00.000Z'), testDate: d('2026-01-01T08:00:00.000Z'), status: 'PENDING', result: null },
     ] as const;
     for (const t of owner) {
       await prisma.rapidTest.create({
@@ -94,7 +102,7 @@ describe('POST /get-test-history (e2e)', () => {
           userId: OWNER_ID,
           testKitId: kit.id,
           testTypeId: 'crp',
-          testDate: t.createdAt,
+          testDate: t.testDate,
           createdAt: t.createdAt,
           status: t.status,
           result: t.result,
@@ -121,7 +129,16 @@ describe('POST /get-test-history (e2e)', () => {
         },
       });
     }
-    expectedOrder = ['hist-new2', 'hist-new1', 'hist-t-d', 'hist-t-c', 'hist-t-b', 'hist-t-a', 'hist-old'];
+    expectedOrder = [
+      'hist-new2',
+      'hist-new1',
+      'hist-t-d',
+      'hist-t-c',
+      'hist-t-b',
+      'hist-t-a',
+      'hist-old',
+      'hist-p-late',
+    ];
 
     const jwt = moduleFixture.get(JwtService);
     ownerToken = jwt.sign({ sub: OWNER_ID, email: `${OWNER_ID}@homedx.local` });
@@ -152,11 +169,62 @@ describe('POST /get-test-history (e2e)', () => {
     await request(app.getHttpServer()).post(ENDPOINT).send({}).expect(401);
   });
 
-  it('returns newest first by (createdAt, id) with default limit and no next page', async () => {
+  it('returns newest first by (COALESCE(testDate, createdAt), id), not by createdAt', async () => {
     const res = await post(ownerToken, {});
     expect(res.body.success).toBe(true);
     expect(res.body.tests.map((t: { id: string }) => t.id)).toEqual(expectedOrder);
     expect(res.body.nextCursor).toBeNull();
+    const byCreatedAt = await prisma.rapidTest.findMany({
+      where: { userId: OWNER_ID },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true },
+    });
+    expect(byCreatedAt.map((r) => r.id)).not.toEqual(expectedOrder);
+  });
+
+  it('testDate is NOT NULL in the schema, so the COALESCE fallback cannot be hit by inserted rows', async () => {
+    const cols = await prisma.$queryRaw<{ is_nullable: string }[]>`
+      SELECT is_nullable FROM information_schema.columns
+       WHERE table_name = 'RapidTest' AND column_name = 'testDate'`;
+    expect(cols).toEqual([{ is_nullable: 'NO' }]);
+  });
+
+  it('first page matches get-last-test order (item 0 and the date sequence)', async () => {
+    const last = await request(app.getHttpServer())
+      .post(`${API}/get-last-test`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({});
+    const history = await post(ownerToken, { limit: 50 });
+    expect(history.body.tests[0]).toEqual(last.body.lastTests[0]);
+    expect(history.body.tests.map((t: { testDate: number }) => t.testDate)).toEqual(
+      last.body.lastTests.map((t: { testDate: number }) => t.testDate),
+    );
+  });
+
+  it('a pending test that later gets a newer testDate moves to the top, as in get-last-test', async () => {
+    const before = await post(ownerToken, { limit: 50 });
+    expect(before.body.tests.at(-1).id).toBe('hist-p-late');
+    await prisma.rapidTest.update({
+      where: { id: 'hist-p-late' },
+      data: { testDate: new Date('2026-09-01T12:00:00.000Z'), status: 'COMPLETED', result: 'NEGATIVE' },
+    });
+    try {
+      const after = await post(ownerToken, { limit: 2 });
+      expect(after.body.tests[0].id).toBe('hist-p-late');
+      expect(after.body.tests[0].testDate).toBe(new Date('2026-09-01T12:00:00.000Z').getTime());
+      const last = await request(app.getHttpServer())
+        .post(`${API}/get-last-test`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({});
+      expect(last.body.lastTests[0].id).toBe('hist-p-late');
+      const all = await collectAll(ownerToken, 3);
+      expect(all).toEqual(['hist-p-late', ...expectedOrder.filter((id) => id !== 'hist-p-late')]);
+    } finally {
+      await prisma.rapidTest.update({
+        where: { id: 'hist-p-late' },
+        data: { testDate: new Date('2026-01-01T08:00:00.000Z'), status: 'PENDING', result: null },
+      });
+    }
   });
 
   it('returns the get-last-test item shape and no extra fields (no media, ID or raw data)', async () => {
@@ -188,21 +256,23 @@ describe('POST /get-test-history (e2e)', () => {
       testDate: new Date('2026-06-01T10:00:00.000Z').getTime(),
       resultData: [{ name: 'CRP', value: '1', unit: 'mg/L', class: 'NEGATIVE' }],
     });
-    const pending = history.body.tests.find((t: { id: string }) => t.id === 'hist-old');
+    const pending = history.body.tests.find((t: { id: string }) => t.id === 'hist-p-late');
     expect(pending.result).toBeNull();
     expect(pending.status).toBe('PENDING');
   });
 
-  it.each([1, 2, 3, 4])('cursor pages of %i cover every test exactly once in order', async (limit) => {
+  it.each([1, 2, 3, 4, 5])('cursor pages of %i cover every test exactly once in order', async (limit) => {
     const ids = await collectAll(ownerToken, limit);
     expect(ids).toEqual(expectedOrder);
   });
 
-  it('continues correctly when a page boundary falls inside equal timestamps', async () => {
+  it('continues correctly when page boundaries fall inside equal effective dates', async () => {
     const first = await post(ownerToken, { limit: 3 });
     expect(first.body.tests.map((t: { id: string }) => t.id)).toEqual(['hist-new2', 'hist-new1', 'hist-t-d']);
     const second = await post(ownerToken, { limit: 2, cursor: first.body.nextCursor });
     expect(second.body.tests.map((t: { id: string }) => t.id)).toEqual(['hist-t-c', 'hist-t-b']);
+    const third = await post(ownerToken, { limit: 2, cursor: second.body.nextCursor });
+    expect(third.body.tests.map((t: { id: string }) => t.id)).toEqual(['hist-t-a', 'hist-old']);
   });
 
   it('is stable when a newer test is inserted between page requests', async () => {
@@ -219,7 +289,7 @@ describe('POST /get-test-history (e2e)', () => {
       },
     });
     try {
-      const second = await post(ownerToken, { limit: 2, cursor: first.body.nextCursor });
+        const second = await post(ownerToken, { limit: 2, cursor: first.body.nextCursor });
       expect(second.body.tests.map((t: { id: string }) => t.id)).toEqual(['hist-t-d', 'hist-t-c']);
     } finally {
       await prisma.rapidTest.delete({ where: { id: 'hist-inserted' } });
@@ -272,10 +342,10 @@ describe('POST /get-test-history (e2e)', () => {
     ['not base64url', 'abc$%'],
     ['empty', ''],
     ['not JSON', Buffer.from('hello').toString('base64url')],
-    ['wrong version', Buffer.from(JSON.stringify({ v: 2, c: '2026-06-01T10:00:00.000Z', i: 'x' })).toString('base64url')],
-    ['bad date', Buffer.from(JSON.stringify({ v: 1, c: 'yesterday', i: 'x' })).toString('base64url')],
-    ['missing id', Buffer.from(JSON.stringify({ v: 1, c: '2026-06-01T10:00:00.000Z' })).toString('base64url')],
-    ['non-string id', Buffer.from(JSON.stringify({ v: 1, c: '2026-06-01T10:00:00.000Z', i: 5 })).toString('base64url')],
+    ['old createdAt cursor (v1)', Buffer.from(JSON.stringify({ v: 1, c: '2026-06-01T10:00:00.000Z', i: 'x' })).toString('base64url')],
+    ['bad date', Buffer.from(JSON.stringify({ v: 2, d: 'yesterday', i: 'x' })).toString('base64url')],
+    ['missing id', Buffer.from(JSON.stringify({ v: 2, d: '2026-06-01T10:00:00.000Z' })).toString('base64url')],
+    ['non-string id', Buffer.from(JSON.stringify({ v: 2, d: '2026-06-01T10:00:00.000Z', i: 5 })).toString('base64url')],
     ['too long', 'a'.repeat(300)],
   ])('rejects an invalid cursor (%s)', async (_label, cursor) => {
     const res = await post(ownerToken, { cursor });
@@ -284,12 +354,21 @@ describe('POST /get-test-history (e2e)', () => {
     expect(res.body.tests).toBeUndefined();
   });
 
+  it('treats cursor values as parameters (no SQL injection)', async () => {
+    const cursor = Buffer.from(
+      JSON.stringify({ v: 2, d: '2026-06-01T10:00:00.000Z', i: "x' OR '1'='1" }),
+    ).toString('base64url');
+    const res = await post(otherToken, { limit: 50, cursor });
+    expect(res.body.success).toBe(true);
+    for (const item of res.body.tests) expect(item.id.startsWith('hist-other')).toBe(true);
+  });
+
   it('accepts a well-formed cursor it issued itself', async () => {
     const cursor = encodeTestHistoryCursor({
-      createdAt: new Date('2026-06-01T10:00:00.000Z'),
+      effectiveDate: new Date('2026-06-01T10:00:00.000Z'),
       id: 'hist-t-b',
     });
     const res = await post(ownerToken, { cursor });
-    expect(res.body.tests.map((t: { id: string }) => t.id)).toEqual(['hist-t-a', 'hist-old']);
+    expect(res.body.tests.map((t: { id: string }) => t.id)).toEqual(['hist-t-a', 'hist-old', 'hist-p-late']);
   });
 });

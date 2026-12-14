@@ -15,10 +15,9 @@ Snapshot of what exists today in the backend vs the Flutter app, plus a short ba
 
 ### Rapid test & Cube flow
 
-- **Backend:** `get-test-type-list` (hardcoded catalog), `add-test`, `get-last-test`, `get-test-history` (cursor-paginated, caller's own tests only, `limit` 1-50 default 20, opaque `cursor`, ordered by `createdAt` desc then `id` desc; items have the `get-last-test` shape), `submit-cube-data`, media uploads (`add-rapid-test-photo`, `add-rapid-test-video`, `add-identification-photo`), `finalize-test-submission`
+- **Backend:** `get-test-type-list` (hardcoded catalog), `add-test`, `get-last-test`, `get-test-history` (cursor-paginated, caller's own tests only, `limit` 1-50 default 20, opaque `cursor`, ordered by `COALESCE(testDate, createdAt)` desc then `id` desc, i.e. the `get-last-test` order; items have the `get-last-test` shape), `submit-cube-data`, media uploads (`add-rapid-test-photo`, `add-rapid-test-video`, `add-identification-photo`), `finalize-test-submission`
 - **App:** test selection, Cube BLE scan/connect (Android), on-device evaluation via `lib/features/cube/cube_service.dart`, result submission/display; Ergebnisse list (`/results`, from `get-test-history` with infinite scroll, a "Weitere laden" fallback, pull-to-refresh, empty and error states) + detail share `UserTestResult` labels (Ausstehend vs Unbestimmt; mapping pinned by `test/models/user_test_result_labels_test.dart`); web shows Cube stubs
-- **Gap:** review step before finalize; DB-driven test catalog; Ergebnisse list order is by record creation (`createdAt`), while the card shows `testDate` (Cube measurement time), so the two can disagree for a test measured long after it was created
-
+- **Gap:** review step before finalize; DB-driven test catalog
 ### Appointments & video
 
 - **Backend:** `get-doctors`, `get-doctor-slots`, `book-appointment`, `list-appointments`, `get-appointment`, `cancel-appointment`, `get-video-call-token`, doctor availability get/set
