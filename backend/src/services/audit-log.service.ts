@@ -24,6 +24,12 @@ export class AuditLogService {
         return AuditAction.VIEW;
       case 'EXPORT':
         return AuditAction.EXPORT;
+      case 'MFA_ENROLLED':
+        return AuditAction.MFA_ENROLLED;
+      case 'MFA_LOCKED':
+        return AuditAction.MFA_LOCKED;
+      case 'SESSION_REUSE_DETECTED':
+        return AuditAction.SESSION_REUSE_DETECTED;
       default:
         return AuditAction.VIEW;
     }

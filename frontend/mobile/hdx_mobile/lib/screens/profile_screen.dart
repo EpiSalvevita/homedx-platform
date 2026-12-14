@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../config/app_theme.dart';
 import '../l10n/l10n_ext.dart';
+import '../providers/auth_provider.dart';
 import '../services/user_service.dart' show UserData, UserService;
 import '../core/api_service.dart';
 import '../features/cube/cube_service.dart';
@@ -473,6 +474,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             const SizedBox(height: 32),
             _buildSaveButton(),
             const SizedBox(height: 16),
+            ..._buildSecurityEntry(),
           ],
         );
       },
@@ -498,12 +500,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 _buildProfileFields(pairedRows: pairedRows, metrics: metrics),
                 const SizedBox(height: 32),
                 _buildSaveButton(),
+                ..._buildSecurityEntry(),
               ],
             ),
           ),
         );
       },
     );
+  }
+
+  /// Two-factor sign-in entry for roles that can enrol (ADMIN, DOCTOR).
+  List<Widget> _buildSecurityEntry() {
+    final role = context.read<AuthProvider>().userRole;
+    if (role != 'DOCTOR' && role != 'ADMIN') return const [];
+    return [
+      const SizedBox(height: 16),
+      FigmaInsetInfoCard(
+        key: const ValueKey('profile-mfa-entry'),
+        icon: Icons.verified_user_outlined,
+        title: context.l10n.mfaProfileEntry,
+        trailing: const Icon(Icons.chevron_right, color: AppTheme.textColorSecondary),
+        onTap: () => context.go('/security/mfa'),
+      ),
+    ];
   }
 
   Widget _buildCubeSdkCard() {

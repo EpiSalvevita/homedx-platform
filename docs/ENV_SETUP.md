@@ -51,6 +51,16 @@ EMAIL_VERIFICATION_REQUIRED_FROM=
 # TERMS_VERSION=2026-12
 # PRIVACY_VERSION=2026-12
 
+# Sessions: short access token + rotating refresh token (see below)
+# ACCESS_TOKEN_TTL_MINUTES=15
+# REFRESH_TOKEN_TTL_DAYS=30
+
+# Two-factor sign-in (TOTP). Key REQUIRED in production: openssl rand -base64 32
+# MFA_ENCRYPTION_KEY=
+# MFA_ENCRYPTION_KEY_PREVIOUS=
+# Roles that must use MFA: ADMIN (default), ADMIN,DOCTOR, or none
+# MFA_REQUIRED_ROLES=ADMIN
+
 # Optional: transactional email (signup confirmation + password reset)
 # SMTP_HOST=smtp.example.com
 # SMTP_PORT=587
@@ -89,6 +99,10 @@ Emails are trimmed and lower-cased on input and looked up case-insensitively, so
 **`MAIL_LOG_LINKS`**: with `true` and `NODE_ENV=development` or `test`, verification and reset links (which contain single-use secrets) and the recipient are logged, which helps local development without SMTP. In every other case neither recipient nor link is logged.
 
 **`TERMS_VERSION` / `PRIVACY_VERSION`** are the versions `register-account` requires in `acceptedTermsVersion` / `acceptedPrivacyVersion` (the app reads them from `get-be-status-flags`). Change them only together with a legally reviewed update of the published texts (`LegalPage` content); bumping them makes every signup with an old version fail with `LEGAL_VERSION_MISMATCH`. Existing users are not asked to re-consent yet (follow-up).
+
+**Sessions (`ACCESS_TOKEN_TTL_MINUTES`, `REFRESH_TOKEN_TTL_DAYS`).** Login returns a short-lived access token (default 15 min, allowed 1-60) and a rotating refresh token (32 random bytes, stored only as SHA-256 in `RefreshToken`, default 30 days sliding, allowed 1-90). Web: both as HttpOnly cookies (`homedx_auth`, and `homedx_refresh` scoped to the `refresh-session` path; `Secure` + `SameSite=Strict` with `NODE_ENV=production`, `Lax` without `Secure` otherwise so the HTTP LAN preview works). Mobile: refresh token in `flutter_secure_storage`, access token in memory. An expired access token gets `401 {code: "TOKEN_EXPIRED"}`; the app calls `refresh-session` once (concurrent requests share one refresh) and retries. Every refresh revokes the presented token and issues a new one in the same family; presenting a revoked token again revokes the whole family and bumps `tokenVersion` (all sessions of the account end). `logout` (mobile) and `unset-authentication` (web) revoke the family; password reset revokes every family. Known limitation: two browser tabs refreshing at the same instant look like reuse and end the session (the app serialises refreshes within one tab). Out-of-range values stop startup. **Backward compatibility (one release):** clients that do not send `client` in the login body (app builds before this change) still get the old 24 h token without refresh, and 24 h tokens issued before the deploy stay valid until they expire. Remove the legacy path in the next release.
+
+**Two-factor sign-in (`MFA_ENCRYPTION_KEY`, `MFA_ENCRYPTION_KEY_PREVIOUS`, `MFA_REQUIRED_ROLES`).** ADMIN and DOCTOR accounts can enrol a TOTP authenticator (RFC 6238, SHA-1, 6 digits, 30 s, +-1 step, each step accepted once) and get 10 one-time recovery codes (stored as SHA-256). The TOTP secret is encrypted at rest with AES-256-GCM using `MFA_ENCRYPTION_KEY` (32 bytes as base64 or 64 hex characters; **required in production**, startup fails without it; outside production a key is derived from `JWT_SECRET` so dev and tests run without extra setup). Never log or commit the key. **Key rotation:** set the new key as `MFA_ENCRYPTION_KEY` and the old one in `MFA_ENCRYPTION_KEY_PREVIOUS` (comma list); each secret is re-encrypted with the new key on its next successful use. Remove the old key only after every enrolled account has signed in once, otherwise those accounts can no longer verify codes and must re-enrol (an admin clears `mfaEnabled` / `mfaSecretEnc` in the database; there is no self-service reset yet). Losing the key has the same effect. Five wrong codes in a row lock the second factor for 15 minutes; `verify-mfa` is also limited to 5 requests per minute per IP. **`MFA_REQUIRED_ROLES`**: comma list of `ADMIN` / `DOCTOR`, or `none`; default `ADMIN`. A role in the list cannot get a session without MFA: login answers `MFA_ENROLMENT_REQUIRED` with a 5-minute challenge, and the app runs the enrolment before the session starts. **Rollout:** deploy with the default (admins enforced, they enrol at their next login). Doctors are in a grace period: the doctor dashboard shows a "set up two-factor sign-in" banner, and enrolment is available from the profile. Once doctors have enrolled, set `MFA_REQUIRED_ROLES=ADMIN,DOCTOR`; doctors who have not enrolled are then guided through enrolment at login. Old app builds cannot complete MFA (they show the generic login error), so admins and doctors need the updated app first.
 
 Push delivery is optional: without `FIREBASE_SERVICE_ACCOUNT_JSON`, the backend stores in-app notifications and logs push skips.
 

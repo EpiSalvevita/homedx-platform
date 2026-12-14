@@ -9,6 +9,27 @@ export interface MobileResponse {
 
 export interface LoginResponse extends MobileResponse {
   token?: string;
+  /** Mobile clients only (client: "mobile"); web gets it as an HttpOnly cookie. */
+  refreshToken?: string;
+  /** Access token lifetime in seconds (not set for legacy 24 h tokens). */
+  expiresIn?: number;
+  /** Challenge for verify-mfa / mfa-login-enrol-*, with error MFA_REQUIRED or MFA_ENROLMENT_REQUIRED. */
+  mfaToken?: string;
+  /** Shown once after enrolment. */
+  recoveryCodes?: string[];
+}
+
+export interface MfaEnrolStartResponse extends MobileResponse {
+  secret?: string;
+  otpauthUri?: string;
+}
+
+export interface MfaEnrolConfirmResponse extends MobileResponse {
+  recoveryCodes?: string[];
+}
+
+export interface MfaStatusResponse extends MobileResponse {
+  mfa?: { enabled: boolean; eligible: boolean; required: boolean; recoveryCodesRemaining: number };
 }
 
 export interface UserDataResponse extends MobileResponse {

@@ -35,7 +35,10 @@ class AppConstants {
   static const String apiPath = '/gg-homedx-json/gg-api/v1';
 
   // Storage Keys
+  /// Legacy: 24 h access token stored by app builds before the refresh rollout.
   static const String keyAuthToken = 'auth_token';
+  /// Mobile refresh token (secure storage). The access token lives in memory only.
+  static const String keyRefreshToken = 'refresh_token';
   static const String keyUserId = 'user_id';
   static const String keyUserEmail = 'user_email';
   static const String keyUserRole = 'user_role';

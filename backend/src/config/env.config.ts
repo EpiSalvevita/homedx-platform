@@ -1,3 +1,4 @@
+import { createHash, hkdfSync } from 'crypto';
 import { isIP } from 'net';
 
 /**
@@ -15,6 +16,7 @@ export function validateEnvironment(): void {
   getEmailVerificationRequiredFrom();
   getTrustProxySetting();
   validateLegalVersions();
+  validateSessionAndMfaConfig();
 
   const isProd = process.env.NODE_ENV === 'production';
   if (isProd && !process.env.CORS_ORIGINS?.trim()) {
@@ -264,4 +266,105 @@ export function shouldLogMailLinks(): boolean {
     (nodeEnv === 'development' || nodeEnv === 'test') &&
     process.env.MAIL_LOG_LINKS?.trim().toLowerCase() === 'true'
   );
+}
+
+/// ---------------------------------------------------------------------------
+/// Sessions (access + rotating refresh tokens) and MFA
+/// ---------------------------------------------------------------------------
+
+function parseBoundedInt(name: string, fallback: number, min: number, max: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`${name} must be a whole number between ${min} and ${max}`);
+  }
+  const value = Number.parseInt(raw, 10);
+  if (value < min || value > max) {
+    throw new Error(`${name} must be between ${min} and ${max} (got ${raw})`);
+  }
+  return value;
+}
+
+/** Access token lifetime in seconds (ACCESS_TOKEN_TTL_MINUTES, default 15, 1-60). */
+export function getAccessTokenTtlSeconds(): number {
+  return parseBoundedInt('ACCESS_TOKEN_TTL_MINUTES', 15, 1, 60) * 60;
+}
+
+/** Refresh token lifetime in ms, sliding per rotation (REFRESH_TOKEN_TTL_DAYS, default 30, 1-90). */
+export function getRefreshTokenTtlMs(): number {
+  return parseBoundedInt('REFRESH_TOKEN_TTL_DAYS', 30, 1, 90) * 24 * 60 * 60 * 1000;
+}
+
+/** Roles that may enrol a TOTP second factor. */
+export const MFA_ELIGIBLE_ROLES = ['ADMIN', 'DOCTOR'] as const;
+
+/**
+ * Roles that must use a second factor (MFA_REQUIRED_ROLES, comma list of
+ * ADMIN / DOCTOR). Default: ADMIN only. Set to "none" to disable enforcement
+ * (enrolment stays available). Unknown roles stop startup.
+ */
+export function getMfaRequiredRoles(): string[] {
+  const raw = process.env.MFA_REQUIRED_ROLES?.trim();
+  if (raw === undefined || raw === '') return ['ADMIN'];
+  if (raw.toLowerCase() === 'none') return [];
+  const roles = raw.split(',').map((r) => r.trim().toUpperCase()).filter(Boolean);
+  for (const role of roles) {
+    if (!(MFA_ELIGIBLE_ROLES as readonly string[]).includes(role)) {
+      throw new Error(
+        `MFA_REQUIRED_ROLES contains "${role}"; allowed: ${MFA_ELIGIBLE_ROLES.join(', ')} or "none"`,
+      );
+    }
+  }
+  return Array.from(new Set(roles));
+}
+
+export type MfaKey = { id: string; key: Buffer };
+
+function parseMfaKey(name: string, raw: string): MfaKey {
+  const value = raw.trim();
+  let key: Buffer | null = null;
+  if (/^[0-9a-fA-F]{64}$/.test(value)) {
+    key = Buffer.from(value, 'hex');
+  } else if (/^[A-Za-z0-9+/_-]{43}=?$/.test(value)) {
+    key = Buffer.from(value.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+  }
+  if (!key || key.length !== 32) {
+    throw new Error(`${name} must be 32 random bytes, as 64 hex characters or base64 (openssl rand -base64 32)`);
+  }
+  return { id: createHash('sha256').update(key).digest('hex').slice(0, 8), key };
+}
+
+/**
+ * AES-256-GCM keys for TOTP secrets. MFA_ENCRYPTION_KEY encrypts new secrets;
+ * MFA_ENCRYPTION_KEY_PREVIOUS (optional, comma list) only decrypts, for key
+ * rotation: a secret is re-encrypted with the current key on its next use.
+ * Required in production. Outside production a key is derived from
+ * JWT_SECRET so local runs and tests work without extra setup.
+ */
+export function getMfaEncryptionKeys(): { current: MfaKey; previous: MfaKey[] } {
+  const raw = process.env.MFA_ENCRYPTION_KEY?.trim();
+  let current: MfaKey;
+  if (raw) {
+    current = parseMfaKey('MFA_ENCRYPTION_KEY', raw);
+  } else if (isProductionEnv()) {
+    throw new Error('MFA_ENCRYPTION_KEY is required in production (openssl rand -base64 32)');
+  } else {
+    const derived = Buffer.from(
+      hkdfSync('sha256', getJwtSecret(), 'homedx-mfa-dev', 'mfa-secret-key', 32),
+    );
+    current = { id: createHash('sha256').update(derived).digest('hex').slice(0, 8), key: derived };
+  }
+  const previous = (process.env.MFA_ENCRYPTION_KEY_PREVIOUS ?? '')
+    .split(',')
+    .map((k) => k.trim())
+    .filter(Boolean)
+    .map((k) => parseMfaKey('MFA_ENCRYPTION_KEY_PREVIOUS', k));
+  return { current, previous };
+}
+
+export function validateSessionAndMfaConfig(): void {
+  getAccessTokenTtlSeconds();
+  getRefreshTokenTtlMs();
+  getMfaRequiredRoles();
+  getMfaEncryptionKeys();
 }

@@ -1,24 +1,42 @@
 import type { CookieOptions } from 'express';
+import { getRefreshTokenTtlMs } from './env.config';
 
 export const AUTH_COOKIE_NAME = 'homedx_auth';
+/** Web refresh token cookie, sent only to the refresh endpoint (path-scoped). */
+export const REFRESH_COOKIE_NAME = 'homedx_refresh';
+export const REFRESH_COOKIE_PATH = '/gg-homedx-json/gg-api/v1/refresh-session';
 
-export function getAuthCookieOptions(): CookieOptions {
+function baseOptions(): CookieOptions {
   const isProd = process.env.NODE_ENV === 'production';
   return {
     httpOnly: true,
     secure: isProd,
     sameSite: isProd ? 'strict' : 'lax',
-    maxAge: 24 * 60 * 60 * 1000,
-    path: '/',
   };
 }
 
+/** Legacy (pre-refresh) access cookie: 24 h, matching the legacy token. */
+export function getAuthCookieOptions(): CookieOptions {
+  return { ...baseOptions(), maxAge: 24 * 60 * 60 * 1000, path: '/' };
+}
+
+/**
+ * Short-lived access token cookie. The cookie outlives the JWT on purpose
+ * (refresh lifetime): an expired JWT is still sent, so the server can answer
+ * TOKEN_EXPIRED and the client refreshes instead of looking logged out.
+ */
+export function getAccessCookieOptions(): CookieOptions {
+  return { ...baseOptions(), maxAge: getRefreshTokenTtlMs(), path: '/' };
+}
+
+export function getRefreshCookieOptions(): CookieOptions {
+  return { ...baseOptions(), maxAge: getRefreshTokenTtlMs(), path: REFRESH_COOKIE_PATH };
+}
+
 export function getAuthCookieClearOptions(): CookieOptions {
-  const isProd = process.env.NODE_ENV === 'production';
-  return {
-    httpOnly: true,
-    secure: isProd,
-    sameSite: isProd ? 'strict' : 'lax',
-    path: '/',
-  };
+  return { ...baseOptions(), path: '/' };
+}
+
+export function getRefreshCookieClearOptions(): CookieOptions {
+  return { ...baseOptions(), path: REFRESH_COOKIE_PATH };
 }

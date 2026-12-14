@@ -10,6 +10,8 @@ bool isPublicRoute(String location) {
       location.startsWith('/legal/') ||
       location == '/login' ||
       location == '/login/doctor' ||
+      location == '/login/mfa' ||
+      location == '/login/mfa/enrol' ||
       location == '/signup' ||
       location == '/signup/doctor' ||
       location == '/signup/confirmation' ||

@@ -3565,6 +3565,276 @@ abstract class AppLocalizations {
   /// In de, this message translates to:
   /// **'Version {version}'**
   String authConsentVersion(String version);
+
+  /// No description provided for @mfaVerifyTitle.
+  ///
+  /// In de, this message translates to:
+  /// **'Bestätigungscode eingeben'**
+  String get mfaVerifyTitle;
+
+  /// No description provided for @mfaVerifyBody.
+  ///
+  /// In de, this message translates to:
+  /// **'Öffnen Sie Ihre Authenticator-App und geben Sie den 6-stelligen Code für homeDX ein.'**
+  String get mfaVerifyBody;
+
+  /// No description provided for @mfaCodeLabel.
+  ///
+  /// In de, this message translates to:
+  /// **'6-stelliger Code'**
+  String get mfaCodeLabel;
+
+  /// No description provided for @mfaCodeRequired.
+  ///
+  /// In de, this message translates to:
+  /// **'Bitte geben Sie den 6-stelligen Code ein.'**
+  String get mfaCodeRequired;
+
+  /// No description provided for @mfaRecoveryCodeLabel.
+  ///
+  /// In de, this message translates to:
+  /// **'Wiederherstellungscode'**
+  String get mfaRecoveryCodeLabel;
+
+  /// No description provided for @mfaRecoveryCodeRequired.
+  ///
+  /// In de, this message translates to:
+  /// **'Bitte geben Sie einen Wiederherstellungscode ein.'**
+  String get mfaRecoveryCodeRequired;
+
+  /// No description provided for @mfaUseRecoveryCode.
+  ///
+  /// In de, this message translates to:
+  /// **'Stattdessen Wiederherstellungscode verwenden'**
+  String get mfaUseRecoveryCode;
+
+  /// No description provided for @mfaUseAuthenticatorCode.
+  ///
+  /// In de, this message translates to:
+  /// **'Stattdessen Code aus der App verwenden'**
+  String get mfaUseAuthenticatorCode;
+
+  /// No description provided for @mfaVerifyButton.
+  ///
+  /// In de, this message translates to:
+  /// **'Bestätigen'**
+  String get mfaVerifyButton;
+
+  /// No description provided for @mfaBackToLogin.
+  ///
+  /// In de, this message translates to:
+  /// **'Zurück zur Anmeldung'**
+  String get mfaBackToLogin;
+
+  /// No description provided for @mfaEnrolTitle.
+  ///
+  /// In de, this message translates to:
+  /// **'Zwei-Faktor-Anmeldung einrichten'**
+  String get mfaEnrolTitle;
+
+  /// No description provided for @mfaEnrolRequiredBody.
+  ///
+  /// In de, this message translates to:
+  /// **'Für Ihr Konto ist eine Zwei-Faktor-Anmeldung vorgeschrieben. Richten Sie sie jetzt ein, um fortzufahren.'**
+  String get mfaEnrolRequiredBody;
+
+  /// No description provided for @mfaEnrolIntro.
+  ///
+  /// In de, this message translates to:
+  /// **'Bei der Anmeldung geben Sie zusätzlich zum Passwort einen Code aus einer Authenticator-App ein.'**
+  String get mfaEnrolIntro;
+
+  /// No description provided for @mfaEnrolLoading.
+  ///
+  /// In de, this message translates to:
+  /// **'Einrichtung wird vorbereitet …'**
+  String get mfaEnrolLoading;
+
+  /// No description provided for @mfaEnrolStep1.
+  ///
+  /// In de, this message translates to:
+  /// **'1. Fügen Sie homeDX in Ihrer Authenticator-App hinzu: Link öffnen oder den Schlüssel manuell eingeben.'**
+  String get mfaEnrolStep1;
+
+  /// No description provided for @mfaEnrolSecretLabel.
+  ///
+  /// In de, this message translates to:
+  /// **'Schlüssel'**
+  String get mfaEnrolSecretLabel;
+
+  /// No description provided for @mfaEnrolUriLabel.
+  ///
+  /// In de, this message translates to:
+  /// **'Einrichtungslink'**
+  String get mfaEnrolUriLabel;
+
+  /// No description provided for @mfaEnrolOpenApp.
+  ///
+  /// In de, this message translates to:
+  /// **'In Authenticator-App öffnen'**
+  String get mfaEnrolOpenApp;
+
+  /// No description provided for @mfaEnrolStep2.
+  ///
+  /// In de, this message translates to:
+  /// **'2. Geben Sie den Code ein, den die App anzeigt.'**
+  String get mfaEnrolStep2;
+
+  /// No description provided for @mfaEnrolConfirmButton.
+  ///
+  /// In de, this message translates to:
+  /// **'Einrichtung abschließen'**
+  String get mfaEnrolConfirmButton;
+
+  /// No description provided for @mfaRestart.
+  ///
+  /// In de, this message translates to:
+  /// **'Einrichtung neu starten'**
+  String get mfaRestart;
+
+  /// No description provided for @mfaCopy.
+  ///
+  /// In de, this message translates to:
+  /// **'Kopieren'**
+  String get mfaCopy;
+
+  /// No description provided for @mfaCopied.
+  ///
+  /// In de, this message translates to:
+  /// **'In die Zwischenablage kopiert'**
+  String get mfaCopied;
+
+  /// No description provided for @mfaRecoveryTitle.
+  ///
+  /// In de, this message translates to:
+  /// **'Ihre Wiederherstellungscodes'**
+  String get mfaRecoveryTitle;
+
+  /// No description provided for @mfaRecoveryBody.
+  ///
+  /// In de, this message translates to:
+  /// **'Jeder Code funktioniert genau einmal, falls Sie keinen Zugriff auf Ihre Authenticator-App haben. Die Codes werden nur jetzt angezeigt. Bewahren Sie sie sicher auf.'**
+  String get mfaRecoveryBody;
+
+  /// No description provided for @mfaRecoveryCopyAll.
+  ///
+  /// In de, this message translates to:
+  /// **'Alle Codes kopieren'**
+  String get mfaRecoveryCopyAll;
+
+  /// No description provided for @mfaRecoveryAcknowledge.
+  ///
+  /// In de, this message translates to:
+  /// **'Ich habe die Codes sicher gespeichert.'**
+  String get mfaRecoveryAcknowledge;
+
+  /// No description provided for @mfaRecoveryContinue.
+  ///
+  /// In de, this message translates to:
+  /// **'Weiter'**
+  String get mfaRecoveryContinue;
+
+  /// No description provided for @mfaStatusEnabledTitle.
+  ///
+  /// In de, this message translates to:
+  /// **'Zwei-Faktor-Anmeldung ist aktiv'**
+  String get mfaStatusEnabledTitle;
+
+  /// No description provided for @mfaProfileEntry.
+  ///
+  /// In de, this message translates to:
+  /// **'Zwei-Faktor-Anmeldung'**
+  String get mfaProfileEntry;
+
+  /// No description provided for @mfaProfileEntryOn.
+  ///
+  /// In de, this message translates to:
+  /// **'Aktiv'**
+  String get mfaProfileEntryOn;
+
+  /// No description provided for @mfaProfileEntryOff.
+  ///
+  /// In de, this message translates to:
+  /// **'Nicht eingerichtet'**
+  String get mfaProfileEntryOff;
+
+  /// No description provided for @mfaGraceBannerTitle.
+  ///
+  /// In de, this message translates to:
+  /// **'Zwei-Faktor-Anmeldung einrichten'**
+  String get mfaGraceBannerTitle;
+
+  /// No description provided for @mfaGraceBannerBody.
+  ///
+  /// In de, this message translates to:
+  /// **'Schützen Sie Ihr Konto mit einem zweiten Faktor. Für ärztliche Konten wird die Zwei-Faktor-Anmeldung künftig verpflichtend.'**
+  String get mfaGraceBannerBody;
+
+  /// No description provided for @mfaGraceBannerAction.
+  ///
+  /// In de, this message translates to:
+  /// **'Jetzt einrichten'**
+  String get mfaGraceBannerAction;
+
+  /// No description provided for @mfaGraceBannerDismiss.
+  ///
+  /// In de, this message translates to:
+  /// **'Hinweis schließen'**
+  String get mfaGraceBannerDismiss;
+
+  /// No description provided for @mfaErrorInvalidCode.
+  ///
+  /// In de, this message translates to:
+  /// **'Der Code ist ungültig oder wurde bereits verwendet. Bitte warten Sie auf den nächsten Code.'**
+  String get mfaErrorInvalidCode;
+
+  /// No description provided for @mfaErrorLocked.
+  ///
+  /// In de, this message translates to:
+  /// **'Zu viele falsche Codes. Die Zwei-Faktor-Anmeldung ist für 15 Minuten gesperrt.'**
+  String get mfaErrorLocked;
+
+  /// No description provided for @mfaErrorChallengeExpired.
+  ///
+  /// In de, this message translates to:
+  /// **'Die Anmeldung ist abgelaufen. Bitte melden Sie sich erneut an.'**
+  String get mfaErrorChallengeExpired;
+
+  /// No description provided for @mfaErrorEnrolmentExpired.
+  ///
+  /// In de, this message translates to:
+  /// **'Die Einrichtung ist abgelaufen. Bitte starten Sie sie erneut.'**
+  String get mfaErrorEnrolmentExpired;
+
+  /// No description provided for @mfaErrorAlreadyEnabled.
+  ///
+  /// In de, this message translates to:
+  /// **'Die Zwei-Faktor-Anmeldung ist bereits aktiv.'**
+  String get mfaErrorAlreadyEnabled;
+
+  /// No description provided for @mfaErrorNotEligible.
+  ///
+  /// In de, this message translates to:
+  /// **'Für dieses Konto ist keine Zwei-Faktor-Anmeldung vorgesehen.'**
+  String get mfaErrorNotEligible;
+
+  /// No description provided for @mfaErrorRateLimited.
+  ///
+  /// In de, this message translates to:
+  /// **'Zu viele Versuche. Bitte warten Sie eine Minute.'**
+  String get mfaErrorRateLimited;
+
+  /// No description provided for @mfaErrorGeneric.
+  ///
+  /// In de, this message translates to:
+  /// **'Die Bestätigung ist fehlgeschlagen. Bitte versuchen Sie es erneut.'**
+  String get mfaErrorGeneric;
+
+  /// Number of unused MFA recovery codes
+  ///
+  /// In de, this message translates to:
+  /// **'Verbleibende Wiederherstellungscodes: {count}'**
+  String mfaStatusRemaining(int count);
 }
 
 class _AppLocalizationsDelegate

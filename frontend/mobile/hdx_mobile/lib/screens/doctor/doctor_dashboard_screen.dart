@@ -11,6 +11,7 @@ import '../../services/user_service.dart';
 import '../../utils/app_assets.dart';
 import '../../widgets/doctor_appointment_card.dart';
 import '../../widgets/email_verification_banner.dart';
+import '../../widgets/mfa_grace_banner.dart';
 import '../../widgets/figma_ui.dart';
 import '../../widgets/web/adaptive_screen.dart';
 import '../../widgets/web/web_page_header.dart';
@@ -119,6 +120,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                       ),
                       physics: const AlwaysScrollableScrollPhysics(),
                       children: [
+                        const MfaGraceBanner(),
                         if (_emailVerified == false) ...[
                           EmailVerificationBanner(
                             emailVerified: _emailVerified,
