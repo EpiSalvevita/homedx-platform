@@ -7,7 +7,7 @@ Stack in `deploy/prod/`: nginx (TLS, security headers, rate limiting, Flutter we
 ## 1. Host requirements
 
 - Linux x86_64 or arm64 VM, 2 vCPU, 4 GB RAM minimum (resource limits in the compose file sum to about 6 GB ceilings, typical use is far lower), 40 GB disk plus room for uploaded media (videos up to 100 MB each) and backups.
-- Docker Engine 24+ with the Compose plugin (`docker compose version`), `age` (backups, `apt install age`), `cron` or systemd timers.
+- Docker Engine 24+ with the Compose plugin (the backend image runs Node 24 LTS, pinned to `node:24.24.0-alpine`; nothing is needed on the host) (`docker compose version`), `age` (backups, `apt install age`), `cron` or systemd timers.
 - Public DNS: `APP_DOMAIN` (app + API) and `ERRORS_DOMAIN` (GlitchTip) pointing at the host, ports 80 and 443 reachable.
 - Outbound: SMTP, Stripe/PayPal, Firebase (FCM), Daily.co. The `db` and `errors_db` networks are internal (no internet); only `edge` has egress.
 

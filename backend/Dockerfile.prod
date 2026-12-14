@@ -2,10 +2,9 @@
 # Production image for deploy/prod. Multi-stage, runs as the unprivileged "node" user.
 # Build context: backend/    (docker build -f Dockerfile.prod backend)
 
-# TODO: switch the three FROM lines to node:22-alpine once branch chore/node-22 has merged (not merged yet; keep the
-# runtime on the same Node major as backend/Dockerfile and the CI).
+# Node 24 LTS, exact pin (same as backend/Dockerfile and CI in PR #55).
 # ---- 1. build: full deps, prisma client, TypeScript build ----
-FROM node:20-alpine AS build
+FROM node:24.24.0-alpine AS build
 RUN apk add --no-cache openssl
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -16,7 +15,7 @@ COPY src ./src
 RUN ./node_modules/.bin/prisma generate && npm run build
 
 # ---- 2. prod-deps: production node_modules only ----
-FROM node:20-alpine AS prod-deps
+FROM node:24.24.0-alpine AS prod-deps
 RUN apk add --no-cache openssl
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -27,7 +26,7 @@ RUN npm ci --omit=dev --legacy-peer-deps \
  && npm cache clean --force
 
 # ---- 3. runtime ----
-FROM node:20-alpine AS runtime
+FROM node:24.24.0-alpine AS runtime
 RUN apk add --no-cache openssl wget
 WORKDIR /app
 ENV NODE_ENV=production PORT=4000
