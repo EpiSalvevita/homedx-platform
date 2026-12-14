@@ -70,3 +70,15 @@ deploy/prod/certs/
 deploy/prod/backups/
 deploy/prod/acme/
 deploy/prod/web/
+# Release signing material (never commit)
+*.jks
+*.keystore
+key.properties
+frontend/mobile/hdx_mobile/ios/Flutter/Signing.xcconfig
+*.p12
+*.mobileprovision
+*.p8
+frontend/mobile/hdx_mobile/ios/**/*.pem
+frontend/mobile/hdx_mobile/ios/**/*.cer
+frontend/mobile/hdx_mobile/android/**/*.pem
+frontend/mobile/hdx_mobile/android/**/*.cer

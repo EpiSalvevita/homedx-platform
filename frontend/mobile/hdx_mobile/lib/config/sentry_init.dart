@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
@@ -13,7 +14,10 @@ import 'sentry_scrubber.dart';
 /// tracking and native breadcrumbs are OFF because native events bypass the
 /// Dart scrubber hooks. Native crashes are therefore not reported. Tracing is
 /// hard-coded off. All events pass through the fail-closed allowlist scrubber.
-Future<void> runWithErrorTracking(FutureOr<void> Function() appRunner) async {
+Future<void> runWithErrorTracking(
+  FutureOr<void> Function() appRunner, {
+  @visibleForTesting Future<void> Function(String dsn, FutureOr<void> Function() appRunner) initAndRun = _initAndRun,
+}) async {
   final dsn = dotenv.env['SENTRY_DSN']?.trim() ?? '';
   if (dsn.isEmpty) {
     await appRunner();
@@ -21,13 +25,15 @@ Future<void> runWithErrorTracking(FutureOr<void> Function() appRunner) async {
   }
   var started = false;
   try {
-    await _initAndRun(dsn, () {
+    await initAndRun(dsn, () {
       started = true;
       return appRunner();
     });
   } catch (_) {
-    // Invalid DSN or SDK failure must never stop the app: run it without error tracking (never twice).
-    if (!started) await appRunner();
+    // Once the app runner has started, its errors are the app's: never swallow them.
+    if (started) rethrow;
+    // Invalid DSN or SDK start-up failure must never stop the app: run it without error tracking.
+    await appRunner();
   }
 }
 
@@ -48,6 +54,7 @@ Future<void> _initAndRun(String dsn, FutureOr<void> Function() appRunner) async 
     options.enableWatchdogTerminationTracking = false;
     options.enableAppHangTracking = false;
     options.enableNdkScopeSync = false;
+    options.autoInitializeNativeSdk = false; // the native SDK is never started (see AndroidManifest.xml)
     options.enablePrintBreadcrumbs = false;
     options.attachScreenshot = false;
     options.attachViewHierarchy = false;

@@ -1,2 +1,5 @@
 #include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"
 #include "Generated.xcconfig"
+// Default bundle id; override (with DEVELOPMENT_TEAM) in the untracked ios/Flutter/Signing.xcconfig.
+HDX_BUNDLE_ID = com.homedx.app
+#include? "Signing.xcconfig"

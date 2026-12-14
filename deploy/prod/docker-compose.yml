@@ -238,7 +238,7 @@ services:
       GLITCHTIP_MAX_EVENT_LIFE_DAYS: ${GLITCHTIP_RETENTION_DAYS:-30}
       # The admin UI is reached through an SSH tunnel at https://localhost:8443 (nginx admin listener); the browser
       # Origin there differs from GLITCHTIP_DOMAIN, so Django's CSRF origin check must trust it explicitly.
-      CSRF_TRUSTED_ORIGINS: https://${ERRORS_DOMAIN},https://localhost:8443,https://127.0.0.1:8443
+      CSRF_TRUSTED_ORIGINS: https://localhost:8443,https://127.0.0.1:8443
       SESSION_COOKIE_SECURE: "true"
       CSRF_COOKIE_SECURE: "true"
     networks: [errors_db]

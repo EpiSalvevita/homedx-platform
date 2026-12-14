@@ -199,8 +199,10 @@ server {
 }
 
 # ---- GlitchTip UI/admin: separate listener, published only on the host's loopback (or a VPN address) ----
-# Access: ssh -L 8443:127.0.0.1:8443 <host>, then https://localhost:8443 (certificate name mismatch is expected;
-# or map ERRORS_DOMAIN to 127.0.0.1 in your hosts file). Never publish this port on a public address.
+# Access: ssh -L 8443:127.0.0.1:8443 <host>, then open https://localhost:8443 (certificate name mismatch is expected).
+# Only the origins listed in CSRF_TRUSTED_ORIGINS (docker-compose.yml: localhost and 127.0.0.1 on :8443) can log in;
+# a hosts-file alias for ERRORS_DOMAIN fails closed (CSRF 403) unless its https://<name>:8443 origin is added there.
+# Never publish this port on a public address.
 server {
     listen 8443 ssl;
     http2 on;
@@ -218,9 +220,10 @@ server {
 
     location / {
         limit_req zone=api burst=40 nodelay;
-        include /etc/nginx/snippets/security-headers.conf;
         proxy_http_version 1.1;
-        proxy_set_header Host ${ERRORS_DOMAIN};   # Django ALLOWED_HOSTS/CSRF expect the public name
+        # Host is the public name so Django's ALLOWED_HOSTS check passes; the browser Origin is passed through
+        # unchanged and must be in CSRF_TRUSTED_ORIGINS. (Security headers are inherited from the server block.)
+        proxy_set_header Host ${ERRORS_DOMAIN};
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto https;

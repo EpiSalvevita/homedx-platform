@@ -28,7 +28,9 @@ MODE="$(stat -c '%a' "$IDENTITY")"
 [[ "${MODE: -2}" == "00" ]] || die "identity file is accessible by group/others (mode $MODE); chmod 600 it"
 [[ -n "$BACKUP" && -r "$BACKUP" ]] || die "no backup file found"
 command -v age >/dev/null || die "age is not installed"
-if [[ -r "$BACKUP.sha256" ]]; then
+if [[ ! -r "$BACKUP.sha256" ]]; then
+  echo "restore-test: WARNING: no $BACKUP.sha256 sidecar; integrity of the backup was not checked" >&2
+else
   [[ "$(sha256sum "$BACKUP" | cut -d' ' -f1)" == "$(cut -d' ' -f1 < "$BACKUP.sha256")" ]] || die "SHA-256 mismatch against sidecar"
 fi
 

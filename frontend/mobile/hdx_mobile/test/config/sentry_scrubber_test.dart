@@ -9,14 +9,49 @@ const uuid = '123e4567-e89b-12d3-a456-426614174000';
 const cuid = 'cjld2cjxh0000qzrmn831i7rn';
 
 void main() {
-  test('invalid DSN falls back to running the app exactly once', () async {
-    dotenv.loadFromString(envString: 'SENTRY_DSN=not a dsn');
-    var runs = 0;
-    await runWithErrorTracking(() => runs++);
-    expect(runs, 1);
-    dotenv.loadFromString(envString: 'SENTRY_DSN=');
-    await runWithErrorTracking(() => runs++);
-    expect(runs, 2);
+  group('runWithErrorTracking', () {
+    test('no DSN: runner runs once, SDK init is not called', () async {
+      dotenv.loadFromString(envString: 'SENTRY_DSN=');
+      var runs = 0, inits = 0;
+      await runWithErrorTracking(() => runs++, initAndRun: (_, _) async => inits++);
+      expect([runs, inits], [1, 0]);
+    });
+
+    test('init fails before the runner: app runs once without tracking', () async {
+      dotenv.loadFromString(envString: 'SENTRY_DSN=not a dsn');
+      var runs = 0, inits = 0;
+      await runWithErrorTracking(
+        () => runs++,
+        initAndRun: (_, _) async {
+          inits++;
+          throw ArgumentError('bad dsn');
+        },
+      );
+      expect([runs, inits], [1, 1]);
+    });
+
+    test('real SDK with an invalid DSN falls back to running the app once', () async {
+      dotenv.loadFromString(envString: 'SENTRY_DSN=not a dsn');
+      var runs = 0;
+      await runWithErrorTracking(() => runs++);
+      expect(runs, 1);
+    });
+
+    test('errors thrown by the started app are rethrown, runner not run twice', () async {
+      dotenv.loadFromString(envString: 'SENTRY_DSN=https://k@example.invalid/1');
+      var runs = 0;
+      await expectLater(
+        runWithErrorTracking(
+          () {
+            runs++;
+            throw StateError('bootstrap failed');
+          },
+          initAndRun: (_, runner) async => await runner(),
+        ),
+        throwsStateError,
+      );
+      expect(runs, 1);
+    });
   });
 
   test('paths and urls', () {

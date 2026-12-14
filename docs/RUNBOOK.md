@@ -64,7 +64,8 @@ cd deploy/prod
 docker compose stop backend
 # 1. Safety copy of the current state (DB only: the backend is stopped, uploads are not touched by this restore).
 #    Not pruned by retention and renamed so that it cannot be mistaken for a regular backup. BACKUP_DIR comes from .env.
-BACKUP_DIR="${BACKUP_DIR:-$PWD/backups}"
+# BACKUP_DIR: export it, or read it from .env as the scripts do (default: ./backups)
+BACKUP_DIR="${BACKUP_DIR:-$(sed -n 's/^BACKUP_DIR=//p' .env | tail -n1)}"; BACKUP_DIR="${BACKUP_DIR:-$PWD/backups}"
 BACKUP_INCLUDE_UPLOADS=false BACKUP_SKIP_PRUNE=true ./backup/backup.sh
 SAFETY="$(ls -1t "$BACKUP_DIR"/homedx-db-*.dump.age | head -n1)"   # the file just written
 PRE="$BACKUP_DIR/pre-restore-$(date -u +%Y%m%dT%H%M%SZ).dump.age"
@@ -73,7 +74,7 @@ mv "$SAFETY" "$PRE" && mv "$SAFETY.sha256" "$PRE.sha256"
 RESTORE_SHA256=<hex from the off-host record> ./backup/restore.sh "$BACKUP_DIR/homedx-db-<UTC>.dump.age" /secure/homedx-backup.key homedx
 #   prompts: type the database name to confirm; restores into a temporary database first (as the application role),
 #   then swaps it in. The previous database is KEPT as <db>_old_<time> by default (RESTORE_KEEP_OLD=true is the default).
-#   RESTORE_KEEP_OLD=false is refused unless RESTORE_SAFETY_DUMP=<fresh safety dump> exists.
+#   RESTORE_KEEP_OLD=false is refused unless RESTORE_SAFETY_DUMP=<safety dump> exists, is younger than 60 minutes and has a matching .sha256 sidecar.
 # 3. Re-apply Art. 17 erasures (below) BEFORE starting the backend.
 docker compose up -d backend                # runs migrate deploy for any newer migrations
 curl -fsS https://<APP_DOMAIN>/health/ready

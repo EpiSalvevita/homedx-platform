@@ -21,6 +21,7 @@ description: Documentation index for homeDX platform
 - `NAS_DEPLOY.md` – LAN preview deploy (Docker on NAS)
 - `PROD_DEPLOY.md` – Production deployment (EU, Docker Compose, TLS, backups, GlitchTip error tracking)
 - `RUNBOOK.md` – Operations: monitoring, incident and PHI/vigilance escalation, restore, secret rotation
+- `RELEASE_SIGNING.md` – Android upload keystore, key.properties, AAB build, Play App Signing
 - `IOS_SETUP.md` – iOS build on a Mac with a free Apple ID and the local Cube SDK
 
 ## Frontend

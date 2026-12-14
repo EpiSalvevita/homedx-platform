@@ -11,8 +11,8 @@
 #     (HOMEDX_DB_USER). The superuser (POSTGRES_USER) is only used to create/rename/drop databases.
 #   * Only if that fully succeeds is the target renamed aside and the temporary database renamed into place.
 #   * The previous database is KEPT as <target>_old_<stamp> by default (RESTORE_KEEP_OLD=true). Dropping it
-#     (RESTORE_KEEP_OLD=false) is refused unless RESTORE_SAFETY_DUMP=<path to a backup made minutes ago, DB-only>
-#     exists, so a bad restore can always be rolled back.
+#     (RESTORE_KEEP_OLD=false) is refused unless RESTORE_SAFETY_DUMP=<DB-only backup, younger than 60 minutes,
+#     with a matching .sha256 sidecar> exists, so a bad restore can always be rolled back.
 #   Interactive confirmation: type the target database name. Non-interactive: RESTORE_ASSUME_YES=<database name>.
 #
 # Config: COMPOSE_FILE (default ../docker-compose.yml), DB_SERVICE (default postgres), POSTGRES_USER (superuser),
@@ -61,6 +61,11 @@ KEEP_OLD="${RESTORE_KEEP_OLD:-true}"
 if [[ "$KEEP_OLD" != "true" ]]; then
   [[ -n "${RESTORE_SAFETY_DUMP:-}" && -s "$RESTORE_SAFETY_DUMP" ]] \
     || die "RESTORE_KEEP_OLD=false needs RESTORE_SAFETY_DUMP=<fresh DB-only backup file>; refusing to drop the old database"
+  [[ -n "$(find "$RESTORE_SAFETY_DUMP" -mmin -60 2>/dev/null)" ]] \
+    || die "RESTORE_SAFETY_DUMP is older than 60 minutes; make a fresh safety backup"
+  [[ -r "$RESTORE_SAFETY_DUMP.sha256" ]] \
+    && [[ "$(sha256sum "$RESTORE_SAFETY_DUMP" | cut -d' ' -f1)" == "$(cut -d' ' -f1 < "$RESTORE_SAFETY_DUMP.sha256")" ]] \
+    || die "RESTORE_SAFETY_DUMP has no matching .sha256 sidecar"
 fi
 
 echo "restore: about to REPLACE database '$TARGET' in service '$DB_SERVICE' with the contents of $BACKUP"
@@ -116,6 +121,8 @@ Manual recovery (as $PGADMIN, in psql -d postgres), choose one:
 EOF
   exit 1
 fi
+# The swapped-in database must not be connectable by PUBLIC (same state as a freshly initialised volume).
+"${PSQL[@]}" -c "REVOKE ALL ON DATABASE \"$TARGET\" FROM PUBLIC"
 if [[ "$KEEP_OLD" == "true" ]]; then
   echo "restore: previous database kept as '$OLDDB'. Drop it only after verification (and the Art. 17 re-application, docs/RUNBOOK.md section 5)."
 else
