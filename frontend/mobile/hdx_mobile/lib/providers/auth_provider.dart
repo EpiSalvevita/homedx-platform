@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../services/auth_service.dart';
 
@@ -130,21 +131,25 @@ class AuthProvider with ChangeNotifier {
   Future<void> Function()? beforeLogout;
   Future<void>? _logoutRun;
 
-  /// A second call while a logout is running awaits the first one.
+  /// A second call while a logout is running awaits the first one. The
+  /// in-flight marker is set before the hook runs, so a logout() triggered from
+  /// the hook (e.g. 401 during unregister) cannot recurse.
   Future<void> logout() {
     final running = _logoutRun;
     if (running != null) return running;
     if (!_isAuthenticated) return Future.value();
-    late final Future<void> run;
-    run = _doLogout().whenComplete(() {
-      if (identical(_logoutRun, run)) _logoutRun = null;
+    final completer = Completer<void>();
+    _logoutRun = completer.future;
+    _doLogout().whenComplete(() {
+      _logoutRun = null;
+      completer.complete();
     });
-    _logoutRun = run;
-    return run;
+    return completer.future;
   }
 
   Future<void> _doLogout() async {
 
+    await Future<void>.value();
     final hook = beforeLogout;
     if (hook != null) {
       try {

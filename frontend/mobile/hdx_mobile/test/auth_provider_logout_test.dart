@@ -74,7 +74,7 @@ void main() {
       calls++;
       auth.logout(); // what apiService.onUnauthorized does: not awaited
     };
-    await auth.logout();
+    await auth.logout().timeout(const Duration(seconds: 5));
     expect(calls, 1);
     expect(events, ['service.logout']);
   });
