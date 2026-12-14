@@ -123,11 +123,10 @@ class _SignupScreenState extends State<SignupScreen> {
     if (success && mounted) {
       final confirmationPath =
           widget.isDoctor ? '/signup/doctor/confirmation' : '/signup/confirmation';
+      // Email via GoRouter extra, not the URL (keeps it out of web history).
       context.go(
-        Uri(
-          path: confirmationPath,
-          queryParameters: {'email': _emailController.text.trim()},
-        ).toString(),
+        confirmationPath,
+        extra: <String, String>{'email': _emailController.text.trim()},
       );
     } else if (mounted) {
       final error = authProvider.error;
@@ -263,6 +262,7 @@ class _SignupScreenState extends State<SignupScreen> {
     required String text,
     required String linkLabel,
     required String legalPageType,
+    required String? version,
   }) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -287,15 +287,34 @@ class _SignupScreenState extends State<SignupScreen> {
                     style: FigmaUi.rubik(fontSize: 15, color: AppTheme.textColor),
                   ),
                 ),
-                const SizedBox(height: 4),
-                GestureDetector(
-                  // push keeps the filled-in form when the user comes back.
-                  onTap: () => context.push('/legal/$legalPageType'),
-                  child: Text(
-                    linkLabel,
-                    style: FigmaUi.rubik(fontSize: 15, color: AppTheme.primaryBlue)
-                        .copyWith(decoration: TextDecoration.underline),
-                  ),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 4,
+                  children: [
+                    Semantics(
+                      link: true,
+                      child: TextButton(
+                        // push keeps the filled-in form when the user comes back.
+                        onPressed: () => context.push('/legal/$legalPageType'),
+                        style: authLinkButtonStyle(
+                          padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 8),
+                        ),
+                        child: Text(
+                          linkLabel,
+                          style: FigmaUi.rubik(fontSize: 15, color: AppTheme.primaryBlue)
+                              .copyWith(decoration: TextDecoration.underline),
+                        ),
+                      ),
+                    ),
+                    if (version != null)
+                      Text(
+                        context.l10n.authConsentVersion(version),
+                        style: FigmaUi.bodyLight(
+                          fontSize: 14,
+                          color: AppTheme.textColorSecondary,
+                        ),
+                      ),
+                  ],
                 ),
               ],
             ),
@@ -316,6 +335,7 @@ class _SignupScreenState extends State<SignupScreen> {
           text: context.l10n.authConsentTermsText,
           linkLabel: context.l10n.authConsentTermsLink,
           legalPageType: 'TERMS_CONDITIONS',
+          version: _legalVersions?.terms,
         ),
         const SizedBox(height: 8),
         _consentRow(
@@ -325,6 +345,7 @@ class _SignupScreenState extends State<SignupScreen> {
           text: context.l10n.authConsentPrivacyText,
           linkLabel: context.l10n.authConsentPrivacyLink,
           legalPageType: 'PRIVACY_POLICY',
+          version: _legalVersions?.privacy,
         ),
         if (!_consentGiven) ...[
           const SizedBox(height: 8),

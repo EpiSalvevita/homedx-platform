@@ -25,8 +25,9 @@ PORT=4000
 NODE_ENV=development
 APP_URL=http://localhost:4000
 
-# Behind a reverse proxy (nginx): trust X-Forwarded-For from it (default off)
-# TRUST_PROXY=1
+# Behind a reverse proxy (nginx) that is the only way in: trust X-Forwarded-For
+# from it (default off; see below for accepted values)
+# TRUST_PROXY=loopback
 
 # Dev only: log mail links (contain secrets); needs NODE_ENV=development or test
 # MAIL_LOG_LINKS=true
@@ -77,9 +78,13 @@ EMAIL_VERIFICATION_REQUIRED_FROM=
 
 Without `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS`, the backend still starts but **does not send** signup or password-reset mail (it logs that SMTP is missing; links are only logged with `MAIL_LOG_LINKS=true` in development). After changing SMTP vars in Docker, recreate the container so `env_file` reloads (`docker compose up -d --force-recreate backend`).
 
-**`EMAIL_VERIFICATION_REQUIRED_FROM`** turns on the login gate for unverified accounts. Only accounts whose `createdAt` is on or after this date and that have `emailVerified=false` are refused (`login` returns `error: "EMAIL_NOT_VERIFIED"`, no token, only after the password matched). Accounts created earlier keep logging in and see a reminder banner in the app, so existing (mostly unverified) users are not locked out. Empty or unset means the gate is OFF. A value that is not a valid date stops the server at startup instead of silently disabling the gate. Set it only once SMTP delivery works in that environment, otherwise new users cannot get their confirmation mail. The gate is checked at login only: sessions (JWTs, 24 h) issued before the variable was set are not re-checked and stay valid until they expire or the user logs out. A successful password reset also marks the email as verified (the reset link proved mailbox ownership). `resend-verification-email` is limited per account (60 s cooldown, at most 5 per hour); above that it answers with the same neutral message without rotating the link.
+**`EMAIL_VERIFICATION_REQUIRED_FROM`** turns on the login gate for unverified accounts. Only accounts whose `createdAt` is on or after this date and that have `emailVerified=false` are refused (`login` returns `error: "EMAIL_NOT_VERIFIED"`, no token, only after the password matched). Accounts created earlier keep logging in and see a reminder banner in the app, so existing (mostly unverified) users are not locked out. Empty or unset means the gate is OFF. A value that is not a valid date stops the server at startup instead of silently disabling the gate. Set it only once SMTP delivery works in that environment, otherwise new users cannot get their confirmation mail. The gate is checked at login only: sessions (JWTs, 24 h) issued before the variable was set are not re-checked and stay valid until they expire or the user logs out. A successful password reset also marks the email as verified (the reset link proved mailbox ownership). `resend-verification-email` and `request-password-reset` are limited per account (60 s cooldown, at most 5 per hour, enforced atomically in the database); above that they answer with the same neutral message without rotating the link, and the mail is sent in the background so response time does not depend on SMTP. The effective cut-off is logged at startup.
 
-**`TRUST_PROXY`** sets Express `trust proxy`. Unset, empty or `false`: off, the client IP is the TCP peer. A number is a hop count (`1` = one proxy in front); anything else goes to Express as an address list (`loopback`, `172.18.0.0/16`, comma-separated). `true` is refused at startup because any client could then spoof `X-Forwarded-For` and evade the per-IP throttle. Behind nginx (NAS) this is needed so the login/registration limits apply per client; see [`NAS_DEPLOY.md`](NAS_DEPLOY.md).
+Emails are trimmed and lower-cased on input and looked up case-insensitively, so legacy accounts stored in mixed case keep working; registration rejects an address that differs from an existing one only in case.
+
+**`TERMS_VERSION` / `PRIVACY_VERSION`** must be at most 64 characters (checked at startup). At startup the backend also compares them with the `version` of the active `TERMS_CONDITIONS` / `PRIVACY_POLICY` legal pages and logs a warning on any mismatch or missing page.
+
+**`TRUST_PROXY`** sets Express `trust proxy`. Unset, empty or `false`: off, the client IP is the TCP peer. Accepted: a hop count 1-3, `loopback`, or a comma list of proxy addresses/CIDRs (IPv4 /8 or longer, IPv6 /32 or longer). Refused at startup with an explanatory error: `true`, `*`, `all`, `0.0.0.0/0`, `::/0`, hop counts 0 or above 3, wider ranges, IPv4-mapped ranges like `::ffff:0:0/96`, `uniquelocal`, `linklocal`. Only set it when the backend cannot be reached except through the proxy; otherwise direct clients can spoof `X-Forwarded-For`. See [`NAS_DEPLOY.md`](NAS_DEPLOY.md).
 
 **`MAIL_LOG_LINKS`**: with `true` and `NODE_ENV=development` or `test`, verification and reset links (which contain single-use secrets) and the recipient are logged, which helps local development without SMTP. In every other case neither recipient nor link is logged.
 

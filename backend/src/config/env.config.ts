@@ -1,3 +1,5 @@
+import { isIP } from 'net';
+
 /**
  * Centralized environment validation.
  * Fail fast at startup if required secrets are missing.
@@ -12,6 +14,7 @@ export function validateEnvironment(): void {
   // Throws on an unparseable value so a typo cannot silently disable the gate.
   getEmailVerificationRequiredFrom();
   getTrustProxySetting();
+  validateLegalVersions();
 
   const isProd = process.env.NODE_ENV === 'production';
   if (isProd && !process.env.CORS_ORIGINS?.trim()) {
@@ -156,6 +159,29 @@ export type LegalVersions = { terms: string; privacy: string };
  * Current terms and privacy versions (TERMS_VERSION / PRIVACY_VERSION).
  * Bump these only together with a legally reviewed change of the published text.
  */
+export const MAX_LEGAL_VERSION_LENGTH = 64;
+
+/** Startup check: versions must fit what register-account accepts (MaxLength 64). */
+export function validateLegalVersions(): void {
+  const current = getCurrentLegalVersions();
+  for (const [name, value] of [
+    ['TERMS_VERSION', current.terms],
+    ['PRIVACY_VERSION', current.privacy],
+  ] as const) {
+    if (value.length > MAX_LEGAL_VERSION_LENGTH) {
+      throw new Error(`${name} must be at most ${MAX_LEGAL_VERSION_LENGTH} characters`);
+    }
+  }
+}
+
+/** One-line description of the email verification gate for the startup log. */
+export function describeEmailVerificationGate(): string {
+  const cutoff = getEmailVerificationRequiredFrom();
+  return cutoff
+    ? `Email verification gate ON: unverified accounts created at or after ${cutoff.toISOString()} cannot log in`
+    : 'Email verification gate OFF (EMAIL_VERIFICATION_REQUIRED_FROM not set)';
+}
+
 export function getCurrentLegalVersions(): LegalVersions {
   return {
     terms: process.env.TERMS_VERSION?.trim() || DEFAULT_TERMS_VERSION,
@@ -163,27 +189,72 @@ export function getCurrentLegalVersions(): LegalVersions {
   };
 }
 
+const TRUST_ALL_SPELLINGS = new Set(['true', '*', 'all', 'any', '0.0.0.0/0', '::/0', '0/0']);
+const TRUST_PROXY_NAMES = new Set(['loopback']);
+const MAX_TRUST_PROXY_HOPS = 3;
+
+function trustProxyError(detail: string): Error {
+  return new Error(
+    `TRUST_PROXY is invalid: ${detail}. Use a hop count (1-${MAX_TRUST_PROXY_HOPS}), "loopback", or the proxy address/CIDR (IPv4 /8 or longer, IPv6 /32 or longer). Leave it unset when the backend is reachable without the proxy.`,
+  );
+}
+
+function validateTrustProxyEntry(entry: string): void {
+  const lower = entry.toLowerCase();
+  if (TRUST_ALL_SPELLINGS.has(lower)) {
+    throw trustProxyError(`"${entry}" trusts every client`);
+  }
+  if (TRUST_PROXY_NAMES.has(lower)) return;
+  if (lower === 'linklocal' || lower === 'uniquelocal') {
+    throw trustProxyError(`"${entry}" covers whole private ranges (LAN clients could spoof X-Forwarded-For)`);
+  }
+  const [address, prefixRaw, ...rest] = entry.split('/');
+  const family = isIP(address);
+  if (!family || rest.length > 0) {
+    throw trustProxyError(`"${entry}" is not an IP address or CIDR`);
+  }
+  if (prefixRaw === undefined) return;
+  if (!/^\d+$/.test(prefixRaw)) {
+    throw trustProxyError(`"${entry}" has an invalid prefix`);
+  }
+  const prefix = Number.parseInt(prefixRaw, 10);
+  if (family === 4) {
+    if (prefix < 8 || prefix > 32) throw trustProxyError(`"${entry}" is wider than /8`);
+    return;
+  }
+  if (prefix > 128) throw trustProxyError(`"${entry}" has an invalid prefix`);
+  if (/^::ffff:/i.test(address) && prefix < 104) {
+    // IPv4-mapped range: ::ffff:0:0/96 would trust every IPv4 client.
+    throw trustProxyError(`"${entry}" is an IPv4-mapped range wider than /8`);
+  }
+  if (prefix < 32) throw trustProxyError(`"${entry}" is wider than /32`);
+}
+
 /**
  * Express 'trust proxy' setting from TRUST_PROXY. Default (unset/empty/false):
- * off, req.ip is the socket peer. A number is a hop count; any other value is
- * passed to Express as-is (e.g. "loopback", "172.18.0.0/16", comma lists).
- * "true" (trust every hop) is refused because any client could then spoof
- * X-Forwarded-For and evade the per-IP throttler.
+ * off, req.ip is the socket peer. A number is a hop count (1-3); otherwise a
+ * comma list of "loopback", IP addresses or CIDRs. Trust-all spellings, huge
+ * ranges and the named private ranges are refused: any client in a trusted
+ * range could spoof X-Forwarded-For and evade the per-IP throttler.
  */
 export function getTrustProxySetting(): number | string | undefined {
   const raw = process.env.TRUST_PROXY?.trim();
   if (!raw || raw.toLowerCase() === 'false') {
     return undefined;
   }
-  if (raw.toLowerCase() === 'true') {
-    throw new Error(
-      'TRUST_PROXY=true would trust any X-Forwarded-For header. Use a hop count (e.g. 1) or the proxy address/CIDR.',
-    );
-  }
   if (/^\d+$/.test(raw)) {
-    return Number.parseInt(raw, 10);
+    const hops = Number.parseInt(raw, 10);
+    if (hops < 1 || hops > MAX_TRUST_PROXY_HOPS) {
+      throw trustProxyError(`hop count ${raw} is out of range`);
+    }
+    return hops;
   }
-  return raw;
+  const entries = raw.split(',').map((e) => e.trim()).filter(Boolean);
+  if (entries.length === 0) {
+    throw trustProxyError('no entries');
+  }
+  entries.forEach(validateTrustProxyEntry);
+  return entries.join(', ');
 }
 
 /** Mail links (with secrets) are logged only in development/test with MAIL_LOG_LINKS=true. */

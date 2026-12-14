@@ -145,8 +145,16 @@ export class EmailService implements OnModuleInit {
       this.logger.log(`Sent transactional email (${params.devLogLabel})`);
       return true;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Failed to send "${params.subject}": ${message}`);
+      // SMTP error text can echo addresses or server details: in production
+      // log only the error code/class.
+      const code =
+        (error as { code?: string })?.code ?? (error instanceof Error ? error.name : 'unknown');
+      if (isProductionEnv()) {
+        this.logger.error(`Failed to send transactional email (${params.devLogLabel}): ${code}`);
+      } else {
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.error(`Failed to send "${params.subject}" (${code}): ${message}`);
+      }
       return false;
     }
   }

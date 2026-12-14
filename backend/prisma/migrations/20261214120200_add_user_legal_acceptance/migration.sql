@@ -11,3 +11,8 @@ ALTER TABLE "User" ADD COLUMN "privacyAcceptedAt" TIMESTAMP(3);
 ALTER TABLE "User" ADD COLUMN "emailVerificationLastSentAt" TIMESTAMP(3);
 ALTER TABLE "User" ADD COLUMN "emailVerificationSendWindowStart" TIMESTAMP(3);
 ALTER TABLE "User" ADD COLUMN "emailVerificationSendCount" INTEGER NOT NULL DEFAULT 0;
+
+-- AlterTable: per-account throttle for password reset emails
+ALTER TABLE "User" ADD COLUMN "passwordResetLastSentAt" TIMESTAMP(3);
+ALTER TABLE "User" ADD COLUMN "passwordResetSendWindowStart" TIMESTAMP(3);
+ALTER TABLE "User" ADD COLUMN "passwordResetSendCount" INTEGER NOT NULL DEFAULT 0;

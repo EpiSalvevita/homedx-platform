@@ -132,11 +132,16 @@ docker compose up -d --build
 
 ## Client IPs behind nginx (TRUST_PROXY)
 
-nginx forwards the client address in `X-Forwarded-For` (`nginx.conf`, `nginx-tls.conf.example`). The backend ignores that header unless `TRUST_PROXY` is set, so without it the rate limits on login, registration and mail endpoints count every web user as the single nginx IP (one user can lock out everyone, and limits do not hold per attacker).
+nginx forwards the client address in `X-Forwarded-For` (`nginx.conf`, `nginx-tls.conf.example`). The backend ignores that header unless `TRUST_PROXY` is set, so without it the rate limits on login, registration and mail endpoints count every web user as the single nginx IP.
 
-- Set `TRUST_PROXY` in `deploy/nas/.env` to the subnet of the compose network (`docker network inspect <project>_default`, e.g. `172.18.0.0/16`) or to `1` (one proxy hop), then recreate the backend container.
-- `TRUST_PROXY=true` is refused at startup.
-- Caveat: the backend port (`BACKEND_PORT`, default 4000) is also published on the LAN. Docker may present those direct connections with a bridge address, so a client calling port 4000 directly could send its own `X-Forwarded-For` and appear as another IP. If the APK and web both go through nginx, stop publishing port 4000, or keep it LAN-only.
+**Do not set `TRUST_PROXY` while the backend port (`BACKEND_PORT`, default 4000) is reachable from the LAN.** The compose file publishes it (the APK may call it directly). Depending on Docker's userland proxy, direct connections to port 4000 can arrive with the Docker bridge gateway address, which lies inside the compose subnet; a client could then send its own `X-Forwarded-For` and appear as any IP. In that setup leave `TRUST_PROXY` unset (throttling then works per nginx/direct peer only).
+
+If all clients (web and APK) go through nginx and port 4000 is no longer published (remove the `ports` entry of `backend` or bind it to `127.0.0.1:${BACKEND_PORT:-4000}:4000`):
+
+- set `TRUST_PROXY` to the **nginx container address** (`docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' homedx-web`; pin it with a static `ipv4_address` so it survives recreation), or to the compose network subnet (`docker network inspect <project>_default`) once no other path reaches the backend;
+- recreate the backend container.
+
+The backend refuses at startup: `true`/`*`/`all`, `0.0.0.0/0`, `::/0`, hop counts above 3, IPv4 ranges wider than /8, IPv6 ranges wider than /32, IPv4-mapped ranges such as `::ffff:0:0/96`, and `uniquelocal`/`linklocal`.
 
 ## Troubleshooting
 

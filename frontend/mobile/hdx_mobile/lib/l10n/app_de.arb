@@ -867,5 +867,14 @@
   "authEmailNotVerifiedBody": "Ihr Konto ist noch nicht bestätigt. Öffnen Sie den Link in unserer E-Mail, um sich anmelden zu können. Hier können Sie die E-Mail erneut anfordern.",
   "authVerifyBannerTitle": "Bitte E-Mail bestätigen",
   "authVerifyBannerBody": "Bestätigen Sie Ihre E-Mail-Adresse über den Link in unserer E-Mail.",
-  "authVerifyBannerDismiss": "Hinweis schließen"
+  "authVerifyBannerDismiss": "Hinweis schließen",
+  "authConsentVersion": "Version {version}",
+  "@authConsentVersion": {
+    "description": "Version of a legal text shown next to its link at signup",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  }
 }

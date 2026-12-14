@@ -867,5 +867,6 @@
   "authEmailNotVerifiedBody": "Your account is not confirmed yet. Open the link in our email to be able to sign in. You can request the email again here.",
   "authVerifyBannerTitle": "Please confirm your email",
   "authVerifyBannerBody": "Confirm your email address using the link in our email.",
-  "authVerifyBannerDismiss": "Dismiss notice"
+  "authVerifyBannerDismiss": "Dismiss notice",
+  "authConsentVersion": "Version {version}"
 }

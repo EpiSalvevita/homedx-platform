@@ -1903,4 +1903,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get authVerifyBannerDismiss => 'Dismiss notice';
+
+  @override
+  String authConsentVersion(String version) {
+    return 'Version $version';
+  }
 }

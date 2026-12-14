@@ -46,14 +46,15 @@ import '../providers/auth_provider.dart';
 import '../layout/web_app_shell.dart';
 import 'auth_routes.dart';
 
-/// Email for the confirmation screen: from `extra` (login, kept out of the
-/// URL) or, for the signup flow, from the `email` query parameter.
+/// Email for the confirmation screen, passed in GoRouter `extra` by signup
+/// and login so it never appears in the URL or web history. Empty after a
+/// reload (the screen then hides the resend button).
 String confirmationEmail(GoRouterState state) {
   final extra = state.extra;
   if (extra is Map && extra['email'] is String) {
     return extra['email'] as String;
   }
-  return state.uri.queryParameters['email'] ?? '';
+  return '';
 }
 
 class AppRouter {

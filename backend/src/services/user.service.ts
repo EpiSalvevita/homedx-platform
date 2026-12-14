@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { findUserByEmailInsensitive } from '../utils/email-normalization';
 import * as bcrypt from 'bcrypt';
 import { User } from '@prisma/client';
 import { PrismaService } from './prisma.service';
@@ -18,10 +19,9 @@ export class UserService {
     });
   }
 
+  /** Case-insensitive (legacy accounts may be stored in mixed case). */
   async findByEmail(email: string): Promise<User | null> {
-    return this.prisma.user.findUnique({
-      where: { email },
-    });
+    return findUserByEmailInsensitive(this.prisma, email);
   }
 
   async findById(id: string): Promise<User | null> {

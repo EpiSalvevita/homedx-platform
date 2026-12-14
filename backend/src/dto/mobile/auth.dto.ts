@@ -11,9 +11,12 @@ import { IsSafeEmail } from '../../auth/is-safe-email.decorator';
 import { PASSWORD_MIN_LENGTH } from '../../auth/password-policy';
 import { MEDICAL_SPECIALIZATIONS } from '../../utils/medical-specializations';
 import { LangBodyDto } from './common.dto';
+import { NormalizeEmail } from '../../utils/email-normalization';
 
 export class LoginDto extends LangBodyDto {
+  @NormalizeEmail()
   @IsString()
+  @MaxLength(254)
   user: string;
 
   @IsString()
@@ -30,6 +33,7 @@ export class RegisterDto extends LangBodyDto {
   @MinLength(1)
   lastname: string;
 
+  @NormalizeEmail()
   @IsSafeEmail()
   email: string;
 
@@ -108,6 +112,7 @@ export class UpdateUserDataDto extends LangBodyDto {
 }
 
 export class RequestPasswordResetDto extends LangBodyDto {
+  @NormalizeEmail()
   @IsSafeEmail()
   email: string;
 }
@@ -132,6 +137,7 @@ export class VerifyEmailDto extends LangBodyDto {
 }
 
 export class ResendVerificationEmailDto extends LangBodyDto {
+  @NormalizeEmail()
   @IsSafeEmail()
   email: string;
 }

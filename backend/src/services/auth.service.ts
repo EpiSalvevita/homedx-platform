@@ -25,6 +25,8 @@ import {
 import { registrationEmailExistsMessage } from '../utils/registration-messages';
 import { isStrongPassword } from '../auth/password-policy';
 import { assertCurrentLegalAcceptance } from '../utils/legal-acceptance';
+import { findUserByEmailInsensitive, normalizeEmail } from '../utils/email-normalization';
+import { Prisma } from '@prisma/client';
 import { AuditLogService } from './audit-log.service';
 import { EmailService } from './email.service';
 import {
@@ -37,13 +39,13 @@ import {
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
 
-  /// Resend throttle for verification mails, per account. Within the cooldown
-  /// or above the hourly cap the request is answered with the same neutral
-  /// message but the token is neither rotated nor re-sent, so nobody can keep
-  /// invalidating another person's link.
-  static readonly VERIFICATION_RESEND_COOLDOWN_MS = 60 * 1000;
-  static readonly VERIFICATION_RESEND_WINDOW_MS = 60 * 60 * 1000;
-  static readonly VERIFICATION_RESEND_MAX_PER_WINDOW = 5;
+  /// Per-account throttle for verification and password reset mails. Within
+  /// the cooldown or above the hourly cap the request gets the same neutral
+  /// message but the token is neither rotated nor sent, so nobody can keep
+  /// invalidating another person's link or flood their mailbox.
+  static readonly MAIL_COOLDOWN_MS = 60 * 1000;
+  static readonly MAIL_WINDOW_MS = 60 * 60 * 1000;
+  static readonly MAIL_MAX_PER_WINDOW = 5;
 
   /// Dummy bcrypt hash so non-existent accounts still incur a compare (constant-time login).
   private static readonly DUMMY_PASSWORD_HASH =
@@ -79,8 +81,86 @@ export class AuthService {
     return { rawToken, tokenHash: this.hashSecretToken(rawToken) };
   }
 
+  /**
+   * Atomically claims a mail slot for one account and applies `data` (the new
+   * token) in the same statement. Two conditional UPDATEs: first "window
+   * expired" (start a new window, count = 1), else "window open and below the
+   * cap" (increment). Both require the cooldown to have passed, and set the
+   * last-sent time, so concurrent requests cannot all pass: PostgreSQL
+   * re-checks the WHERE clause on the locked row. Returns true when this
+   * request won the slot and must send the mail.
+   */
+  private async claimMailSlot(
+    userId: string,
+    kind: 'verification' | 'reset',
+    extraWhere: Prisma.UserWhereInput,
+    data: Prisma.UserUpdateManyMutationInput,
+  ): Promise<boolean> {
+    const f =
+      kind === 'verification'
+        ? {
+            last: 'emailVerificationLastSentAt',
+            window: 'emailVerificationSendWindowStart',
+            count: 'emailVerificationSendCount',
+          }
+        : {
+            last: 'passwordResetLastSentAt',
+            window: 'passwordResetSendWindowStart',
+            count: 'passwordResetSendCount',
+          };
+    const now = new Date();
+    const cooldownPassed: Prisma.UserWhereInput = {
+      OR: [
+        { [f.last]: null },
+        { [f.last]: { lt: new Date(now.getTime() - AuthService.MAIL_COOLDOWN_MS) } },
+      ],
+    };
+    const windowCutoff = new Date(now.getTime() - AuthService.MAIL_WINDOW_MS);
+
+    const fresh = await this.prisma.user.updateMany({
+      where: {
+        id: userId,
+        ...extraWhere,
+        AND: [
+          cooldownPassed,
+          { OR: [{ [f.window]: null }, { [f.window]: { lte: windowCutoff } }] },
+        ],
+      },
+      data: { ...data, [f.last]: now, [f.window]: now, [f.count]: 1 },
+    });
+    if (fresh.count === 1) return true;
+
+    const open = await this.prisma.user.updateMany({
+      where: {
+        id: userId,
+        ...extraWhere,
+        AND: [
+          cooldownPassed,
+          { [f.window]: { gt: windowCutoff } },
+          { [f.count]: { lt: AuthService.MAIL_MAX_PER_WINDOW } },
+        ],
+      },
+      data: { ...data, [f.last]: now, [f.count]: { increment: 1 } },
+    });
+    return open.count === 1;
+  }
+
+  /** Mail is sent off the request path; failures are logged without PHI. */
+  private sendInBackground(send: Promise<boolean>, what: string, userId: string): void {
+    send
+      .then((sent) => {
+        if (!sent && isProductionEnv()) {
+          this.logger.error(`${what} email was not delivered for userId=${userId}`);
+        }
+      })
+      .catch((error: unknown) => {
+        const code = (error as { code?: string })?.code ?? (error as Error)?.name ?? 'unknown';
+        this.logger.error(`${what} email failed for userId=${userId} (${code})`);
+      });
+  }
+
   async validateUser(email: string, password: string): Promise<any> {
-    const user = await this.prisma.user.findUnique({ where: { email } });
+    const user = await findUserByEmailInsensitive(this.prisma, email);
     if (user && await bcrypt.compare(password, user.password)) {
       const { password, ...result } = user;
       return result;
@@ -89,7 +169,7 @@ export class AuthService {
   }
 
   async login(email: string, password: string, lang?: string) {
-    const user = await this.prisma.user.findUnique({ where: { email } });
+    const user = await findUserByEmailInsensitive(this.prisma, email);
 
     // Always run a bcrypt compare (even when the user is missing) so response
     // timing does not reveal whether an account exists (user enumeration).
@@ -152,7 +232,7 @@ export class AuthService {
   }
 
   async requestPasswordReset(email: string, lang?: string): Promise<{ message: string }> {
-    const user = await this.prisma.user.findUnique({ where: { email } });
+    const user = await findUserByEmailInsensitive(this.prisma, email);
     const message = passwordResetSentMessage(lang);
 
     if (!user) {
@@ -162,23 +242,24 @@ export class AuthService {
     const { rawToken, tokenHash } = this.createSecretToken();
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
 
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: {
-        passwordResetTokenHash: tokenHash,
-        passwordResetExpiresAt: expiresAt,
-      },
+    const claimed = await this.claimMailSlot(user.id, 'reset', {}, {
+      passwordResetTokenHash: tokenHash,
+      passwordResetExpiresAt: expiresAt,
     });
-
-    const sent = await this.emailService.sendPasswordResetEmail({
-      to: user.email,
-      firstName: user.firstName,
-      token: rawToken,
-      lang,
-    });
-    if (!sent && isProductionEnv()) {
-      this.logger.error(`Password reset email was not delivered for userId=${user.id}`);
+    if (!claimed) {
+      return { message };
     }
+
+    this.sendInBackground(
+      this.emailService.sendPasswordResetEmail({
+        to: user.email,
+        firstName: user.firstName,
+        token: rawToken,
+        lang,
+      }),
+      'Password reset',
+      user.id,
+    );
 
     return { message };
   }
@@ -241,7 +322,9 @@ export class AuthService {
       options.legalAcceptance?.privacy,
     );
     const acceptedAt = new Date();
-    const existingUser = await this.prisma.user.findUnique({ where: { email } });
+    email = normalizeEmail(email);
+    // Case-insensitive: "Foo@x.de" must not register next to "foo@x.de".
+    const existingUser = await findUserByEmailInsensitive(this.prisma, email);
     if (existingUser) {
       throw new BadRequestException(registrationEmailExistsMessage(options?.lang));
     }
@@ -332,48 +415,35 @@ export class AuthService {
 
   async resendVerificationEmail(email: string, lang?: string): Promise<{ message: string }> {
     const message = emailVerificationSentMessage(lang);
-    const user = await this.prisma.user.findUnique({ where: { email } });
+    const user = await findUserByEmailInsensitive(this.prisma, email);
 
     if (!user || user.emailVerified) {
       return { message };
     }
 
-    const now = Date.now();
-    const lastSent = user.emailVerificationLastSentAt?.getTime();
-    if (lastSent !== undefined && now - lastSent < AuthService.VERIFICATION_RESEND_COOLDOWN_MS) {
-      return { message };
-    }
-    const windowStart = user.emailVerificationSendWindowStart?.getTime();
-    const windowOpen =
-      windowStart !== undefined && now - windowStart < AuthService.VERIFICATION_RESEND_WINDOW_MS;
-    const sendCount = windowOpen ? user.emailVerificationSendCount : 0;
-    if (sendCount >= AuthService.VERIFICATION_RESEND_MAX_PER_WINDOW) {
-      return { message };
-    }
-
     const { rawToken, tokenHash } = this.createSecretToken();
-    const expiresAt = new Date(now + 24 * 60 * 60 * 1000);
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: {
-        emailVerificationTokenHash: tokenHash,
-        emailVerificationExpiresAt: expiresAt,
-        emailVerificationLastSentAt: new Date(now),
-        emailVerificationSendWindowStart: windowOpen ? user.emailVerificationSendWindowStart : new Date(now),
-        emailVerificationSendCount: sendCount + 1,
-      },
-    });
-
-    const sent = await this.emailService.sendVerificationEmail({
-      to: user.email,
-      firstName: user.firstName,
-      token: rawToken,
-      lang,
-    });
-    if (!sent && isProductionEnv()) {
-      this.logger.error(`Verification email resend was not delivered for userId=${user.id}`);
+    const claimed = await this.claimMailSlot(
+      user.id,
+      'verification',
+      { emailVerified: false },
+      { emailVerificationTokenHash: tokenHash, emailVerificationExpiresAt: expiresAt },
+    );
+    if (!claimed) {
+      return { message };
     }
+
+    this.sendInBackground(
+      this.emailService.sendVerificationEmail({
+        to: user.email,
+        firstName: user.firstName,
+        token: rawToken,
+        lang,
+      }),
+      'Verification resend',
+      user.id,
+    );
 
     return { message };
   }

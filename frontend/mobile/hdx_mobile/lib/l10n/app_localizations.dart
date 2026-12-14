@@ -3559,6 +3559,12 @@ abstract class AppLocalizations {
   /// In de, this message translates to:
   /// **'Hinweis schließen'**
   String get authVerifyBannerDismiss;
+
+  /// Version of a legal text shown next to its link at signup
+  ///
+  /// In de, this message translates to:
+  /// **'Version {version}'**
+  String authConsentVersion(String version);
 }
 
 class _AppLocalizationsDelegate

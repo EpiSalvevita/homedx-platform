@@ -6,7 +6,15 @@ import * as request from 'supertest';
 import type { Request } from 'express';
 import { AppModule } from '../src/app.module';
 import { Public } from '../src/auth/public.decorator';
-import { getTrustProxySetting, shouldLogMailLinks } from '../src/config/env.config';
+import {
+  describeEmailVerificationGate,
+  getTrustProxySetting,
+  shouldLogMailLinks,
+  validateEnvironment,
+  validateLegalVersions,
+} from '../src/config/env.config';
+import { LegalPageService } from '../src/services/legal-page.service';
+import { verificationEmailHtml, verificationEmailText } from '../src/utils/email-messages';
 import { EmailService } from '../src/services/email.service';
 import { PrismaService } from '../src/services/prisma.service';
 import { bootstrapTestApp } from './test-app';
@@ -21,7 +29,14 @@ const INJECTED_EMAILS = [
   'victim@example.com <a@evil.com>',
   '"a b"@example.com',
 ];
-const ENV_KEYS = ['TRUST_PROXY', 'MAIL_LOG_LINKS', 'NODE_ENV'] as const;
+const ENV_KEYS = [
+  'TRUST_PROXY',
+  'MAIL_LOG_LINKS',
+  'NODE_ENV',
+  'TERMS_VERSION',
+  'PRIVACY_VERSION',
+  'EMAIL_VERIFICATION_REQUIRED_FROM',
+] as const;
 
 async function createApp(): Promise<{ app: INestApplication; prisma: PrismaService }> {
   process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-for-e2e';
@@ -36,7 +51,7 @@ async function createApp(): Promise<{ app: INestApplication; prisma: PrismaServi
 
 async function cleanup(prisma: PrismaService) {
   const users = await prisma.user.findMany({
-    where: { email: { endsWith: DOMAIN } },
+    where: { email: { endsWith: DOMAIN, mode: 'insensitive' } },
     select: { id: true },
   });
   const ids = users.map((u) => u.id);
@@ -315,7 +330,7 @@ describe('Auth hardening (e2e)', () => {
       expect(await probeIp('1')).toBe('203.0.113.7');
     });
 
-    it('parses TRUST_PROXY and refuses "true"', () => {
+    it('parses valid TRUST_PROXY values', () => {
       process.env.TRUST_PROXY = '';
       expect(getTrustProxySetting()).toBeUndefined();
       process.env.TRUST_PROXY = 'false';
@@ -324,8 +339,314 @@ describe('Auth hardening (e2e)', () => {
       expect(getTrustProxySetting()).toBe(2);
       process.env.TRUST_PROXY = '172.18.0.0/16';
       expect(getTrustProxySetting()).toBe('172.18.0.0/16');
-      process.env.TRUST_PROXY = 'true';
-      expect(() => getTrustProxySetting()).toThrow(/TRUST_PROXY/);
+      process.env.TRUST_PROXY = '172.18.0.3, loopback';
+      expect(getTrustProxySetting()).toBe('172.18.0.3, loopback');
+      process.env.TRUST_PROXY = '10.0.0.0/8';
+      expect(getTrustProxySetting()).toBe('10.0.0.0/8');
+      process.env.TRUST_PROXY = 'fd00:1234::/32';
+      expect(getTrustProxySetting()).toBe('fd00:1234::/32');
+      process.env.TRUST_PROXY = '::ffff:172.18.0.3';
+      expect(getTrustProxySetting()).toBe('::ffff:172.18.0.3');
+    });
+
+    it.each([
+      'true',
+      'TRUE',
+      '*',
+      'all',
+      '0.0.0.0/0',
+      '::/0',
+      '0',
+      '4',
+      '100',
+      '10.0.0.0/7',
+      '0.0.0.0/1',
+      'fd00::/31',
+      'fc00::/7',
+      '::ffff:0:0/96',
+      '::ffff:0:0/100',
+      'uniquelocal',
+      'linklocal',
+      'not-an-ip',
+      '172.18.0.0/abc',
+      'loopback, 0.0.0.0/0',
+    ])('refuses TRUST_PROXY=%s with a boot error', (value) => {
+      process.env.TRUST_PROXY = value;
+      expect(() => getTrustProxySetting()).toThrow(/TRUST_PROXY is invalid/);
+      expect(() => validateEnvironment()).toThrow(/TRUST_PROXY is invalid/);
+    });
+  });
+
+  describe('concurrent mail requests (atomic per-account slot)', () => {
+    let app: INestApplication;
+    let prisma: PrismaService;
+    const verifyEmail = `concurrent-verify${DOMAIN}`;
+    const resetEmail = `concurrent-reset${DOMAIN}`;
+
+    beforeAll(async () => {
+      ({ app, prisma } = await createApp());
+      await cleanup(prisma);
+      const password = await bcrypt.hash(PASSWORD, 10);
+      await prisma.user.create({
+        data: { email: verifyEmail, password, firstName: 'Synth', lastName: 'Etic' },
+      });
+      await prisma.user.create({
+        data: { email: resetEmail, password, firstName: 'Synth', lastName: 'Etic', emailVerified: true },
+      });
+    });
+    afterAll(async () => {
+      await cleanup(prisma);
+      await app.close();
+    });
+
+    it('parallel resend requests rotate the token and send the mail exactly once', async () => {
+      const send = jest.spyOn(EmailService.prototype, 'sendVerificationEmail');
+      const responses = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          request(app.getHttpServer())
+            .post(`${API}/resend-verification-email`)
+            .send({ email: verifyEmail })
+            .expect(201),
+        ),
+      );
+      expect(new Set(responses.map((r) => JSON.stringify(r.body))).size).toBe(1);
+      expect(send).toHaveBeenCalledTimes(1);
+      const row = await prisma.user.findUniqueOrThrow({ where: { email: verifyEmail } });
+      expect(row.emailVerificationSendCount).toBe(1);
+      expect(row.emailVerificationTokenHash).not.toBeNull();
+    });
+
+    it('parallel password reset requests issue one token and one mail; a retry within the cooldown none', async () => {
+      const send = jest.spyOn(EmailService.prototype, 'sendPasswordResetEmail');
+      await Promise.all(
+        Array.from({ length: 4 }, () =>
+          request(app.getHttpServer())
+            .post(`${API}/request-password-reset`)
+            .send({ email: resetEmail })
+            .expect(201),
+        ),
+      );
+      expect(send).toHaveBeenCalledTimes(1);
+      const first = await prisma.user.findUniqueOrThrow({ where: { email: resetEmail } });
+      expect(first.passwordResetSendCount).toBe(1);
+
+      await request(app.getHttpServer())
+        .post(`${API}/request-password-reset`)
+        .send({ email: resetEmail })
+        .expect(201);
+      expect(send).toHaveBeenCalledTimes(1);
+      const second = await prisma.user.findUniqueOrThrow({ where: { email: resetEmail } });
+      expect(second.passwordResetTokenHash).toBe(first.passwordResetTokenHash);
+    });
+  });
+
+  describe('mail is sent off the request path (S5)', () => {
+    let app: INestApplication;
+    let prisma: PrismaService;
+    const email = `slow-smtp${DOMAIN}`;
+
+    beforeAll(async () => {
+      ({ app, prisma } = await createApp());
+      await cleanup(prisma);
+      await prisma.user.create({
+        data: { email, password: await bcrypt.hash(PASSWORD, 10), firstName: 'Synth', lastName: 'Etic' },
+      });
+    });
+    afterAll(async () => {
+      await cleanup(prisma);
+      await app.close();
+    });
+
+    it('resend and reset answer while SMTP is still pending', async () => {
+      const never = new Promise<boolean>(() => undefined);
+      jest.spyOn(EmailService.prototype, 'sendVerificationEmail').mockReturnValue(never);
+      jest.spyOn(EmailService.prototype, 'sendPasswordResetEmail').mockReturnValue(never);
+      const resend = await request(app.getHttpServer())
+        .post(`${API}/resend-verification-email`)
+        .send({ email })
+        .timeout(5000)
+        .expect(201);
+      const reset = await request(app.getHttpServer())
+        .post(`${API}/request-password-reset`)
+        .send({ email })
+        .timeout(5000)
+        .expect(201);
+      expect(resend.body.success).toBe(true);
+      expect(reset.body.success).toBe(true);
+    });
+  });
+
+  describe('email normalisation and case-insensitive lookup (S3)', () => {
+    let app: INestApplication;
+    let prisma: PrismaService;
+    const legacyStored = `Legacy.Mixed${DOMAIN.replace('hardening', 'Hardening')}`;
+    const wildcardStored = `a_b${DOMAIN}`;
+
+    const login = (user: string) =>
+      request(app.getHttpServer()).post(`${API}/login`).send({ user, pw: PASSWORD }).expect(201);
+    const register = (email: string) =>
+      request(app.getHttpServer())
+        .post(`${API}/register-account`)
+        .send({
+          firstname: 'Synth',
+          lastname: 'Etic',
+          email,
+          password: PASSWORD,
+          lang: 'de',
+          acceptedTermsVersion: '2026-12',
+          acceptedPrivacyVersion: '2026-12',
+        })
+        .expect(201);
+
+    beforeAll(async () => {
+      delete process.env.EMAIL_VERIFICATION_REQUIRED_FROM;
+      delete process.env.TERMS_VERSION;
+      delete process.env.PRIVACY_VERSION;
+      ({ app, prisma } = await createApp());
+      await cleanup(prisma);
+      const password = await bcrypt.hash(PASSWORD, 10);
+      // Legacy account stored in mixed case, as before normalisation existed.
+      await prisma.user.create({
+        data: { email: legacyStored, password, firstName: 'Synth', lastName: 'Etic' },
+      });
+      await prisma.user.create({
+        data: { email: wildcardStored, password, firstName: 'Synth', lastName: 'Etic' },
+      });
+    });
+    afterAll(async () => {
+      await cleanup(prisma);
+      await app.close();
+    });
+
+    it('a mixed-case legacy account logs in with any casing and surrounding spaces', async () => {
+      expect((await login(legacyStored.toLowerCase())).body.success).toBe(true);
+      expect((await login(`  ${legacyStored.toUpperCase()}  `)).body.success).toBe(true);
+    });
+
+    it('underscore is not a wildcard in the lookup', async () => {
+      const res = await login(`axb${DOMAIN}`);
+      expect(res.body.success).toBe(false);
+    });
+
+    it('rejects an over-long login user (MaxLength 254)', async () => {
+      const res = await login(`${'a'.repeat(250)}${DOMAIN}`);
+      expect(res.body.error).toBe('Invalid request');
+    });
+
+    it('registration rejects an email that matches an existing one case-insensitively', async () => {
+      const res = await register(legacyStored.toUpperCase());
+      expect(res.body.success).toBe(false);
+      expect(res.body.error).toMatch(/bereits registriert/);
+      const count = await prisma.$queryRaw<Array<{ n: bigint }>>`
+        SELECT count(*) AS n FROM "User" WHERE lower("email") = ${legacyStored.toLowerCase()}`;
+      expect(Number(count[0].n)).toBe(1);
+    });
+
+    it('stores new registrations trimmed and lower-cased', async () => {
+      const res = await register(`  New.User${DOMAIN.toUpperCase()}  `);
+      expect(res.body).toEqual({ success: true });
+      const stored = await prisma.user.findUnique({ where: { email: `new.user${DOMAIN}` } });
+      expect(stored).not.toBeNull();
+    });
+
+    it("accepts an apostrophe and punycode, rejects non-ASCII addresses", async () => {
+      expect((await register(`o'brien${DOMAIN}`)).body).toEqual({ success: true });
+      expect((await register('synthetic@xn--exmple-cua.test')).body).toEqual({ success: true });
+      await prisma.user.deleteMany({ where: { email: 'synthetic@xn--exmple-cua.test' } });
+      for (const email of ['müller@example.test', 'synthetic@exämple.test', 'synthetic@еxample.test']) {
+        const res = await register(email);
+        expect(res.body.error).toBe('Invalid request');
+      }
+    });
+  });
+
+  describe('startup checks (C2, C4, C5) and mail wording (S4, S6)', () => {
+    let app: INestApplication;
+    let prisma: PrismaService;
+    const createdPages: string[] = [];
+
+    beforeAll(async () => {
+      ({ app, prisma } = await createApp());
+    });
+    afterAll(async () => {
+      await prisma.legalPage.deleteMany({ where: { id: { in: createdPages } } });
+      await app.close();
+    });
+
+    it('rejects TERMS_VERSION / PRIVACY_VERSION longer than 64 characters', () => {
+      process.env.TERMS_VERSION = 'v'.repeat(65);
+      expect(() => validateLegalVersions()).toThrow(/TERMS_VERSION/);
+      process.env.TERMS_VERSION = 'v'.repeat(64);
+      process.env.PRIVACY_VERSION = 'p'.repeat(65);
+      expect(() => validateLegalVersions()).toThrow(/PRIVACY_VERSION/);
+      process.env.PRIVACY_VERSION = '2026-12';
+      expect(() => validateLegalVersions()).not.toThrow();
+    });
+
+    it('describes the effective verification cut-off', () => {
+      delete process.env.EMAIL_VERIFICATION_REQUIRED_FROM;
+      expect(describeEmailVerificationGate()).toMatch(/OFF/);
+      process.env.EMAIL_VERIFICATION_REQUIRED_FROM = '2026-12-15';
+      expect(describeEmailVerificationGate()).toContain('2026-12-15T00:00:00.000Z');
+    });
+
+    it('reports legal page versions that differ from the versions signup requires', async () => {
+      delete process.env.TERMS_VERSION;
+      delete process.env.PRIVACY_VERSION;
+      const service = app.get(LegalPageService);
+      const existing = await prisma.legalPage.count({
+        where: { type: { in: ['TERMS_CONDITIONS', 'PRIVACY_POLICY'] }, isActive: true },
+      });
+      if (existing === 0) {
+        const none = await service.checkLegalVersionsConsistency();
+        expect(none.map((m) => [m.type, m.actual])).toEqual([
+          ['TERMS_CONDITIONS', null],
+          ['PRIVACY_POLICY', null],
+        ]);
+      }
+      const terms = await prisma.legalPage.create({
+        data: { type: 'TERMS_CONDITIONS', title: 'Synthetic', content: 'x', language: 'xx', version: '2026-12' },
+      });
+      const privacy = await prisma.legalPage.create({
+        data: { type: 'PRIVACY_POLICY', title: 'Synthetic', content: 'x', language: 'xx', version: '1.0' },
+      });
+      createdPages.push(terms.id, privacy.id);
+      const mismatches = (await service.checkLegalVersionsConsistency()).filter((m) => m.language === 'xx');
+      expect(mismatches).toEqual([
+        { type: 'PRIVACY_POLICY', language: 'xx', expected: '2026-12', actual: '1.0' },
+      ]);
+    });
+
+    it('verification mail tells people who did not register to ignore it', () => {
+      const de = verificationEmailText({ firstName: 'Synth', verifyUrl: 'https://x.test', lang: 'de' });
+      const en = verificationEmailText({ firstName: 'Synth', verifyUrl: 'https://x.test', lang: 'en' });
+      expect(de).toContain('Falls Sie kein Konto angelegt haben, können Sie diese E-Mail ignorieren.');
+      expect(en).toContain('If you did not create an account, you can ignore this email.');
+      expect(verificationEmailHtml({ firstName: 'Synth', verifyUrl: 'https://x.test' })).toContain(
+        'Falls Sie kein Konto angelegt haben',
+      );
+    });
+
+    it('in production SMTP errors are logged by code only, without the error text', async () => {
+      process.env.NODE_ENV = 'production';
+      const errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const service = new EmailService();
+      const failure = Object.assign(new Error('550 mailbox synthetic@example.test unavailable'), {
+        code: 'EENVELOPE',
+      });
+      (service as unknown as { transporter: unknown }).transporter = {
+        sendMail: jest.fn().mockRejectedValue(failure),
+      };
+      const ok = await service.sendVerificationEmail({
+        to: 'synthetic@example.test',
+        firstName: 'Synth',
+        token: 'secret-synthetic-token',
+      });
+      expect(ok).toBe(false);
+      const logged = errorLog.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(logged).toContain('EENVELOPE');
+      expect(logged).not.toContain('synthetic@example.test');
+      expect(logged).not.toContain('550');
     });
   });
 });

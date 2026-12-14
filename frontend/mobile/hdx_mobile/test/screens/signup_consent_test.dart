@@ -47,7 +47,9 @@ Widget _harness(_SignupMockApi api, {bool isDoctor = false}) {
       GoRoute(path: '/signup/doctor', builder: (_, _) => const SignupScreen(isDoctor: true)),
       GoRoute(
         path: '/signup/confirmation',
-        builder: (_, state) => Text('confirmation:${state.uri.queryParameters['email']}'),
+        builder: (_, state) => Text(
+          'confirmation:${(state.extra as Map?)?['email']}|query:${state.uri.query}',
+        ),
       ),
       GoRoute(
         path: '/legal/:type',
@@ -90,6 +92,9 @@ void main() {
       expect(_checked(tester, 'signup-accept-terms'), isFalse);
       expect(_checked(tester, 'signup-accept-privacy'), isFalse);
       expect(_submitEnabled(tester), isFalse);
+      // The versions the server requires are shown next to the links.
+      expect(find.text('Version 2027-01'), findsOneWidget);
+      expect(find.text('Version 2027-02'), findsOneWidget);
     });
 
     testWidgets('$who signup: submit enabled only when both boxes are checked', (tester) async {
@@ -153,7 +158,8 @@ void main() {
     expect(api.registerBodies, hasLength(1));
     expect(api.registerBodies.single['acceptedTermsVersion'], '2027-01');
     expect(api.registerBodies.single['acceptedPrivacyVersion'], '2027-02');
-    expect(find.text('confirmation:synthetic@example.test'), findsOneWidget);
+    // Email travels in GoRouter extra, not in the URL.
+    expect(find.text('confirmation:synthetic@example.test|query:'), findsOneWidget);
   });
 
   testWidgets('on LEGAL_VERSION_MISMATCH the boxes are cleared and versions reloaded', (tester) async {

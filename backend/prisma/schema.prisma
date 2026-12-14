@@ -37,6 +37,10 @@ model User {
   emailVerificationLastSentAt      DateTime?
   emailVerificationSendWindowStart DateTime?
   emailVerificationSendCount       Int       @default(0)
+  /// Same per-account throttle for password reset mails.
+  passwordResetLastSentAt          DateTime?
+  passwordResetSendWindowStart     DateTime?
+  passwordResetSendCount           Int       @default(0)
   /// Terms / privacy versions accepted at signup (TERMS_VERSION / PRIVACY_VERSION).
   /// Null for accounts created before consent was recorded; re-consent is a follow-up.
   termsAcceptedVersion   String?

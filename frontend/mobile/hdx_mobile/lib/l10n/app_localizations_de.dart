@@ -1924,4 +1924,9 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get authVerifyBannerDismiss => 'Hinweis schließen';
+
+  @override
+  String authConsentVersion(String version) {
+    return 'Version $version';
+  }
 }
