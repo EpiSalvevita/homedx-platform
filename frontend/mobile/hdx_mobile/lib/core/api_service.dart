@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:developer' as developer;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 import 'http_client_factory.dart';
 import 'constants.dart';
+import 'hdx_log.dart';
 
 class ApiService {
   final String baseUrl;
@@ -224,22 +224,23 @@ class ApiService {
     List<Map<String, dynamic>>? resultData,
   }) async {
     final authPresent = _authToken != null && _authToken!.isNotEmpty;
-    if (!kReleaseMode) {
-      developer.log(
-        'POST submit-cube-data testTypeId=$testTypeId hasAuth=$authPresent',
-        name: 'HDX_CUBE_API',
-      );
-    }
-    if (!kReleaseMode && AppConstants.cubeVerboseLogging && resultData != null && resultData.isNotEmpty) {
+    hdxLog(
+      'POST submit-cube-data testTypeId=$testTypeId hasAuth=$authPresent',
+      name: 'HDX_CUBE_API',
+    );
+    if (hdxLogAllowed &&
+        AppConstants.cubeVerboseLogging &&
+        resultData != null &&
+        resultData.isNotEmpty) {
       final n = resultData.length;
       for (var i = 0; i < n && i < 16; i++) {
-        developer.log(
-          'submit-cube-data row[$i]=$resultData[i]',
+        hdxLog(
+          'submit-cube-data row[$i]=${resultData[i]}',
           name: 'HDX_CUBE_API',
         );
       }
       if (n > 16) {
-        developer.log(
+        hdxLog(
           'submit-cube-data … ${n - 16} more row(s) omitted',
           name: 'HDX_CUBE_API',
         );
@@ -259,20 +260,10 @@ class ApiService {
         },
         includeAuth: true,
       );
-      if (!kReleaseMode) {
-        developer.log('submit-cube-data OK', name: 'HDX_CUBE_API');
-      }
+      hdxLog('submit-cube-data OK', name: 'HDX_CUBE_API');
       return map;
     } catch (e, st) {
-      if (!kReleaseMode) {
-        developer.log(
-          'submit-cube-data FAILED: $e',
-          name: 'HDX_CUBE_API',
-          error: e,
-          stackTrace: st,
-          level: 1000,
-        );
-      }
+      hdxLogError('submit-cube-data FAILED', e, st, name: 'HDX_CUBE_API');
       rethrow;
     }
   }

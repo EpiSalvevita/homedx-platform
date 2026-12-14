@@ -1,9 +1,10 @@
 import 'dart:async';
-import 'dart:developer' as developer;
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import '../../core/api_service.dart';
 import '../../core/constants.dart';
+import '../../core/hdx_log.dart';
+
+export '../../core/hdx_log.dart' show cubeTraceAllowed, cubePollTraceAllowed;
 
 part 'cube_sdk_messages.dart';
 
@@ -12,55 +13,19 @@ part 'cube_sdk_messages.dart';
 ///
 /// Traces may contain Cube result rows (PHI). They are written only in debug
 /// builds, or in profile builds with `CUBE_VERBOSE=true` set explicitly;
-/// never in release builds (see [cubeTraceAllowed]).
+/// never in release builds (see [cubeTraceAllowed] in core/hdx_log.dart).
 /// Verbose timing + poll traces additionally need [AppConstants.cubeVerboseLogging]
 /// (default on in debug; `CUBE_VERBOSE=false` for quieter logs).
 const String _kCubeLogScope = 'HDX_CUBE';
 
-/// Pure gate for `HDX_CUBE` traces. Release builds never log, regardless of
-/// [verbose]; profile builds log only when [verbose] is true (which
-/// [AppConstants.resolveCubeVerbose] allows only for an explicit
-/// `CUBE_VERBOSE=true`); debug builds always log.
-@visibleForTesting
-bool cubeTraceAllowed({
-  required bool isReleaseMode,
-  required bool isDebugMode,
-  required bool verbose,
-}) {
-  if (isReleaseMode) return false;
-  return isDebugMode || verbose;
-}
-
-/// Pure gate for the high-volume poll traces: never in release, otherwise
-/// only when [verbose] is on.
-@visibleForTesting
-bool cubePollTraceAllowed({
-  required bool isReleaseMode,
-  required bool verbose,
-}) {
-  if (isReleaseMode) return false;
-  return verbose;
-}
-
 void _cubeTrace(String phase, String message) {
-  if (!cubeTraceAllowed(
-    isReleaseMode: kReleaseMode,
-    isDebugMode: kDebugMode,
-    verbose: AppConstants.cubeVerboseLogging,
-  )) {
-    return;
-  }
-  developer.log('[$phase] $message', name: _kCubeLogScope);
+  if (!hdxLogAllowed) return;
+  hdxLog('[$phase] $message', name: _kCubeLogScope);
 }
 
 void _cubeTracePoll(String message) {
-  if (!cubePollTraceAllowed(
-    isReleaseMode: kReleaseMode,
-    verbose: AppConstants.cubeVerboseLogging,
-  )) {
-    return;
-  }
-  developer.log('[POLL] $message', name: _kCubeLogScope);
+  if (!hdxPollLogAllowed) return;
+  hdxLog('[POLL] $message', name: _kCubeLogScope);
 }
 
 /// Result from Cube data processing
@@ -243,22 +208,10 @@ class CubeService {
       _cubeTrace('NATIVE←', '$method → ${result ?? '(null)'}');
       return result;
     } on PlatformException catch (e, st) {
-      developer.log(
-        'PlatformException on $method: code=${e.code} message=${e.message} details=${e.details}',
-        name: _kCubeLogScope,
-        error: e,
-        stackTrace: st,
-        level: 1000,
-      );
+      hdxLogError('PlatformException on $method (code=${e.code})', e, st);
       rethrow;
     } catch (e, st) {
-      developer.log(
-        'invoke $method failed: $e',
-        name: _kCubeLogScope,
-        error: e,
-        stackTrace: st,
-        level: 1000,
-      );
+      hdxLogError('invoke $method failed', e, st);
       rethrow;
     }
   }
@@ -279,14 +232,7 @@ class CubeService {
     _eventSubscription = _eventChannel.receiveBroadcastStream().listen(
       _handleEvent,
       onError: (Object e, StackTrace st) {
-        developer.log(
-          'EventChannel stream error: $e',
-          name: _kCubeLogScope,
-          error: e,
-          stackTrace: st,
-          level: 1000,
-        );
-        debugPrint('CubeService EventChannel error: $e\n$st');
+        hdxLogError('CubeService EventChannel error', e, st);
       },
       cancelOnError: false,
     );
@@ -382,8 +328,7 @@ class CubeService {
           _cubeTrace('EVENT', 'unhandled type=$type full=$map');
       }
     } catch (e, st) {
-      developer.log('CubeService._handleEvent: $e', name: _kCubeLogScope, error: e, stackTrace: st);
-      debugPrint('CubeService._handleEvent: $e\n$st');
+      hdxLogError('CubeService._handleEvent', e, st);
     }
   }
 
@@ -823,13 +768,7 @@ class CubeService {
       try {
         ft('EXCEPTION in runTestAndSubmit: $e');
       } catch (_) {}
-      developer.log(
-        'runTestAndSubmit exception: $e',
-        name: _kCubeLogScope,
-        error: e,
-        stackTrace: st,
-        level: 1000,
-      );
+      hdxLogError('runTestAndSubmit exception', e, st);
       return CubeTestResult(
         success: false,
         error: 'Fehler während der Messung: $e',

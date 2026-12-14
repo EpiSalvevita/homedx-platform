@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:developer' as developer;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../config/app_theme.dart';
+import '../core/hdx_log.dart';
 import '../providers/bluetooth_provider.dart';
 import '../core/api_service.dart';
 import '../services/bluetooth_service.dart';
@@ -97,7 +97,7 @@ class _BluetoothScanScreenState extends State<BluetoothScanScreen> {
       final licensed = await _cubeService.licenseValid();
       if (!mounted) return;
       if (!licensed) {
-        developer.log(
+        hdxLog(
           'BluetoothScan: licenseValid=false — Cube license missing or invalid (app bundle)',
           name: 'HDX_CUBE',
         );
@@ -188,7 +188,7 @@ class _BluetoothScanScreenState extends State<BluetoothScanScreen> {
 
   void _onMessage(String msgType, int msgCode, int msgData) {
     if (msgType == 'MT_ERROR' && mounted) {
-      developer.log(
+      hdxLog(
         'BluetoothScan: MT_ERROR msgCode=$msgCode msgData=$msgData',
         name: 'HDX_CUBE',
       );
@@ -216,13 +216,13 @@ class _BluetoothScanScreenState extends State<BluetoothScanScreen> {
     try {
       // Cube / blessed stack may need time for advertising + bonding; 30s is safer than 10s.
       const scanMs = 30000;
-      developer.log(
+      hdxLog(
         'BluetoothScan: startScan timeoutMs=$scanMs sharedCube=${widget.sharedCubeService != null}',
         name: 'HDX_CUBE',
       );
       final ok = await _cubeService.startScan(timeoutMs: scanMs);
       if (!ok && mounted) {
-        developer.log('BluetoothScan: startScan returned false', name: 'HDX_CUBE');
+        hdxLog('BluetoothScan: startScan returned false', name: 'HDX_CUBE');
         setState(() {
           _isScanning = false;
           _error =
@@ -243,7 +243,7 @@ class _BluetoothScanScreenState extends State<BluetoothScanScreen> {
         },
       );
     } catch (e, st) {
-      developer.log(
+      hdxLog(
         'BluetoothScan: scan error $e',
         name: 'HDX_CUBE',
         error: e,
@@ -259,7 +259,7 @@ class _BluetoothScanScreenState extends State<BluetoothScanScreen> {
   }
 
   Future<void> _connectDevice(CubeDeviceInfo device) async {
-    developer.log(
+    hdxLog(
       'BluetoothScan: connectDevice index=${device.index} name=${device.name} comm=${device.commType}',
       name: 'HDX_CUBE',
     );
@@ -293,7 +293,7 @@ class _BluetoothScanScreenState extends State<BluetoothScanScreen> {
       await Future<void>.delayed(const Duration(milliseconds: 400));
       // disableButton: matches vendor flow for reader hardware during connect.
       final ok = await _cubeService.connectDevice(device.index, disableButton: true);
-      developer.log('BluetoothScan: connectDevice native returned ok=$ok', name: 'HDX_CUBE');
+      hdxLog('BluetoothScan: connectDevice native returned ok=$ok', name: 'HDX_CUBE');
       if (!ok && mounted) {
         _connectTimeoutTimer?.cancel();
         _connectTimeoutTimer = null;
@@ -305,7 +305,7 @@ class _BluetoothScanScreenState extends State<BluetoothScanScreen> {
       }
       // If connection succeeds, _onStateChanged will handle navigation
     } catch (e, st) {
-      developer.log(
+      hdxLog(
         'BluetoothScan: connect exception $e',
         name: 'HDX_CUBE',
         error: e,

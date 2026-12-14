@@ -33,14 +33,35 @@ private fun cubeTrace(msg: String) {
 }
 
 /**
+ * True only for the `debug` build type. `BuildConfig.DEBUG` alone is not
+ * enough: the Flutter Gradle plugin creates the `profile` build type with
+ * `initWith(debug)`, so `BuildConfig.DEBUG` is also true in profile builds.
+ * `BUILD_TYPE` is "debug", "profile" or "release".
+ */
+private val PHI_LOGS_ENABLED: Boolean = BuildConfig.BUILD_TYPE == "debug"
+
+/**
  * Traces that may carry PHI or identifiers (result rows, UIDs, device names,
- * config sources, MethodChannel arguments). Written only when
- * [BuildConfig.DEBUG] is true, so never in release or profile builds. The
- * message lambda is not evaluated otherwise.
+ * config sources and asset names, MethodChannel arguments, exception
+ * messages). Written only in the `debug` build type, never in profile or
+ * release builds. The message lambda is not evaluated otherwise.
  */
 private inline fun cubeTraceDebug(tag: String = "HDX_CUBE", msg: () -> String) {
-    if (BuildConfig.DEBUG) {
+    if (PHI_LOGS_ENABLED) {
         Log.i(tag, msg())
+    }
+}
+
+/**
+ * Warning with an exception. Outside the `debug` build type only the
+ * exception class is logged (messages and stack traces can contain paths,
+ * asset names or SDK data).
+ */
+private fun cubeWarn(tag: String, msg: String, e: Throwable) {
+    if (PHI_LOGS_ENABLED) {
+        Log.w(tag, msg, e)
+    } else {
+        Log.w(tag, "$msg: ${e.javaClass.simpleName}")
     }
 }
 
@@ -173,7 +194,7 @@ class CubeBridge(
                 viewModel.disconnectDevice(/* finishCurrentOperation = */ true, /* shutDown = */ false)
             }
         } catch (e: Exception) {
-            Log.w("CubeBridge", "dispose: disconnectDevice failed", e)
+            cubeWarn("CubeBridge", "dispose: disconnectDevice failed", e)
         }
     }
 
@@ -248,7 +269,7 @@ class CubeBridge(
                 }
                 else -> {}
             }
-        }.onFailure { e -> Log.w("CubeBridge", "infoMessage attach failed", e) }
+        }.onFailure { e -> cubeWarn("CubeBridge", "infoMessage attach failed", e) }
         eventSink?.success(payload)
     }
 
@@ -264,8 +285,8 @@ class CubeBridge(
                 cubeTrace("cube_license.dat loaded OK")
             }
         } catch (e: Exception) {
-            cubeTrace("ERROR loading cube_license.dat: ${e.message}")
-            android.util.Log.e("CubeBridge", "Failed to load bundled Cube license", e)
+            cubeTrace("ERROR loading cube_license.dat: ${e.javaClass.simpleName}")
+            cubeWarn("CubeBridge", "Failed to load bundled Cube license", e)
         }
     }
 
@@ -405,20 +426,19 @@ class CubeBridge(
                             // Compressed APK assets cannot use openFd(); open() works for Cube config blobs.
                             runCatching {
                                 val afd = application.assets.openFd(assetName)
-                                cubeTrace(
-                                    "startEvaluation asset openFd name=$assetName declaredLength=${afd.length} startOffset=${afd.startOffset}",
-                                )
+                                cubeTraceDebug {
+                                    "startEvaluation asset openFd name=$assetName declaredLength=${afd.length} startOffset=${afd.startOffset}"
+                                }
                                 afd.close()
                             }.onFailure { fdErr ->
-                                cubeTrace(
-                                    "startEvaluation asset openFd skipped (likely compressed): ${fdErr.message}",
-                                )
+                                cubeTrace("startEvaluation asset openFd skipped (likely compressed): ${fdErr.javaClass.simpleName}")
                             }
                             stream = application.assets.open(assetName)
                             sourceLabel = "asset:$assetName"
                         } catch (e: Exception) {
-                            cubeTrace("startEvaluation ERROR missing asset $assetName: ${e.message}")
-                            Log.w("CubeBridge", "Failed to open Cube config asset '$assetName'", e)
+                            cubeTrace("startEvaluation ERROR missing asset: ${e.javaClass.simpleName}")
+                            cubeWarn("CubeBridge", "Failed to open Cube config asset", e)
+                            cubeTraceDebug { "startEvaluation missing asset name=$assetName" }
                             result.error(
                                 "missing_asset",
                                 "Cube config asset not found: $assetName",

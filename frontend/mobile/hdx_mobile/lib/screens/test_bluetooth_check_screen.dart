@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
 import 'package:file_picker/file_picker.dart';
-import 'dart:developer' as developer;
 
 import '../config/app_theme.dart';
+import '../core/hdx_log.dart';
 import '../providers/bluetooth_provider.dart';
 import '../core/api_service.dart';
 import '../features/cube/cube_service.dart';
@@ -92,7 +92,7 @@ class _TestBluetoothCheckScreenState extends State<TestBluetoothCheckScreen> {
 
   void _proceedWithTest() {
     if (_isProcessing) return;
-    developer.log(
+    hdxLog(
       'TestBluetoothCheck: _proceedWithTest testTypeId=${widget.testTypeId} '
       'connected=$_cubeConnected state=$_cubeState '
       'pickedConfig=${_cubeConfigAbsolutePath ?? '(bundled/RFID)'}',

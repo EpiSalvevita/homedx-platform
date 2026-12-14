@@ -2,6 +2,7 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hdx_mobile/core/api_service.dart';
 import 'package:hdx_mobile/core/constants.dart';
+import 'package:hdx_mobile/core/hdx_log.dart' show hdxErrorSummary;
 import 'package:hdx_mobile/features/cube/cube_service.dart';
 
 import 'cube_test_harness.dart';
@@ -792,6 +793,15 @@ void main() {
       expect(debug('false'), isFalse);
       expect(debug('off'), isFalse);
       expect(debug('no'), isFalse);
+    });
+
+    test('error summary outside the gate carries only the error type', () {
+      final e = Exception('path=/sdcard/crp.bin value=12.3 mg/L');
+      final short = hdxErrorSummary('ctx', e, detailed: false);
+      expect(short, 'ctx: _Exception');
+      expect(short, isNot(contains('12.3')));
+      expect(short, isNot(contains('/sdcard')));
+      expect(hdxErrorSummary('ctx', e, detailed: true), contains('12.3'));
     });
 
     test('profile build with CUBE_VERBOSE unset writes no result-row traces', () {

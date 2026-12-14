@@ -1,8 +1,7 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'dart:developer' as developer;
 import '../config/app_theme.dart';
+import '../core/hdx_log.dart';
 import '../features/cube/cube_service.dart';
 import '../core/constants.dart';
 import '../utils/cube_test_config_assets.dart';
@@ -64,9 +63,7 @@ class _TestProgressScreenState extends State<TestProgressScreen>
   void initState() {
     super.initState();
     widget.cubeService.startListening();
-    if (kDebugMode) {
-      debugPrint('TestProgressScreen: Cube EventChannel listen ensured');
-    }
+    hdxLog('TestProgressScreen: Cube EventChannel listen ensured');
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1200),
@@ -115,7 +112,7 @@ class _TestProgressScreenState extends State<TestProgressScreen>
         ? null
         : cubeConfigAssetBasenameForTestType(widget.testTypeId);
 
-    developer.log(
+    hdxLog(
       'TestProgress: runTestAndSubmit testTypeId=${widget.testTypeId} useTimer=${widget.useTimer} '
       'asset=$configAssetName path=${widget.cubeConfigAbsolutePath} uri=${widget.cubeConfigUri}',
       name: 'HDX_CUBE',
@@ -130,7 +127,7 @@ class _TestProgressScreenState extends State<TestProgressScreen>
       configUri: widget.cubeConfigUri,
       onStep: (update) {
         if (AppConstants.cubeVerboseLogging) {
-          developer.log(
+          hdxLog(
             'TestProgress: onStep step=${update.step.name} label="${update.label}" '
             'secs=${update.secondsLeft} test=${widget.testTypeId}',
             name: 'HDX_CUBE',
@@ -147,7 +144,7 @@ class _TestProgressScreenState extends State<TestProgressScreen>
 
     if (!mounted) return;
 
-    developer.log(
+    hdxLog(
       'TestProgress: runTestAndSubmit finished success=${result.success} error=${result.error} testId=${result.testId}',
       name: 'HDX_CUBE',
     );
