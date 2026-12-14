@@ -1,9 +1,11 @@
-import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, Optional } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
 import PDFDocument from 'pdfkit';
 import { PrismaService } from './prisma.service';
 import { AuditLogService } from './audit-log.service';
+import { PendingFileDeletionService } from './pending-file-deletion.service';
+import { withActiveUsers } from '../utils/user-lock';
 
 /**
  * Results considered reliable enough to auto-certify. `INVALID` and
@@ -36,6 +38,7 @@ export class MobileCertificateService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLogService: AuditLogService,
+    @Optional() private readonly pendingFileDeletion?: PendingFileDeletionService,
   ) {}
 
   async issueForRapidTest(rapidTestId: string): Promise<MobileCertificateRecord | null> {
@@ -66,25 +69,41 @@ export class MobileCertificateService {
     const validUntil = new Date(now.getTime() + 180 * 24 * 60 * 60 * 1000);
     const certificateNumber = `HDX-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 
-    const certificate = await this.prisma.certificate.create({
-      data: {
-        userId: rapidTest.userId,
-        rapidTestId,
-        type: 'TEST_RESULT',
-        status: 'ISSUED',
-        certificateNumber,
-        issuedAt: now,
-        validFrom: now,
-        validUntil,
-        language: 'de',
-      },
-    });
-
-    const pdfRelative = await this.writePdfFile(certificate, rapidTest);
-    const updated = await this.prisma.certificate.update({
-      where: { id: certificate.id },
-      data: { pdfUrl: pdfRelative },
-    });
+    // Under the user's lock (the lock account deletion conflicts with): the
+    // certificate row and its PDF either commit before a deletion collects
+    // certificate PDFs, or the issuance is refused for a deleted account. A PDF
+    // written inside a transaction that then fails is queued for deletion.
+    let pdfRelative: string | null = null;
+    let updated;
+    try {
+      updated = await withActiveUsers(this.prisma, rapidTest.userId, async (tx) => {
+        const certificate = await tx.certificate.create({
+          data: {
+            userId: rapidTest.userId,
+            rapidTestId,
+            type: 'TEST_RESULT',
+            status: 'ISSUED',
+            certificateNumber,
+            issuedAt: now,
+            validFrom: now,
+            validUntil,
+            language: 'de',
+          },
+        });
+        pdfRelative = await this.writePdfFile(certificate, rapidTest);
+        return tx.certificate.update({
+          where: { id: certificate.id },
+          data: { pdfUrl: pdfRelative },
+        });
+      });
+    } catch (error) {
+      if (pdfRelative && this.pendingFileDeletion) {
+        await this.pendingFileDeletion
+          .enqueueAndProcess([pdfRelative], 'CERTIFICATE_ORPHAN')
+          .catch(() => this.logger.error('Orphaned certificate PDF could not be queued for deletion'));
+      }
+      throw error;
+    }
 
     try {
       await this.auditLogService.create({

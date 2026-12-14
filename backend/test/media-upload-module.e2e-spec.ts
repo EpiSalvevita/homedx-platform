@@ -36,6 +36,9 @@ describe('Media upload via the real TestsModule (e2e)', () => {
       update: jest.fn(async () => ({})),
       updateMany: jest.fn(async () => ({ count: 1 })),
     },
+    // attachMedia runs under the user's lock (withActiveUsers).
+    $queryRaw: jest.fn(async () => [{ deletedAt: null, status: 'ACTIVE' }]),
+    $transaction: jest.fn(async (fn: (tx: unknown) => unknown): Promise<unknown> => fn(prisma)),
   };
 
   beforeAll(async () => {

@@ -13,7 +13,7 @@ import {
 import { registrationEmailExistsMessage } from '../utils/registration-messages';
 import { isStrongPassword } from '../auth/password-policy';
 import { AuditLogService } from './audit-log.service';
-import { isDeletedEmailDomain } from './account-deletion.service';
+import { isDeletedEmailDomain, REAUTH_RESET_MARKER } from './account-deletion.service';
 import { EmailService } from './email.service';
 import {
   emailVerificationInvalidMessage,
@@ -169,6 +169,22 @@ export class AuthService {
         tokenVersion: user.tokenVersion + 1,
       },
     });
+
+    // A successful reset ends the delete-account re-auth lockout: failures
+    // before this marker are no longer counted.
+    try {
+      await this.prisma.auditLog.create({
+        data: {
+          userId: user.id,
+          action: 'UPDATE',
+          entityType: 'USER',
+          entityId: user.id,
+          description: REAUTH_RESET_MARKER,
+        },
+      });
+    } catch {
+      this.logger.warn(`Password reset marker not written userId=${user.id}`);
+    }
 
     return { message: passwordResetSuccessMessage(lang) };
   }

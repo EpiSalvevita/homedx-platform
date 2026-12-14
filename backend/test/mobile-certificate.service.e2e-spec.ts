@@ -46,7 +46,7 @@ import { MobileCertificateService } from '../src/services/mobile-certificate.ser
 
 function createPrismaMock(rapidTest: Record<string, unknown> | null) {
   const certificates: Record<string, unknown>[] = [];
-  return {
+  const mock = {
     rapidTest: {
       findUnique: jest.fn(async () => rapidTest),
     },
@@ -73,6 +73,11 @@ function createPrismaMock(rapidTest: Record<string, unknown> | null) {
     },
     _certificates: certificates,
   };
+  // Issuance runs in a transaction under the user's lock (withActiveUsers).
+  return Object.assign(mock, {
+    $queryRaw: jest.fn(async () => [{ deletedAt: null, status: 'ACTIVE' }]),
+    $transaction: jest.fn(async (fn: (tx: unknown) => unknown) => fn(mock)),
+  });
 }
 
 function baseRapidTest(overrides: Record<string, unknown> = {}) {

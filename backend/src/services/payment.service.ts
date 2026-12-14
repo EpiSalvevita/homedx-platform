@@ -31,12 +31,13 @@ export class PaymentService {
     });
   }
 
-  async create(data: CreatePaymentInput) {
+  /** client: pass a transaction client to create inside the caller's transaction. */
+  async create(data: CreatePaymentInput, client: Prisma.TransactionClient = this.prisma) {
     const description =
       data.description?.trim() ||
       `Zahlung über ${data.amount} ${data.currency}`;
 
-    return this.prisma.payment.create({
+    return client.payment.create({
       data: {
         userId: data.userId,
         amount: data.amount,

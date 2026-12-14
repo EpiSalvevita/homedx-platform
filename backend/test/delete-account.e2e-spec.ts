@@ -15,7 +15,19 @@ import { MobileNotificationService } from '../src/services/mobile-notification.s
 import { MobilePaymentService } from '../src/services/mobile-payment.service';
 import { PendingFileDeletionService } from '../src/services/pending-file-deletion.service';
 import { RolesGuard } from '../src/auth/roles.guard';
-import { REAUTH_FAILED_MARKER } from '../src/services/account-deletion.service';
+import {
+  AccountDeletionService,
+  REAUTH_FAILED_MARKER,
+  REAUTH_RESET_MARKER,
+} from '../src/services/account-deletion.service';
+import { PENDING_MAX_ATTEMPTS } from '../src/services/pending-file-deletion.service';
+import { AppointmentService } from '../src/services/appointment.service';
+import { VideoService } from '../src/services/video.service';
+import { MobileCertificateService } from '../src/services/mobile-certificate.service';
+import { QuestionnaireService } from '../src/services/questionnaire.service';
+import { CubeService } from '../src/services/cube.service';
+import { StripeService } from '../src/services/stripe.service';
+import { AuthService } from '../src/services/auth.service';
 import { bootstrapTestApp } from './test-app';
 
 const TEST_JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-for-e2e';
@@ -821,16 +833,23 @@ describe('Delete account: file durability, lockout, media rules (e2e)', () => {
     const u = await makeUser('media');
     const mobileTests = moduleFixture.get(MobileTestService);
     const rt = await makeTest(u.id);
-    expect(await mobileTests.attachIdentificationPhoto(u.id, rt.id, 'identification_a.png', 'front')).toBeNull();
-    expect(await mobileTests.attachIdentificationPhoto(u.id, rt.id, 'identification_b.png', 'front')).toBe(
-      'identification/identification_a.png',
-    );
+    expect(await mobileTests.attachIdentificationPhoto(u.id, rt.id, 'identification_a.png', 'front')).toEqual({
+      previous: null,
+      pendingDeletionIds: [],
+    });
+    const replaced = await mobileTests.attachIdentificationPhoto(u.id, rt.id, 'identification_b.png', 'front');
+    expect(replaced.previous).toBe('identification/identification_a.png');
+    // The replaced file is queued durably in the same transaction.
+    expect(replaced.pendingDeletionIds).toHaveLength(1);
+    const queued = await prisma.pendingFileDeletion.findUniqueOrThrow({ where: { id: replaced.pendingDeletionIds[0] } });
+    expect(queued).toMatchObject({ objectPath: 'identification/identification_a.png', reason: 'MEDIA_REPLACED' });
+    await prisma.pendingFileDeletion.delete({ where: { id: queued.id } });
     await prisma.rapidTest.update({ where: { id: rt.id }, data: { status: 'COMPLETED' } });
     await expect(
       mobileTests.attachIdentificationPhoto(u.id, rt.id, 'identification_c.png', 'front'),
     ).rejects.toThrow('Rapid test media cannot be replaced');
     // First attach of an empty column is still allowed on a completed test.
-    expect(await mobileTests.attachIdentificationPhoto(u.id, rt.id, 'identification_back.png', 'back')).toBeNull();
+    expect((await mobileTests.attachIdentificationPhoto(u.id, rt.id, 'identification_back.png', 'back')).previous).toBeNull();
     const after = await prisma.rapidTest.findUniqueOrThrow({ where: { id: rt.id } });
     expect(after.identityCard1Url).toBe('identification/identification_b.png');
     expect(after.identityCard2Url).toBe('identification/identification_back.png');
@@ -839,5 +858,404 @@ describe('Delete account: file durability, lockout, media rules (e2e)', () => {
     await expect(
       mobileTests.attachPhoto(other.id, rt.id, 'photos_x.png'),
     ).rejects.toThrow('Rapid test not found');
+  });
+});
+
+/**
+ * Review round 2: in-flight writers, attach/delete race, queue backoff and
+ * parking, atomic lockout, many appointments. Own app instance.
+ */
+describe('Delete account: in-flight writers, queue, lockout (e2e)', () => {
+  let app: INestApplication;
+  let moduleFixture: TestingModule;
+  let prisma: PrismaService;
+  let jwt: JwtService;
+  let deletion: AccountDeletionService;
+  let queue: PendingFileDeletionService;
+  let originalCwd: string;
+  let tmpRoot: string;
+  let hash: string;
+  let kitId: string;
+  const runId = `r${Date.now().toString(36)}`;
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64)]);
+  const abs = (rel: string) => path.join(tmpRoot, 'uploads', rel);
+  const files = (folder: string) => {
+    const dir = path.join(tmpRoot, 'uploads', folder);
+    return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  };
+
+  async function makeUser(suffix: string, role: 'USER' | 'DOCTOR' = 'USER') {
+    const id = `del-e2e-${suffix}-${runId}`;
+    await prisma.user.create({
+      data: { id, email: `${id}@example.test`, password: hash, firstName: 'Synth', lastName: suffix, role },
+    });
+    return { id, token: jwt.sign({ sub: id, email: 'synthetic@example.test', tv: 0 }) };
+  }
+  async function makeDoctor(suffix: string) {
+    const u = await makeUser(suffix, 'DOCTOR');
+    const profile = await prisma.doctorProfile.create({
+      data: { userId: u.id, specialization: 'Synthetic', isActive: true },
+    });
+    return { ...u, profileId: profile.id };
+  }
+  async function makeTest(userId: string, data: Record<string, unknown> = {}) {
+    return prisma.rapidTest.create({
+      data: { userId, testKitId: kitId, testTypeId: 'covid-19', testDate: new Date(), status: 'PENDING', ...data },
+    });
+  }
+  const markDeleted = (id: string) => prisma.user.update({ where: { id }, data: { deletedAt: new Date() } });
+
+  beforeAll(async () => {
+    process.env.JWT_SECRET = TEST_JWT_SECRET;
+    originalCwd = process.cwd();
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hdx-delete-r2-e2e-'));
+    process.chdir(tmpRoot);
+    moduleFixture = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleFixture.createNestApplication({ rawBody: true });
+    bootstrapTestApp(app);
+    await app.init();
+    prisma = moduleFixture.get(PrismaService);
+    jwt = moduleFixture.get(JwtService);
+    deletion = moduleFixture.get(AccountDeletionService);
+    queue = moduleFixture.get(PendingFileDeletionService);
+    hash = await bcrypt.hash(PASSWORD, 10);
+    const kit = await prisma.testKit.create({
+      data: {
+        serialNumber: `DEL-R2-${runId}`,
+        type: 'COVID_19',
+        manufacturer: 'Synthetic',
+        model: 'E2E',
+        batchNumber: `B-${runId}`,
+        expirationDate: new Date(Date.now() + 365 * 86400_000),
+      },
+    });
+    kitId = kit.id;
+  });
+
+  afterAll(async () => {
+    jest.restoreAllMocks();
+    delete process.env.UPLOADS_SHARED;
+    await app.close();
+    process.chdir(originalCwd);
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  it('attach racing a deletion never leaves an unreferenced file', async () => {
+    for (let i = 0; i < 6; i++) {
+      const u = await makeUser(`race${i}`);
+      const rt = await makeTest(u.id);
+      const before = files('identification').length;
+      const upload = request(app.getHttpServer())
+        .post(`${API}/add-identification-photo`)
+        .set('Authorization', `Bearer ${u.token}`)
+        .field('type', 'front')
+        .field('rapidTestId', rt.id)
+        .attach('media', PNG, { filename: 'i.png', contentType: 'image/png' });
+      const [up, del] = await Promise.all([upload.then((r) => r), deletion.deleteAccount(u.id, PASSWORD)]);
+      expect(del.deletedAt).toBeInstanceOf(Date);
+      const after = await prisma.rapidTest.findUniqueOrThrow({ where: { id: rt.id } });
+      // Either outcome is fine; what matters: no reference and no file left.
+      expect(after.identityCard1Url).toBeNull();
+      expect(files('identification').length).toBe(before);
+      if (up.body.success === true) {
+        expect(await prisma.pendingFileDeletion.count({ where: { objectPath: `identification/${up.body.objectName}` } })).toBe(0);
+      }
+    }
+  });
+
+  it('refuses in-flight writers once the account is deleted', async () => {
+    const u = await makeUser('writers');
+    const rt = await makeTest(u.id, { status: 'COMPLETED', result: 'POSITIVE' });
+    await markDeleted(u.id);
+    const before = files('certificates').length;
+
+    await expect(moduleFixture.get(MobileCertificateService).issueForRapidTest(rt.id)).rejects.toThrow(
+      'User account is not active',
+    );
+    expect(await prisma.certificate.count({ where: { rapidTestId: rt.id } })).toBe(0);
+    expect(files('certificates').length).toBe(before);
+
+    await expect(
+      moduleFixture.get(QuestionnaireService).saveDraft({ userId: u.id, role: 'patient', moduleId: 'any', answers: {} }),
+    ).rejects.toThrow('User account is not active');
+    await expect(
+      moduleFixture.get(QuestionnaireService).submit({ userId: u.id, role: 'patient', moduleId: 'any', answers: {} }),
+    ).rejects.toThrow('User account is not active');
+    await expect(moduleFixture.get(MobilePaymentService).createPayment(u.id, {})).rejects.toThrow(
+      'User account is not active',
+    );
+    await expect(moduleFixture.get(MobileTestService).createPendingTest(u.id, 'covid-19')).rejects.toThrow(
+      'User account is not active',
+    );
+    const cube = await moduleFixture.get(CubeService).submitCubeData(u.id, {
+      testTypeId: 'covid-19',
+      result: 'NEGATIVE',
+      resultData: [{ class: 'NEGATIVE' }],
+    } as never);
+    expect(cube.success).toBe(false);
+    expect(await prisma.rapidTest.count({ where: { userId: u.id } })).toBe(1);
+    expect(await prisma.payment.count({ where: { userId: u.id } })).toBe(0);
+    expect(await prisma.questionnaireSubmission.count({ where: { userId: u.id } })).toBe(0);
+  });
+
+  it('a cancellation writes no notification into a deleted account and none by a deleted canceller', async () => {
+    const p = await makeUser('cancel-p');
+    const d = await makeDoctor('cancel-d');
+    const appts = moduleFixture.get(AppointmentService);
+    const mk = () =>
+      prisma.appointment.create({
+        data: { patientId: p.id, doctorId: d.profileId, scheduledAt: new Date(Date.now() + 3 * 86400_000), type: 'ONLINE', status: 'CONFIRMED' },
+      });
+    const a1 = await mk();
+    await markDeleted(p.id);
+    await appts.cancelAppointment(a1.id, d.id, 'DOCTOR', 'Synthetic free text');
+    expect(await prisma.notification.count({ where: { userId: p.id } })).toBe(0);
+    const a2 = await mk();
+    await expect(appts.cancelAppointment(a2.id, p.id, 'PATIENT', 'x')).rejects.toThrow('User account is not active');
+    expect((await prisma.appointment.findUniqueOrThrow({ where: { id: a2.id } })).status).toBe('CONFIRMED');
+  });
+
+  it('booking a taken slot creates no Daily room; the video token path never re-writes rooms of deleted users', async () => {
+    const p = await makeUser('room-p');
+    const d = await makeDoctor('room-d');
+    const video = moduleFixture.get(VideoService);
+    jest.spyOn(video, 'isConfigured').mockReturnValue(true);
+    const createRoom = jest.spyOn(video, 'createRoom').mockResolvedValue({ roomName: 'synthetic', roomUrl: 'https://example.test/r' });
+    const ensureRoom = jest.spyOn(video, 'ensureRoom').mockResolvedValue({ roomName: 'synthetic', roomUrl: 'https://example.test/r' });
+    const when = new Date(Date.now() + 5 * 86400_000);
+    await prisma.appointment.create({
+      data: { patientId: p.id, doctorId: d.profileId, scheduledAt: when, type: 'ONLINE', status: 'CONFIRMED' },
+    });
+    const appts = moduleFixture.get(AppointmentService);
+    await expect(
+      appts.bookAppointment({ patientId: p.id, doctorId: d.profileId, appointmentTime: when, type: 'ONLINE' }),
+    ).rejects.toThrow('Selected slot is no longer available');
+    expect(createRoom).not.toHaveBeenCalled();
+
+    const now = await prisma.appointment.create({
+      data: { patientId: p.id, doctorId: d.profileId, scheduledAt: new Date(), type: 'ONLINE', status: 'CONFIRMED' },
+    });
+    await markDeleted(p.id);
+    await expect(appts.getVideoCallToken(now.id, d.id, 'DOCTOR')).rejects.toThrow('Appointment is no longer available');
+    expect(ensureRoom).not.toHaveBeenCalled();
+    const after = await prisma.appointment.findUniqueOrThrow({ where: { id: now.id } });
+    expect(after.videoRoomName).toBeNull();
+    jest.restoreAllMocks();
+  });
+
+  it('the Stripe metadata path cannot complete a payment cancelled after it was read', async () => {
+    const u = await makeUser('stripe');
+    const payment = await prisma.payment.create({
+      data: { userId: u.id, amount: 10, currency: 'EUR', method: 'CREDIT_CARD', status: 'CANCELLED', failureReason: 'ACCOUNT_DELETED' },
+    });
+    const stripe = moduleFixture.get(StripeService);
+    jest.spyOn(stripe, 'getPaymentIntent').mockResolvedValue({ metadata: { paymentId: payment.id } } as never);
+    // Stale read: the payment looked PENDING when the webhook read it.
+    jest.spyOn(prisma.payment, 'findUnique').mockResolvedValueOnce({ ...payment, status: 'PENDING' } as never);
+    await moduleFixture.get(MobilePaymentService).markPaymentCompletedFromStripeIntent(`pi_synthetic_${runId}`);
+    const after = await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect(after.status).toBe('CANCELLED');
+    expect(after.stripePaymentIntentId).toBeNull();
+
+    const open = await prisma.payment.create({
+      data: { userId: u.id, amount: 10, currency: 'EUR', method: 'CREDIT_CARD', status: 'PENDING' },
+    });
+    jest.spyOn(stripe, 'getPaymentIntent').mockResolvedValue({ metadata: { paymentId: open.id } } as never);
+    await moduleFixture.get(MobilePaymentService).markPaymentCompletedFromStripeIntent(`pi_synthetic2_${runId}`);
+    const done = await prisma.payment.findUniqueOrThrow({ where: { id: open.id } });
+    expect(done.status).toBe('COMPLETED');
+    expect(done.stripePaymentIntentId).toBe(`pi_synthetic2_${runId}`);
+    jest.restoreAllMocks();
+  });
+
+  it('counts re-auth failures atomically, fails closed, and a password reset clears the lockout', async () => {
+    const u = await makeUser('atomic');
+    const results = await Promise.allSettled(
+      Array.from({ length: 14 }, () => deletion.deleteAccount(u.id, 'wrong-password', 'en')),
+    );
+    const messages = results.map((r) => (r.status === 'rejected' ? String((r.reason as Error).message) : 'ok'));
+    expect(messages.filter((m) => /incorrect|wrong/i.test(m))).toHaveLength(10);
+    expect(messages.filter((m) => /too many failed attempts/i.test(m))).toHaveLength(4);
+    expect(await prisma.auditLog.count({ where: { userId: u.id, description: REAUTH_FAILED_MARKER } })).toBe(10);
+    // Even the correct password is refused while locked.
+    await expect(deletion.deleteAccount(u.id, PASSWORD, 'en')).rejects.toThrow(/too many failed attempts/i);
+
+    // Password reset ends the lockout.
+    const rawToken = `synthetic-reset-${runId}`;
+    await prisma.user.update({
+      where: { id: u.id },
+      data: {
+        passwordResetTokenHash: createHash('sha256').update(rawToken).digest('hex'),
+        passwordResetExpiresAt: new Date(Date.now() + 3600_000),
+      },
+    });
+    await moduleFixture.get(AuthService).resetPassword(rawToken, PASSWORD);
+    expect(await prisma.auditLog.count({ where: { userId: u.id, description: REAUTH_RESET_MARKER } })).toBe(1);
+
+    // Fail closed when the failure record cannot be written.
+    const spy = jest.spyOn(prisma, '$transaction').mockRejectedValueOnce(new Error('synthetic audit outage'));
+    await expect(deletion.deleteAccount(u.id, PASSWORD, 'en')).rejects.toThrow(/too many failed attempts/i);
+    spy.mockRestore();
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: u.id } })).deletedAt).toBeNull();
+
+    const ok = await deletion.deleteAccount(u.id, PASSWORD, 'en');
+    expect(ok.deletedAt).toBeInstanceOf(Date);
+    // The successful attempt's reservation was removed: still 10 failures.
+    expect(await prisma.auditLog.count({ where: { userId: u.id, description: REAUTH_FAILED_MARKER } })).toBe(10);
+  });
+
+  it('deletes a patient with many appointments within the transaction budget and scrubs every notification', async () => {
+    const p = await makeUser('many-p');
+    const d = await makeDoctor('many-d');
+    const base = Date.now() - 400 * 86400_000;
+    const appointments = await prisma.appointment.createManyAndReturn({
+      data: Array.from({ length: 1200 }, (_, i) => ({
+        patientId: p.id,
+        doctorId: d.profileId,
+        scheduledAt: new Date(base + i * 3600_000),
+        type: 'ONLINE' as const,
+        status: 'COMPLETED' as const,
+      })),
+      select: { id: true },
+    });
+    await prisma.notification.createMany({
+      data: appointments.map((a, i) => ({
+        userId: d.id,
+        type: 'APPOINTMENT_CANCELLED' as const,
+        title: 'Termin storniert',
+        message: `Synth many-p hat den Termin storniert. Nachricht: synthetic ${i}`,
+        data: i % 2 ? JSON.stringify({ appointmentId: a.id, message: 'synthetic' }) : `{"message":"x", "appointmentId" : "${a.id}"}`,
+      })),
+    });
+    // A notification with malformed data must not abort the deletion.
+    await prisma.notification.create({
+      data: { userId: d.id, type: 'SYSTEM_UPDATE', title: 't', message: 'unrelated', data: '{not json' },
+    });
+
+    const started = Date.now();
+    const res = await deletion.deleteAccount(p.id, PASSWORD);
+    expect(res.deletedAt).toBeInstanceOf(Date);
+    expect(Date.now() - started).toBeLessThan(30_000);
+    const left = await prisma.notification.findMany({
+      where: { userId: d.id, type: 'APPOINTMENT_CANCELLED' },
+      select: { message: true, data: true },
+    });
+    expect(left).toHaveLength(1200);
+    expect(left.every((n) => n.message === 'Ein Termin wurde storniert.')).toBe(true);
+    expect(left.every((n) => !/synthetic|many-p/.test(n.data ?? ''))).toBe(true);
+    expect(JSON.parse(left[0].data!)).toEqual({ appointmentId: expect.any(String) });
+  });
+
+  describe('PendingFileDeletion queue', () => {
+    const make = (objectPath: string, data: Record<string, unknown> = {}) =>
+      prisma.pendingFileDeletion.create({
+        data: { objectPath, reason: 'ACCOUNT_DELETED', instanceId: queue.instanceId, ...data },
+      });
+    const seed = (name: string) => {
+      const rel = `videos/videos_${runId}-${name}.mp4`;
+      fs.mkdirSync(path.dirname(abs(rel)), { recursive: true });
+      fs.writeFileSync(abs(rel), Buffer.from('synthetic'));
+      return rel;
+    };
+
+    it('process() without ids handles due rows, skips rows in backoff and parks invalid paths', async () => {
+      const due = await make(seed('due'));
+      const later = await make(seed('later'), { attempts: 2, nextAttemptAt: new Date(Date.now() + 3600_000) });
+      const invalid = await make('../../etc/passwd');
+      const photo = await make(`photos/photos_${runId}.png`); // retained folder: invalid for this reason
+
+      const result = await queue.process(undefined, { limit: 1000 });
+      expect(result.parked).toBeGreaterThanOrEqual(2);
+      expect(await prisma.pendingFileDeletion.findUnique({ where: { id: due.id } })).toBeNull();
+      expect(fs.existsSync(abs(due.objectPath))).toBe(false);
+      expect(await prisma.pendingFileDeletion.findUniqueOrThrow({ where: { id: later.id } })).toMatchObject({
+        status: 'PENDING',
+        attempts: 2,
+      });
+      expect(fs.existsSync(abs(later.objectPath))).toBe(true);
+      for (const id of [invalid.id, photo.id]) {
+        expect((await prisma.pendingFileDeletion.findUniqueOrThrow({ where: { id } })).status).toBe('PARKED');
+      }
+      // Parked rows are never retried.
+      await queue.process(undefined, { limit: 1000 });
+      expect((await prisma.pendingFileDeletion.findUniqueOrThrow({ where: { id: invalid.id } })).attempts).toBe(1);
+    });
+
+    it('backs off exponentially, orders by attempts, and parks after the cap', async () => {
+      const rel = seed('backoff');
+      const row = await make(rel, { attempts: PENDING_MAX_ATTEMPTS - 3 });
+      const fresh = await make(seed('fresh'));
+      const spy = jest.spyOn(fs.promises, 'unlink').mockImplementation(async () => {
+        throw Object.assign(new Error('synthetic EBUSY'), { code: 'EBUSY' });
+      });
+      try {
+        // Batch of one: the fresh row (fewer attempts) goes first.
+        await queue.process(undefined, { limit: 1 });
+        const f1 = await prisma.pendingFileDeletion.findUniqueOrThrow({ where: { id: fresh.id } });
+        expect(f1.attempts).toBe(1);
+        const r0 = await prisma.pendingFileDeletion.findUniqueOrThrow({ where: { id: row.id } });
+        expect(r0.attempts).toBe(PENDING_MAX_ATTEMPTS - 3);
+
+        await queue.process([row.id]);
+        const r1 = await prisma.pendingFileDeletion.findUniqueOrThrow({ where: { id: row.id } });
+        const delay1 = r1.nextAttemptAt.getTime() - Date.now();
+        await queue.process([row.id]);
+        const r2 = await prisma.pendingFileDeletion.findUniqueOrThrow({ where: { id: row.id } });
+        const delay2 = r2.nextAttemptAt.getTime() - Date.now();
+        expect(delay2).toBeGreaterThan(delay1 * 1.5);
+        // Not due yet: a sweep leaves it alone.
+        await queue.process(undefined, { limit: 1000 });
+        expect((await prisma.pendingFileDeletion.findUniqueOrThrow({ where: { id: row.id } })).attempts).toBe(r2.attempts);
+        await queue.process([row.id]);
+        const parked = await prisma.pendingFileDeletion.findUniqueOrThrow({ where: { id: row.id } });
+        expect(parked).toMatchObject({ status: 'PARKED', attempts: PENDING_MAX_ATTEMPTS, lastError: 'EBUSY' });
+      } finally {
+        spy.mockRestore();
+      }
+      await prisma.pendingFileDeletion.deleteMany({ where: { id: fresh.id } });
+    });
+
+    it('treats a missing file as done only on the queuing instance or with UPLOADS_SHARED', async () => {
+      const foreign = await make(`videos/videos_${runId}-gone.mp4`, { instanceId: 'other-instance' });
+      const own = await make(`videos/videos_${runId}-gone-own.mp4`);
+      await queue.process([foreign.id, own.id]);
+      // Another instance's row is not even claimed without a shared volume.
+      expect(await prisma.pendingFileDeletion.findUniqueOrThrow({ where: { id: foreign.id } })).toMatchObject({ attempts: 0 });
+      expect(await prisma.pendingFileDeletion.findUnique({ where: { id: own.id } })).toBeNull();
+      process.env.UPLOADS_SHARED = 'true';
+      try {
+        await queue.process([foreign.id]);
+      } finally {
+        delete process.env.UPLOADS_SHARED;
+      }
+      expect(await prisma.pendingFileDeletion.findUnique({ where: { id: foreign.id } })).toBeNull();
+    });
+
+    it('a per-row error does not abort the batch', async () => {
+      const a = await make(seed('row-a'));
+      const b = await make(seed('row-b'));
+      const real = moduleFixture.get(PendingFileDeletionService)['fileUploadService'].unlinkStoredPath;
+      const fus = moduleFixture.get(PendingFileDeletionService)['fileUploadService'];
+      const spy = jest.spyOn(fus, 'unlinkStoredPath').mockImplementation(async (rel: string, folders: string[]) => {
+        if (rel === a.objectPath) throw Object.assign(new Error('synthetic'), { code: 'P2025' });
+        return real.call(fus, rel, folders);
+      });
+      try {
+        await queue.process([a.id, b.id]);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await prisma.pendingFileDeletion.findUnique({ where: { id: b.id } })).toBeNull();
+      await prisma.pendingFileDeletion.deleteMany({ where: { id: a.id } });
+    });
+
+    it('two concurrent processors never handle the same row twice (SKIP LOCKED)', async () => {
+      const rows = await Promise.all(Array.from({ length: 8 }, (_, i) => make(seed(`skip${i}`))));
+      const ids = rows.map((r) => r.id);
+      const [x, y] = await Promise.all([queue.process(ids), queue.process(ids)]);
+      expect(x.deleted + y.deleted + x.missing + y.missing).toBe(8);
+      expect(x.deleted + y.deleted).toBe(8);
+      expect(await prisma.pendingFileDeletion.count({ where: { id: { in: ids } } })).toBe(0);
+    });
   });
 });

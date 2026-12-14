@@ -10,6 +10,7 @@ import { StripeService } from './stripe.service';
 import { PayPalService } from './paypal.service';
 import { PrismaService } from './prisma.service';
 import { MobileNotificationService } from './mobile-notification.service';
+import { withActiveUsers } from '../utils/user-lock';
 
 export interface MobilePaymentLineItem {
   productId: string;
@@ -90,7 +91,8 @@ export class MobilePaymentService {
       ? lineItems.map((i) => `${i.quantity}× ${i.name}`).join(', ')
       : undefined;
 
-    const payment = await this.paymentService.create({
+    // Under the user's lock: no new payment for an account being deleted.
+    const payment = await withActiveUsers(this.prisma, userId, (tx) => this.paymentService.create({
       userId,
       amount,
       currency: MobilePaymentService.DEFAULT_CURRENCY,
@@ -98,7 +100,7 @@ export class MobilePaymentService {
       rapidTestId: body.rapidTestId,
       description,
       lineItems: lineItems.length ? lineItems : undefined,
-    });
+    }, tx));
     return this.toMobilePayment(payment);
   }
 
@@ -262,20 +264,9 @@ export class MobilePaymentService {
     }
     if (this.refuseCancelled(linked, paymentIntentId)) return;
 
-    await this.prisma.payment.update({
-      where: { id: paymentId },
-      data: {
-        status: 'COMPLETED',
-        transactionId: paymentIntentId,
-        stripePaymentIntentId: paymentIntentId,
-        completedAt: new Date(),
-      },
-    });
-    await this.mobileNotificationService.notifyUser(linked.userId, {
-      type: 'PAYMENT_SUCCESS',
-      title: 'Zahlung erfolgreich',
-      message: 'Ihre Zahlung wurde bestätigt.',
-      data: { paymentId: linked.id },
+    // Same conditional completion as every other path (never flips CANCELLED).
+    await this.markPaymentCompleted(linked.id, linked.userId, paymentIntentId, {
+      stripePaymentIntentId: paymentIntentId,
     });
   }
 
@@ -306,6 +297,7 @@ export class MobilePaymentService {
     paymentId: string,
     userId: string,
     transactionId: string,
+    extra: { stripePaymentIntentId?: string } = {},
   ): Promise<void> {
     // Conditional: a payment cancelled in the meantime (account deletion) is
     // never flipped to COMPLETED.
@@ -315,6 +307,7 @@ export class MobilePaymentService {
         status: 'COMPLETED',
         transactionId,
         completedAt: new Date(),
+        ...extra,
       },
     });
     if (updated.count !== 1) {

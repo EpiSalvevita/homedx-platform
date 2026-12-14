@@ -14,6 +14,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from './prisma.service';
 import { AuditLogService } from './audit-log.service';
+import { withActiveUsers } from '../utils/user-lock';
 import { buildForms, V04ApiModuleId, V04Form, V04Role } from '../utils/questionnaire-forms';
 import {
   V04Package,
@@ -260,7 +261,21 @@ export class QuestionnaireService {
     };
   }
 
+  /** Draft save under the user's lock (refused for a deleted account). */
   async saveDraft(params: {
+    userId: string;
+    role: string;
+    moduleId: string;
+    answers: Record<string, unknown>;
+    submissionId?: string;
+    linkedRapidTestId?: string;
+    consentStatus?: string;
+    expectedUpdatedAt?: string;
+  }) {
+    return withActiveUsers(this.prisma, params.userId, () => this.saveDraftUnlocked(params));
+  }
+
+  private async saveDraftUnlocked(params: {
     userId: string;
     role: string;
     moduleId: string;
@@ -395,6 +410,22 @@ export class QuestionnaireService {
     consentStatus?: string;
     expectedUpdatedAt?: string;
   }) {
+    // Under the user's lock: the lock account deletion conflicts with, so a
+    // submit in flight cannot write onto a deleted account. Writes inside use
+    // the normal client; their foreign-key checks are compatible with the lock.
+    return withActiveUsers(this.prisma, params.userId, () => this.submitUnlocked(params));
+  }
+
+  private async submitUnlocked(params: {
+    userId: string;
+    role: string;
+    moduleId: string;
+    answers: Record<string, unknown>;
+    submissionId?: string;
+    linkedRapidTestId?: string;
+    consentStatus?: string;
+    expectedUpdatedAt?: string;
+  }) {
     const form = this.formFor(params.moduleId, params.role);
     this.assertAssigned(form, params.userId);
 
@@ -425,7 +456,7 @@ export class QuestionnaireService {
 
     // Finalize only at the revision this save produced. A save in between would
     // change the answers after validation, so it is refused as a conflict.
-    const draft = await this.saveDraft(params);
+    const draft = await this.saveDraftUnlocked(params);
     const updated = await this.updateDraftAtRevision(draft.id, draft.revision, {
       status: QuestionnaireSubmissionStatus.SUBMITTED,
       submittedAt: new Date(),

@@ -276,16 +276,23 @@ model QuestionnaireSubmission {
 /// are written in the same transaction as the database change and removed only
 /// once the file is gone, so a failed unlink is retried instead of forgotten.
 /// objectPath is "<folder>/<objectName>" (random UUID file names, no PII).
+/// status: PENDING (retried with exponential backoff via nextAttemptAt) or
+/// PARKED (invalid path or too many attempts; never retried, needs a human).
+/// instanceId: the backend instance that queued it. Without a shared uploads
+/// volume (UPLOADS_SHARED=true) only that instance processes the row.
 model PendingFileDeletion {
-  id         String   @id @default(cuid())
-  objectPath String
-  reason     String
-  attempts   Int      @default(0)
-  lastError  String?
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id            String   @id @default(cuid())
+  objectPath    String
+  reason        String
+  status        String   @default("PENDING")
+  instanceId    String
+  attempts      Int      @default(0)
+  lastError     String?
+  nextAttemptAt DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
-  @@index([createdAt])
+  @@index([status, nextAttemptAt])
 }
 
 model LegalPage {

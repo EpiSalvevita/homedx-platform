@@ -72,6 +72,13 @@ Push delivery is optional: without `FIREBASE_SERVICE_ACCOUNT_JSON`, the backend 
 
 `HOMEDX_FILE_DELETION_SWEEP` (optional, `true`/`false`) controls the retry sweep for queued file deletions (`PendingFileDeletion`, startup and every 15 minutes). Default: on, except under tests.
 
+File deletion with more than one backend instance. Each queued deletion records the instance that queued it (`HOMEDX_INSTANCE_ID`, default: the host name). A missing file (ENOENT) counts as deleted only on that instance, because another instance with its own local `uploads/` cannot tell "already deleted" from "not on my disk".
+
+- One shared uploads volume (recommended): mount the same volume at `/app/uploads` on every instance and set `UPLOADS_SHARED=true`. Any instance may then process any row.
+- Separate local volumes: leave `UPLOADS_SHARED` unset and give every instance a **stable** `HOMEDX_INSTANCE_ID` (container host names change on redeploy). Only the queuing instance processes its rows.
+
+Failed deletions back off exponentially (1 minute doubling, at most 24 h). After 10 attempts, or for an invalid path, a row becomes `PARKED`, an `ALERT` error is logged, and it is never retried automatically. Check with `SELECT "id","objectPath","lastError" FROM "PendingFileDeletion" WHERE "status"='PARKED';`, delete the file by hand, then delete the row.
+
 ## Flutter App Environment Variables
 
 Create or update `frontend/mobile/hdx_mobile/.env`:

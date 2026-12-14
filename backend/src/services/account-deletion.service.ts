@@ -4,6 +4,7 @@ import { randomBytes } from 'crypto';
 import { PrismaService } from './prisma.service';
 import { PendingFileDeletionService } from './pending-file-deletion.service';
 import { getAccountRetentionYears } from '../config/env.config';
+import { isRetryableTxError } from '../utils/user-lock';
 import {
   accountDeletionAlreadyDeletedMessage,
   accountDeletionDoctorAppointmentsMessage,
@@ -30,6 +31,10 @@ const NEUTRAL_APPOINTMENT_MESSAGES: Record<string, string> = {
   APPOINTMENT_REMINDER: 'Erinnerung an einen Termin.',
 };
 const NEUTRAL_APPOINTMENT_FALLBACK = 'Benachrichtigung zu einem Termin.';
+/** POSIX regex for the appointmentId value in a notification's data JSON. */
+const APPOINTMENT_ID_PATTERN = '"appointmentId"[[:space:]]*:[[:space:]]*"([^"]+)"';
+/** AuditLog.description marker written on a successful password reset (ends a lockout). */
+export const REAUTH_RESET_MARKER = 'account-deletion:reauth-reset';
 
 /** True while the appointment has not ended yet (upcoming or in progress). */
 function notEnded(a: { scheduledAt: Date; durationMin: number }, now: Date): boolean {
@@ -77,6 +82,39 @@ export class AccountDeletionService {
     private readonly pendingFileDeletion: PendingFileDeletionService,
   ) {}
 
+  /**
+   * Returns the id of a reserved failure row, or null when the account is
+   * locked. Throws if the audit write fails (callers fail closed).
+   */
+  private async reserveReauthAttempt(userId: string): Promise<string | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const key = `delete-account-reauth:${userId}`;
+      await tx.$queryRaw`SELECT 1 AS "ok" FROM (SELECT pg_advisory_xact_lock(hashtext(${key}))) AS "l"`;
+      const lastReset = await tx.auditLog.findFirst({
+        where: { userId, description: REAUTH_RESET_MARKER },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+      });
+      const windowStart = new Date(Date.now() - REAUTH_WINDOW_MS);
+      const since = lastReset && lastReset.createdAt > windowStart ? lastReset.createdAt : windowStart;
+      const failures = await tx.auditLog.count({
+        where: { userId, description: REAUTH_FAILED_MARKER, createdAt: { gt: since } },
+      });
+      if (failures >= REAUTH_MAX_FAILURES) return null;
+      const row = await tx.auditLog.create({
+        data: {
+          userId,
+          action: 'DELETE',
+          entityType: 'USER',
+          entityId: userId,
+          description: REAUTH_FAILED_MARKER,
+        },
+        select: { id: true },
+      });
+      return row.id;
+    });
+  }
+
   async deleteAccount(userId: string, password: string, lang?: string): Promise<AccountDeletionResult> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -86,15 +124,18 @@ export class AccountDeletionService {
       throw new ForbiddenException(accountDeletionAlreadyDeletedMessage(lang));
     }
 
-    // Per-account lockout after repeated failed re-authentication.
-    const recentFailures = await this.prisma.auditLog.count({
-      where: {
-        userId,
-        description: REAUTH_FAILED_MARKER,
-        createdAt: { gt: new Date(Date.now() - REAUTH_WINDOW_MS) },
-      },
-    });
-    if (recentFailures >= REAUTH_MAX_FAILURES) {
+    // Per-account lockout, atomic: under an advisory lock per user, count the
+    // failures since max(24 h ago, last password reset) and RESERVE this attempt
+    // by writing a failure row before the password is checked. A correct
+    // password removes the reservation. If the audit write fails, fail closed.
+    let reservationId: string | null;
+    try {
+      reservationId = await this.reserveReauthAttempt(userId);
+    } catch {
+      this.logger.warn(`delete-account re-auth reservation failed userId=${userId}; refusing`);
+      throw new ForbiddenException(accountDeletionLockedMessage(lang));
+    }
+    if (!reservationId) {
       throw new ForbiddenException(accountDeletionLockedMessage(lang));
     }
 
@@ -102,32 +143,25 @@ export class AccountDeletionService {
     // typo as an expired session and log the user out.
     const passwordMatches = await bcrypt.compare(password, user.password);
     if (!passwordMatches) {
-      try {
-        // Metadata only.
-        await this.prisma.auditLog.create({
-          data: {
-            userId,
-            action: 'DELETE',
-            entityType: 'USER',
-            entityId: userId,
-            description: REAUTH_FAILED_MARKER,
-          },
-        });
-      } catch {
-        this.logger.warn(`Audit log write failed for delete-account re-auth userId=${userId}`);
-      }
       throw new ForbiddenException(accountDeletionWrongPasswordMessage(lang));
     }
+    await this.prisma.auditLog.deleteMany({ where: { id: reservationId } }).catch(() => undefined);
 
     const now = new Date();
     const doctorProfileId = user.doctorProfile?.id ?? null;
     const unusablePasswordHash = await bcrypt.hash(randomBytes(48).toString('hex'), 12);
     const lookback = new Date(now.getTime() - RUNNING_APPOINTMENT_LOOKBACK_MS);
 
-    const { counts, pendingIds } = await this.prisma.$transaction(async (tx) => {
+    // One retry on a deadlock/serialization failure (e.g. a patient and their
+    // doctor deleting at the same moment touch the same appointment rows).
+    const runTx = () => this.prisma.$transaction(async (tx) => {
       // Claim the row first: the update takes a row lock, so a concurrent
       // second request (or a booking that locks this user) waits and then
       // finds deletedAt set.
+      // The claim takes the User row lock (FOR NO KEY UPDATE). Every writer
+      // of user data holds FOR SHARE on this row (utils/user-lock.ts), so all
+      // reads below (media paths, appointments, payments) happen after any
+      // in-flight writer has committed, and later writers are refused.
       const claimed = await tx.user.updateMany({
         where: { id: userId, deletedAt: null },
         data: { deletedAt: now },
@@ -188,36 +222,26 @@ export class AccountDeletionService {
         },
         select: { id: true },
       });
+      // One set-based UPDATE per batch on the appointmentId stored in the data
+      // JSON (extracted with a regex, so a malformed row cannot abort the
+      // transaction the way a ::json cast would).
       let notificationsScrubbed = 0;
       for (const ids of chunk(
         ownAppointments.map((a) => a.id),
-        100,
+        1000,
       )) {
-        const affected = await tx.notification.findMany({
-          where: {
-            userId: { not: userId },
-            OR: ids.map((id) => ({ data: { contains: id } })),
-          },
-          select: { id: true, type: true, data: true },
-        });
-        for (const n of affected) {
-          let appointmentId: string | null = null;
-          try {
-            const parsed = JSON.parse(n.data ?? '{}') as { appointmentId?: unknown };
-            appointmentId = typeof parsed.appointmentId === 'string' ? parsed.appointmentId : null;
-          } catch {
-            appointmentId = null;
-          }
-          if (!appointmentId || !ids.includes(appointmentId)) continue;
-          await tx.notification.update({
-            where: { id: n.id },
-            data: {
-              message: NEUTRAL_APPOINTMENT_MESSAGES[n.type] ?? NEUTRAL_APPOINTMENT_FALLBACK,
-              data: JSON.stringify({ appointmentId }),
-            },
-          });
-          notificationsScrubbed++;
-        }
+        notificationsScrubbed += await tx.$executeRaw`
+          UPDATE "Notification" SET
+            "message" = CASE "type"::text
+              WHEN 'APPOINTMENT_CANCELLED' THEN ${NEUTRAL_APPOINTMENT_MESSAGES.APPOINTMENT_CANCELLED}
+              WHEN 'APPOINTMENT_CONFIRMED' THEN ${NEUTRAL_APPOINTMENT_MESSAGES.APPOINTMENT_CONFIRMED}
+              WHEN 'APPOINTMENT_REMINDER' THEN ${NEUTRAL_APPOINTMENT_MESSAGES.APPOINTMENT_REMINDER}
+              ELSE ${NEUTRAL_APPOINTMENT_FALLBACK} END,
+            "data" = json_build_object('appointmentId', substring("data" from ${APPOINTMENT_ID_PATTERN}))::text,
+            "updatedAt" = NOW()
+          WHERE "userId" <> ${userId}
+            AND "data" IS NOT NULL
+            AND substring("data" from ${APPOINTMENT_ID_PATTERN}) = ANY(${ids}::text[])`;
       }
 
       // --- Appointments -----------------------------------------------------
@@ -351,7 +375,17 @@ export class AccountDeletionService {
       });
 
       return { counts, pendingIds };
-    });
+    }, { timeout: 30_000, maxWait: 10_000 });
+
+    let txResult: Awaited<ReturnType<typeof runTx>>;
+    try {
+      txResult = await runTx();
+    } catch (error) {
+      if (!isRetryableTxError(error)) throw error;
+      this.logger.warn(`Account deletion transaction retried after deadlock userId=${userId}`);
+      txResult = await runTx();
+    }
+    const { counts, pendingIds } = txResult;
 
     // Files only after commit: a rollback must not lose files of a live
     // account. Failures stay queued and are retried (startup + periodic).

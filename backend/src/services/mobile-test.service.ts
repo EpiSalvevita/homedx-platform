@@ -1,5 +1,7 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from './prisma.service';
+import { PendingFileDeletionService } from './pending-file-deletion.service';
+import { withActiveUsers } from '../utils/user-lock';
 
 export interface MobileRapidTestSummary {
   id: string;
@@ -16,7 +18,10 @@ export interface MobileRapidTestSummary {
 
 @Injectable()
 export class MobileTestService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly pendingFileDeletion: PendingFileDeletionService,
+  ) {}
 
   async resolveAvailableTestKit() {
     let testKit = await this.prisma.testKit.findFirst({
@@ -40,7 +45,8 @@ export class MobileTestService {
 
   async createPendingTest(userId: string, testTypeId: string): Promise<string> {
     const testKit = await this.resolveAvailableTestKit();
-    const rapidTest = await this.prisma.rapidTest.create({
+    // Under the user lock: no new test row for an account being deleted.
+    const rapidTest = await withActiveUsers(this.prisma, userId, (tx) => tx.rapidTest.create({
       data: {
         userId,
         testKitId: testKit.id,
@@ -50,7 +56,7 @@ export class MobileTestService {
         source: 'mobile',
         agreementGiven: false,
       },
-    });
+    }));
     return rapidTest.id;
   }
 
@@ -69,63 +75,72 @@ export class MobileTestService {
   }
 
   /**
-   * Stores a media reference on the caller's own test and returns the replaced
-   * "<folder>/<objectName>" (or null) so the caller can delete the old file.
+   * Stores a media reference on the caller's own test. When an existing file is
+   * replaced, its path is queued in PendingFileDeletion in the same
+   * transaction; the caller processes the returned id after commit.
    *
-   * - The write is conditional on the owner AND on the account not being
-   *   deleted (deletedAt null), so a request that passed the guard before an
-   *   account deletion cannot re-attach personal media to the anonymised row.
+   * - Runs under the caller's User row lock (withActiveUsers, FOR SHARE), the
+   *   lock account deletion conflicts with: an attach either commits before the
+   *   deletion collects media paths (and is then deleted with the account) or
+   *   waits and is refused because the account is deleted.
    * - Replacing an existing file is refused once the test is COMPLETED or has a
-   *   certificate (the media then belongs to a finished/certified record).
-   * - The replace is atomic: the update only applies if the column still holds
-   *   the value read before, otherwise it fails instead of losing a file.
-   * A failed condition throws; the controller then deletes the new file.
+   *   certificate; this is also part of the UPDATE condition.
+   * - The replace is atomic: the update applies only if the column still holds
+   *   the value read before.
+   * A refused attach throws; the controller then deletes the new file.
    */
   private async attachMedia(
     userId: string,
     rapidTestId: string,
     column: 'photoUrl' | 'videoUrl' | 'identityCard1Url' | 'identityCard2Url',
     newPath: string,
-  ): Promise<string | null> {
-    const test = await this.prisma.rapidTest.findUnique({
-      where: { id: rapidTestId },
-      select: {
-        userId: true,
-        status: true,
-        photoUrl: true,
-        videoUrl: true,
-        identityCard1Url: true,
-        identityCard2Url: true,
-        _count: { select: { certificates: true } },
-      },
+  ): Promise<{ previous: string | null; pendingDeletionIds: string[] }> {
+    return withActiveUsers(this.prisma, userId, async (tx) => {
+      const test = await tx.rapidTest.findUnique({
+        where: { id: rapidTestId },
+        select: {
+          userId: true,
+          status: true,
+          photoUrl: true,
+          videoUrl: true,
+          identityCard1Url: true,
+          identityCard2Url: true,
+          _count: { select: { certificates: true } },
+        },
+      });
+      if (!test || test.userId !== userId) {
+        throw new ForbiddenException('Rapid test not found');
+      }
+      const previous = test[column];
+      if (previous && (test.status === 'COMPLETED' || test._count.certificates > 0)) {
+        throw new ForbiddenException('Rapid test media cannot be replaced');
+      }
+      const updated = await tx.rapidTest.updateMany({
+        where: {
+          id: rapidTestId,
+          userId,
+          user: { is: { deletedAt: null } },
+          [column]: previous,
+          ...(previous ? { status: { not: 'COMPLETED' as const }, certificates: { none: {} } } : {}),
+        },
+        data: { [column]: newPath },
+      });
+      if (updated.count !== 1) {
+        throw new ForbiddenException('Rapid test not found');
+      }
+      const pendingDeletionIds =
+        previous && previous !== newPath
+          ? await this.pendingFileDeletion.enqueue(tx, [previous], 'MEDIA_REPLACED')
+          : [];
+      return { previous, pendingDeletionIds };
     });
-    if (!test || test.userId !== userId) {
-      throw new ForbiddenException('Rapid test not found');
-    }
-    const previous = test[column];
-    if (previous && (test.status === 'COMPLETED' || test._count.certificates > 0)) {
-      throw new ForbiddenException('Rapid test media cannot be replaced');
-    }
-    const updated = await this.prisma.rapidTest.updateMany({
-      where: {
-        id: rapidTestId,
-        userId,
-        user: { is: { deletedAt: null } },
-        [column]: previous,
-      },
-      data: { [column]: newPath },
-    });
-    if (updated.count !== 1) {
-      throw new ForbiddenException('Rapid test not found');
-    }
-    return previous;
   }
 
-  async attachPhoto(userId: string, rapidTestId: string, objectName: string): Promise<string | null> {
+  async attachPhoto(userId: string, rapidTestId: string, objectName: string) {
     return this.attachMedia(userId, rapidTestId, 'photoUrl', this.mediaPath('photos', objectName));
   }
 
-  async attachVideo(userId: string, rapidTestId: string, objectName: string): Promise<string | null> {
+  async attachVideo(userId: string, rapidTestId: string, objectName: string) {
     return this.attachMedia(userId, rapidTestId, 'videoUrl', this.mediaPath('videos', objectName));
   }
 
@@ -134,7 +149,7 @@ export class MobileTestService {
     rapidTestId: string,
     objectName: string,
     type: string,
-  ): Promise<string | null> {
+  ) {
     const isBack = type === 'back' || type === 'identityCard2';
     return this.attachMedia(
       userId,
