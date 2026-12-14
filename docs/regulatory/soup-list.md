@@ -1,7 +1,7 @@
 # SOUP List (Software of Unknown Provenance)
 
 **Date generated:** 2026-07-02  
-**Updated:** 2026-10-07 (`proxy-addr` 2.0.8 override); 2026-11-17 (iOS CubeReader SDK); 2026-11-19 (Nest 11.2.11, `@nestjs/jwt` 11.0.2, resolved transitive runtime upgrades incl. express, multer, jsonwebtoken/jws/jwa)  
+**Updated:** 2026-10-07 (`proxy-addr` 2.0.8 override); 2026-11-17 (iOS CubeReader SDK); 2026-12-14 (nodemailer 10.6.7); 2026-11-19 (Nest 11.2.11, `@nestjs/jwt` 11.0.2, resolved transitive runtime upgrades incl. express, multer, jsonwebtoken/jws/jwa)  
 **Scope:** direct dependencies of `backend/` and `frontend/mobile/hdx_mobile/`.
 
 > Per IEC 62304, SOUP items are third-party components not developed for
@@ -28,6 +28,7 @@
 | `@paypal/checkout-server-sdk`, `@paypal/paypal-server-sdk` | ^1.0.3 / ^2.0.0 | Payments |
 | `firebase-admin` | ^13.4.0 | Push notifications |
 | `helmet` | ^8.2.0 | HTTP security headers |
+| `nodemailer` | ^10.6.7 (was ^6.9.16; `@types/nodemailer` removed, 10.x ships its own types) | Transactional email (verification, password reset) via SMTP; 2026-12-14 upgrade clears the high advisories GHSA-mm7p-fcc7-pg87 et al. Requires Node >= 20 (Docker image is node:20) |
 | Transitive `proxy-addr` | **2.0.8** via `package.json` `overrides` | Express client-IP trust (`req.ip`); CVE-2026-90711 (GHSA-jqcg-44mw-7w3h) |
 | Transitive `express` | 5.2.1 (was 5.1.0), resolved via lockfile | HTTP server; pulled by `@nestjs/platform-express` 11.2.11 (2026-11-19) |
 | Transitive `body-parser` | 2.4.0 (was 2.2.0) | Request body parsing; DoS fixes |
