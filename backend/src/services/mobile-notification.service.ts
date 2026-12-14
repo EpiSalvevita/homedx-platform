@@ -53,14 +53,16 @@ export class MobileNotificationService {
   async registerPushToken(userId: string, pushToken: string): Promise<void> {
     // A device token belongs to one account: drop it from any other user so a
     // shared device never receives the previous account's notifications.
-    await this.prisma.user.updateMany({
-      where: { pushToken, id: { not: userId } },
-      data: { pushToken: null },
-    });
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { pushToken },
-    });
+    await this.prisma.$transaction([
+      this.prisma.user.updateMany({
+        where: { pushToken, id: { not: userId } },
+        data: { pushToken: null },
+      }),
+      this.prisma.user.update({
+        where: { id: userId },
+        data: { pushToken },
+      }),
+    ]);
   }
 
   /** Clears the push token (logout). If a token is given, only clears when it matches. */

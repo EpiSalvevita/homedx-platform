@@ -10,6 +10,9 @@ class FakeGateway implements PushGateway {
   String? token = 'tok-1';
   PushMessage? initial;
   bool deleted = false;
+  int deleteCount = 0;
+  Completer<void>? holdToken;
+  Completer<void>? holdInitial;
   final refresh = StreamController<String>.broadcast();
   final foreground = StreamController<PushMessage>.broadcast();
   final opened = StreamController<PushMessage>.broadcast();
@@ -19,9 +22,15 @@ class FakeGateway implements PushGateway {
   @override
   Future<bool> requestPermission() async => permission;
   @override
-  Future<String?> getToken() async => token;
+  Future<String?> getToken() async {
+    await holdToken?.future;
+    return token;
+  }
   @override
-  Future<void> deleteToken() async => deleted = true;
+  Future<void> deleteToken() async {
+    deleted = true;
+    deleteCount++;
+  }
   @override
   Stream<String> get onTokenRefresh => refresh.stream;
   @override
@@ -29,13 +38,18 @@ class FakeGateway implements PushGateway {
   @override
   Stream<PushMessage> get onMessageOpened => opened.stream;
   @override
-  Future<PushMessage?> getInitialMessage() async => initial;
+  Future<PushMessage?> getInitialMessage() async {
+    await holdInitial?.future;
+    return initial;
+  }
 }
 
 class FakeApi implements PushTokenApi {
   final registered = <String>[];
   final unregistered = <String>[];
   bool failRegister = false;
+  bool failUnregister = false;
+  Completer<void>? holdUnregister;
 
   @override
   Future<void> registerPushToken(String pushToken) async {
@@ -44,8 +58,11 @@ class FakeApi implements PushTokenApi {
   }
 
   @override
-  Future<void> unregisterPushToken(String pushToken) async =>
-      unregistered.add(pushToken);
+  Future<void> unregisterPushToken(String pushToken) async {
+    await holdUnregister?.future;
+    if (failUnregister) throw Exception('401');
+    unregistered.add(pushToken);
+  }
 }
 
 void main() {
@@ -159,6 +176,114 @@ void main() {
           data: {'route': 'certificate', 'id': 'c9'});
       await controller.start();
       expect(navigated, ['/certificates/c9']);
+    });
+  });
+
+  group('PushController lifecycle races', () {
+    late FakeGateway gateway;
+    late FakeApi api;
+    late List<String> navigated;
+    late int opened;
+    late PushController controller;
+
+    setUp(() {
+      gateway = FakeGateway();
+      api = FakeApi();
+      navigated = [];
+      opened = 0;
+      controller = PushController(
+        gateway: gateway,
+        api: api,
+        onForeground: (_) {},
+        navigate: navigated.add,
+        onOpened: () => opened++,
+      );
+    });
+
+    Future<void> pump() => Future<void>.delayed(Duration.zero);
+
+    test('FCM token is deleted even if unregister fails (401/offline)', () async {
+      await controller.start();
+      api.failUnregister = true;
+      await controller.stop();
+      expect(gateway.deleted, isTrue);
+    });
+
+    test('FCM token is deleted even if nothing was registered', () async {
+      api.failRegister = true;
+      await controller.start();
+      await controller.stop();
+      expect(api.unregistered, isEmpty);
+      expect(gateway.deleted, isTrue);
+    });
+
+    test('stop during in-flight start leaves no listener, navigation or token', () async {
+      gateway.holdToken = Completer<void>();
+      gateway.initial = const PushMessage(data: {'route': 'payment', 'id': 'p1'});
+      final starting = controller.start();
+      await pump();
+      await pump();
+      final stopping = controller.stop();
+      gateway.holdToken!.complete();
+      await starting;
+      await stopping;
+
+      // Cold-start tap was read before the permission prompt, so it navigated
+      // once; nothing more happens after stop.
+      expect(navigated, ['/payments/p1']);
+      expect(api.registered, isEmpty);
+      expect(gateway.deleted, isTrue);
+      gateway.refresh.add('late');
+      gateway.opened.add(const PushMessage(data: {'route': 'notifications'}));
+      await pump();
+      expect(api.registered, isEmpty);
+      expect(navigated, ['/payments/p1']);
+    });
+
+    test('stop while getInitialMessage is pending does not navigate', () async {
+      gateway.holdInitial = Completer<void>();
+      gateway.initial = const PushMessage(data: {'route': 'notifications'});
+      final starting = controller.start();
+      await pump();
+      final stopping = controller.stop();
+      gateway.holdInitial!.complete();
+      await starting;
+      await stopping;
+      expect(navigated, isEmpty);
+      expect(api.registered, isEmpty);
+    });
+
+    test('late stop after re-login does not delete the next user token', () async {
+      await controller.start();
+      api.holdUnregister = Completer<void>();
+      final stopping = controller.stop(); // slow unregister for user 1
+      await pump();
+      await controller.start(); // user 2 logs in
+      expect(api.registered, ['tok-1', 'tok-1']);
+      api.holdUnregister!.complete();
+      await stopping;
+      expect(gateway.deleteCount, 0);
+      expect(controller.currentToken, 'tok-1');
+      // New session still receives refreshes.
+      gateway.refresh.add('tok-2');
+      await pump();
+      expect(api.registered.last, 'tok-2');
+    });
+
+    test('re-login resubscribes exactly once', () async {
+      await controller.start();
+      await controller.stop();
+      await controller.start();
+      gateway.refresh.add('tok-9');
+      await pump();
+      expect(api.registered.where((t) => t == 'tok-9'), hasLength(1));
+    });
+
+    test('taps refresh the unread badge', () async {
+      await controller.start();
+      gateway.opened.add(const PushMessage(data: {'route': 'notifications'}));
+      await pump();
+      expect(opened, 1);
     });
   });
 }

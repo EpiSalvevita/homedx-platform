@@ -118,7 +118,7 @@ After login (and on session restore) the app asks for notification permission (i
 
 **Set `FIREBASE_ENABLED=true` only for builds that bundle the config file.** On iOS a missing `GoogleService-Info.plist` aborts natively and cannot be caught from Dart.
 
-Push payloads are deliberately generic ("Neue Benachrichtigung in RheumaCheck") plus `data: {route, id}`; no results, names, specialisations, test types or appointment details. Details are only shown in the authenticated in-app inbox. The app navigates only to whitelisted route keys (`appointment`, `certificate`, `payment`, `notifications`). Tokens that FCM reports as not registered are removed server-side.
+Push payloads are deliberately neutral ("Neue Benachrichtigung / New notification", no title, no product or condition name; override with `PUSH_NOTIFICATION_BODY`) plus `data: {route, id}`; no results, names, specialisations, test types or appointment details. Details are only shown in the authenticated in-app inbox. The app navigates only to whitelisted route keys (`appointment`, `certificate`, `payment`, `notifications`). Tokens that FCM reports as not registered are removed server-side.
 
 ## Cube Android test configuration (local only)
 

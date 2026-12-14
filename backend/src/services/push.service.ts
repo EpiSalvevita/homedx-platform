@@ -10,14 +10,23 @@ export interface PushTarget {
   id?: string;
 }
 
+export const PUSH_ROUTE_KEYS: readonly PushRouteKey[] = [
+  'appointment',
+  'certificate',
+  'payment',
+  'notifications',
+];
+export const PUSH_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
 /**
- * Generic, PHI-free push text. Push payloads transit third-party infrastructure
- * (FCM/APNs) and lock screens, so they must never carry results, names,
- * specialisations, test types or appointment details. Details stay in the
- * authenticated in-app inbox.
+ * Neutral, PHI-free push text. Push payloads transit FCM/APNs and show on lock
+ * screens, so they carry no product, condition, result, name, specialisation,
+ * test type or appointment detail. No title is set: the OS shows the app name.
+ * Details stay in the authenticated in-app inbox. The users table stores no
+ * locale, so the text is bilingual (DE / EN) instead of guessing; override with
+ * PUSH_NOTIFICATION_BODY if the PRRC prefers other wording.
  */
-export const PUSH_TITLE = 'RheumaCheck';
-export const PUSH_BODY = 'Neue Benachrichtigung in RheumaCheck';
+export const PUSH_BODY_DEFAULT = 'Neue Benachrichtigung / New notification';
 export const PUSH_ANDROID_CHANNEL_ID = 'homedx_default';
 
 const INVALID_TOKEN_CODES = new Set([
@@ -41,6 +50,17 @@ export class PushService {
       return false;
     }
 
+    // Never forward unvalidated route/id: drop the push for an unknown route,
+    // and omit a malformed id.
+    if (!PUSH_ROUTE_KEYS.includes(target.route)) {
+      this.logger.warn(`Push dropped (unknown route) userId=${userId}`);
+      return false;
+    }
+    const id = target.id && PUSH_ID_PATTERN.test(target.id) ? target.id : undefined;
+    if (target.id && !id) {
+      this.logger.warn(`Push id dropped (invalid format) userId=${userId}`);
+    }
+
     try {
       const admin = await import('firebase-admin');
       if (!admin.apps.length) {
@@ -48,10 +68,10 @@ export class PushService {
         admin.initializeApp({ credential: admin.credential.cert(cred) });
       }
       const data: Record<string, string> = { route: target.route };
-      if (target.id) data.id = target.id;
+      if (id) data.id = id;
       await admin.messaging().send({
         token,
-        notification: { title: PUSH_TITLE, body: PUSH_BODY },
+        notification: { body: process.env.PUSH_NOTIFICATION_BODY?.trim() || PUSH_BODY_DEFAULT },
         data,
         android: { notification: { channelId: PUSH_ANDROID_CHANNEL_ID } },
       });

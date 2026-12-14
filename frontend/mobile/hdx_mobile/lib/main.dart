@@ -9,6 +9,7 @@ import 'config/stripe_init.dart';
 import 'config/push_gateway.dart';
 import 'config/push_route.dart';
 import 'services/push_service.dart';
+import 'widgets/push_notice.dart';
 import 'config/app_theme.dart';
 import 'l10n/app_localizations.dart';
 import 'config/app_router.dart';
@@ -104,7 +105,7 @@ class MyApp extends StatefulWidget {
   State<MyApp> createState() => _MyAppState();
 }
 
-class _MyAppState extends State<MyApp> {
+class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   late final GoRouter _router;
   late final PushController _push;
   final GlobalKey<ScaffoldMessengerState> _messengerKey =
@@ -121,7 +122,9 @@ class _MyAppState extends State<MyApp> {
       isDoctor: () => widget.authProvider.isDoctor,
       navigate: _router.go,
       onForeground: _showForegroundNotice,
+      onOpened: widget.notificationProvider.refresh,
     );
+    WidgetsBinding.instance.addObserver(this);
     widget.authProvider.beforeLogout = _push.stop;
     widget.authProvider.addListener(_syncPush);
     // Start after the first frame so the router exists for tap navigation.
@@ -129,7 +132,15 @@ class _MyAppState extends State<MyApp> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && widget.authProvider.isAuthenticated) {
+      widget.notificationProvider.refresh();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.authProvider.removeListener(_syncPush);
     super.dispose();
   }
@@ -153,19 +164,12 @@ class _MyAppState extends State<MyApp> {
       message.data,
       isDoctor: widget.authProvider.isDoctor,
     );
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(l10n.pushForegroundNotice),
-          action: location == null
-              ? null
-              : SnackBarAction(
-                  label: l10n.pushForegroundView,
-                  onPressed: () => _router.go(location),
-                ),
-        ),
-      );
+    showPushForegroundNotice(
+      messenger,
+      l10n,
+      location: location,
+      onView: _router.go,
+    );
   }
 
   @override

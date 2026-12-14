@@ -14,7 +14,9 @@ jest.mock('firebase-admin', () => ({
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/services/prisma.service';
 import { MobileNotificationService } from '../src/services/mobile-notification.service';
-import { PUSH_BODY, PUSH_TITLE } from '../src/services/push.service';
+import { PUSH_BODY_DEFAULT } from '../src/services/push.service';
+import { CubeService } from '../src/services/cube.service';
+import { NotificationService } from '../src/services/notification.service';
 import { bootstrapTestApp } from './test-app';
 
 const API = '/gg-homedx-json/gg-api/v1';
@@ -56,12 +58,20 @@ describe('Push notifications (e2e, firebase-admin mocked)', () => {
     tokenB = jwt.sign({ sub: userB, email: `${userB}@homedx.local` });
   });
 
-  beforeEach(() => {
+  // Every test starts from a clean slate so the suite is order independent.
+  beforeEach(async () => {
     sendMock.mockReset();
     sendMock.mockResolvedValue('msg-id');
+    await prisma.user.updateMany({
+      where: { id: { in: [userA, userB] } },
+      data: { pushToken: null },
+    });
   });
 
   afterAll(async () => {
+    await prisma.notification.deleteMany({ where: { userId: { in: [userA, userB] } } });
+    await prisma.rapidTest.deleteMany({ where: { userId: { in: [userA, userB] } } });
+    await prisma.user.deleteMany({ where: { id: { in: [userA, userB] } } });
     if (prevEnv === undefined) delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
     else process.env.FIREBASE_SERVICE_ACCOUNT_JSON = prevEnv;
     await app.close();
@@ -88,25 +98,48 @@ describe('Push notifications (e2e, firebase-admin mocked)', () => {
     expect(sendMock).toHaveBeenCalledTimes(1);
     const msg = sendMock.mock.calls[0][0];
     expect(msg.token).toBe('fcm-token-a');
-    expect(msg.notification).toEqual({ title: PUSH_TITLE, body: PUSH_BODY });
+    expect(msg.notification).toEqual({ body: PUSH_BODY_DEFAULT });
+    expect(msg.notification.title).toBeUndefined();
     expect(msg.data).toEqual({ route: 'certificate', id: 'cert-1' });
     const serialized = JSON.stringify(msg);
-    for (const phi of ['POSITIV', 'Rheumatologie', 'Muster', 'HDX-123', 'PushA', 'Zertifikat']) {
+    for (const phi of ['POSITIV', 'Rheuma', 'Muster', 'HDX-123', 'PushA', 'Zertifikat']) {
       expect(serialized).not.toContain(phi);
     }
   });
 
   it('defaults to the notifications route', async () => {
+    await prisma.user.update({ where: { id: userA }, data: { pushToken: 'fcm-token-d' } });
     await notifier.notifyUser(userA, { type: 'PAYMENT_SUCCESS', title: 't', message: 'm' });
     expect(sendMock.mock.calls[0][0].data).toEqual({ route: 'notifications' });
   });
 
   it('removes tokens FCM reports as not registered', async () => {
+    await prisma.user.update({ where: { id: userA }, data: { pushToken: 'fcm-token-r' } });
     sendMock.mockRejectedValue(
       Object.assign(new Error('gone'), { code: 'messaging/registration-token-not-registered' }),
     );
     await notifier.notifyUser(userA, { type: 'PAYMENT_SUCCESS', title: 't', message: 'm' });
     expect(await token(userA)).toBeNull();
+  });
+
+  it.each([
+    ['code', { code: 'messaging/invalid-registration-token' }],
+    ['errorInfo.code', { errorInfo: { code: 'messaging/registration-token-not-registered' } }],
+  ])('removes tokens FCM rejects via %s', async (_label, props) => {
+    await prisma.user.update({ where: { id: userA }, data: { pushToken: 'fcm-token-i' } });
+    sendMock.mockRejectedValue(Object.assign(new Error('x'), props));
+    await notifier.notifyUser(userA, { type: 'PAYMENT_SUCCESS', title: 't', message: 'm' });
+    expect(await token(userA)).toBeNull();
+  });
+
+  it('does not clear a newer token when an old one is reported dead', async () => {
+    await prisma.user.update({ where: { id: userA }, data: { pushToken: 'fcm-token-new' } });
+    sendMock.mockImplementation(async () => {
+      await prisma.user.update({ where: { id: userA }, data: { pushToken: 'fcm-token-newer' } });
+      throw Object.assign(new Error('gone'), { code: 'messaging/registration-token-not-registered' });
+    });
+    await notifier.notifyUser(userA, { type: 'PAYMENT_SUCCESS', title: 't', message: 'm' });
+    expect(await token(userA)).toBe('fcm-token-newer');
   });
 
   it('keeps the token and does not throw on other push failures', async () => {
@@ -136,6 +169,7 @@ describe('Push notifications (e2e, firebase-admin mocked)', () => {
   });
 
   it('unregister-push-token clears the token and requires auth', async () => {
+    await prisma.user.update({ where: { id: userB }, data: { pushToken: 'shared-device' } });
     await request(app.getHttpServer()).post(`${API}/unregister-push-token`).send({}).expect(401);
 
     // Non-matching token leaves it alone.
@@ -156,5 +190,60 @@ describe('Push notifications (e2e, firebase-admin mocked)', () => {
 
     await notifier.notifyUser(userB, { type: 'PAYMENT_SUCCESS', title: 't', message: 'm' });
     expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it('drops unknown routes and malformed ids', async () => {
+await prisma.user.update({ where: { id: userA }, data: { pushToken: 'fcm-token-v' } });
+    await notifier.notifyUser(userA, {
+      type: 'PAYMENT_SUCCESS',
+      title: 't',
+      message: 'm',
+      push: { route: 'https://evil' as never, id: 'x' },
+    });
+    expect(sendMock).not.toHaveBeenCalled();
+
+    await notifier.notifyUser(userA, {
+      type: 'PAYMENT_SUCCESS',
+      title: 't',
+      message: 'm',
+      push: { route: 'payment', id: '../../etc/passwd' },
+    });
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(sendMock.mock.calls[0][0].data).toEqual({ route: 'payment' });
+  });
+
+  it('rejects oversized push tokens', async () => {
+    const res = await request(app.getHttpServer())
+      .post(`${API}/register-push-token`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ pushToken: 'a'.repeat(4097) });
+    // Mobile API errors are sanitized to 201 + success:false.
+    expect(res.body.success).not.toBe(true);
+    expect(await token(userA)).toBeNull();
+  });
+
+  it('certificate-ready path pushes route certificate with the id, after the in-app record', async () => {
+await prisma.user.update({ where: { id: userA }, data: { pushToken: 'fcm-token-c' } });
+    const notificationService = moduleFixture.get(NotificationService);
+    const createSpy = jest.spyOn(notificationService, 'create');
+    const cube = new CubeService(
+      prisma,
+      { issueForRapidTest: async () => ({ id: 'cert-77', certificateNumber: 'HDX-77' }) } as never,
+      notifier,
+      { create: async () => ({}) } as never,
+    );
+    const res = await cube.submitCubeData(userA, {
+      testTypeId: 'crp',
+      result: 'NEGATIVE',
+      resultData: [{ name: 'CRP', value: '1', class: 'NEGATIVE' }],
+    } as never);
+    expect(res.success).toBe(true);
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(sendMock.mock.calls[0][0].data).toEqual({ route: 'certificate', id: 'cert-77' });
+    expect(JSON.stringify(sendMock.mock.calls[0][0])).not.toContain('HDX-77');
+    expect(createSpy.mock.invocationCallOrder[0]).toBeLessThan(
+      sendMock.mock.invocationCallOrder[0],
+    );
+    createSpy.mockRestore();
   });
 });

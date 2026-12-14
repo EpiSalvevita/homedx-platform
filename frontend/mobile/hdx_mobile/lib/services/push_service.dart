@@ -37,6 +37,11 @@ abstract class PushTokenApi {
 
 /// Drives the push lifecycle: permission, token registration/refresh/removal,
 /// foreground notices and tap navigation.
+///
+/// Every await in [start] is followed by an epoch check so a logout (or a
+/// logout plus re-login) during start-up cannot leave listeners, tokens or
+/// navigation behind. [stop] waits for an in-flight [start] and only touches
+/// the server session and the FCM token if no newer [start] began meanwhile.
 class PushController {
   final PushGateway gateway;
   final PushTokenApi api;
@@ -47,6 +52,9 @@ class PushController {
   /// Called with a whitelisted GoRouter location after a notification tap.
   final void Function(String location) navigate;
 
+  /// Called when a tap opened the app, so the unread badge can refresh.
+  final void Function()? onOpened;
+
   final bool Function() isDoctor;
 
   PushController({
@@ -54,6 +62,7 @@ class PushController {
     required this.api,
     required this.onForeground,
     required this.navigate,
+    this.onOpened,
     this.isDoctor = _never,
   });
 
@@ -62,30 +71,51 @@ class PushController {
   final List<StreamSubscription<dynamic>> _subs = [];
   String? _token;
   bool _started = false;
+  int _epoch = 0;
+  Future<void>? _starting;
 
   bool get isStarted => _started;
   String? get currentToken => _token;
 
+  bool _stale(int epoch) => epoch != _epoch;
+
   /// Call after login / session restore.
-  Future<void> start() async {
-    if (_started) return;
+  Future<void> start() {
+    if (_started) return Future.value();
+    final running = _starting;
+    if (running != null) return running;
+    final epoch = ++_epoch;
+    late final Future<void> run;
+    run = _start(epoch).whenComplete(() {
+      if (identical(_starting, run)) _starting = null;
+    });
+    _starting = run;
+    return run;
+  }
+
+  Future<void> _start(int epoch) async {
     try {
-      if (!await gateway.initialize()) return;
+      if (!await gateway.initialize() || _stale(epoch)) return;
       _started = true;
 
       _subs.add(gateway.onForegroundMessage.listen(onForeground));
       _subs.add(gateway.onMessageOpened.listen(_handleTap));
 
-      if (await gateway.requestPermission()) {
-        final token = await gateway.getToken();
-        if (token != null && token.isNotEmpty) {
-          await _register(token);
-        }
-        _subs.add(gateway.onTokenRefresh.listen(_register));
-      }
-
+      // Read the launch message before the permission prompt so a cold-start
+      // tap is not delayed by it.
       final initial = await gateway.getInitialMessage();
+      if (_stale(epoch)) return;
       if (initial != null) _handleTap(initial);
+
+      final granted = await gateway.requestPermission();
+      if (_stale(epoch) || !granted) return;
+      final token = await gateway.getToken();
+      if (_stale(epoch)) return;
+      if (token != null && token.isNotEmpty) {
+        await _register(token);
+        if (_stale(epoch)) return;
+      }
+      _subs.add(gateway.onTokenRefresh.listen(_register));
     } catch (_) {
       // Push is best effort; in-app notifications keep working.
     }
@@ -93,19 +123,39 @@ class PushController {
 
   /// Call before logout (while the session is still valid).
   Future<void> stop() async {
-    if (!_started) return;
+    if (!_started && _starting == null) return;
     _started = false;
-    for (final sub in _subs) {
+    final epoch = ++_epoch;
+
+    final subs = List<StreamSubscription<dynamic>>.of(_subs);
+    _subs.clear();
+    for (final sub in subs) {
       await sub.cancel();
     }
-    _subs.clear();
-    final token = _token;
-    _token = null;
-    try {
-      if (token != null) await api.unregisterPushToken(token);
-      await gateway.deleteToken();
-    } catch (_) {
-      // Server-side invalidation of dead tokens covers a failed unregister.
+
+    final inFlight = _starting;
+    if (inFlight != null) {
+      try {
+        await inFlight;
+      } catch (_) {}
+    }
+
+    // A newer start() (re-login) owns the session and the FCM token now.
+    if (!_stale(epoch)) {
+      final token = _token;
+      _token = null;
+      if (token != null) {
+        try {
+          await api.unregisterPushToken(token);
+        } catch (_) {
+          // Server-side invalidation of dead tokens covers a failed unregister.
+        }
+      }
+      if (!_stale(epoch)) {
+        try {
+          await gateway.deleteToken();
+        } catch (_) {}
+      }
     }
   }
 
@@ -120,6 +170,7 @@ class PushController {
   }
 
   void _handleTap(PushMessage message) {
+    onOpened?.call();
     final location = PushRoute.parse(message.data, isDoctor: isDoctor());
     if (location != null) navigate(location);
   }
