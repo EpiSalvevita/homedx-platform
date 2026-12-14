@@ -21,8 +21,10 @@ import { getJwtSecret, getRefreshTokenTtlMs, legacySessionsAllowed } from '../co
 import {
   APP_UPDATE_REQUIRED,
   MFA_ERROR_CODES,
+  MFA_CHALLENGE_INVALID,
   MfaError,
   REFRESH_INVALID,
+  SessionStaleError,
   unauthorized,
 } from '../utils/session-codes';
 import {
@@ -138,6 +140,8 @@ export class MobileAuthController {
   }
 
   private mfaFailure(error: unknown, fallback: string): MobileResponse {
+    // Credentials changed between the challenge and the session: sign in again.
+    if (error instanceof SessionStaleError) return { success: false, error: MFA_CHALLENGE_INVALID };
     if (error instanceof MfaError && MFA_ERROR_CODES.includes(error.code)) {
       return { success: false, error: error.code };
     }
@@ -176,10 +180,11 @@ export class MobileAuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<LoginResponse> {
     try {
-      const user = await this.authService.verifyMfaLogin(body.mfaToken, {
-        code: body.code,
-        recoveryCode: body.recoveryCode,
-      });
+      const user = await this.authService.verifyMfaLogin(
+        body.mfaToken,
+        { code: body.code, recoveryCode: body.recoveryCode },
+        body.lang,
+      );
       return await this.issueSession(res, req, user, body.client ?? 'mobile');
     } catch (error) {
       return this.mfaFailure(error, 'Anmeldung fehlgeschlagen');
@@ -212,6 +217,7 @@ export class MobileAuthController {
       const { user, recoveryCodes } = await this.authService.confirmMfaEnrolmentAtLogin(
         body.mfaToken,
         body.code,
+        body.lang,
       );
       const session = await this.issueSession(res, req, user, body.client ?? 'mobile');
       return { ...session, recoveryCodes };
@@ -233,6 +239,7 @@ export class MobileAuthController {
       const result = await this.mfaService.startEnrolment(req.user.sub, {
         password: body.password,
         requirePassword: true,
+        lang: body.lang,
       });
       return { success: true, ...result };
     } catch (error) {
@@ -251,7 +258,7 @@ export class MobileAuthController {
     try {
       // Every other session is signed out; this one continues with a new token.
       const keep = typeof req.user.sid === 'string' ? req.user.sid : null;
-      const result = await this.mfaService.confirmEnrolment(req.user.sub, body.code, keep);
+      const result = await this.mfaService.confirmEnrolment(req.user.sub, body.code, keep, body.lang);
       if (!keep) return { success: true, recoveryCodes: result.recoveryCodes };
       const access = this.sessionService.signAccessToken(
         { id: req.user.sub, email: req.user.email, role: req.user.role, tokenVersion: result.tokenVersion },
@@ -275,7 +282,7 @@ export class MobileAuthController {
     @Body() body: MfaRegenerateRecoveryCodesDto,
   ): Promise<MfaEnrolConfirmResponse> {
     try {
-      const result = await this.mfaService.regenerateRecoveryCodes(req.user.sub, body.password, body.code);
+      const result = await this.mfaService.regenerateRecoveryCodes(req.user.sub, body.password, body.code, body.lang);
       return { success: true, recoveryCodes: result.recoveryCodes };
     } catch (error) {
       return this.mfaFailure(error, 'Request failed');

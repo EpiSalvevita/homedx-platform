@@ -11,6 +11,7 @@ const String kMfaNotEligibleCode = 'MFA_NOT_ELIGIBLE';
 const String kMfaEnrolmentExpiredCode = 'MFA_ENROLMENT_EXPIRED';
 const String kMfaPasswordInvalidCode = 'MFA_PASSWORD_INVALID';
 const String kMfaEmailUnverifiedCode = 'MFA_EMAIL_UNVERIFIED';
+const String kMfaUnavailableCode = 'MFA_UNAVAILABLE';
 /// Client-side: HTTP 429 from the rate limiter.
 const String kMfaRateLimitedCode = 'MFA_RATE_LIMITED';
 
@@ -38,6 +39,8 @@ String localizeMfaError(String? code, AppLocalizations l10n) {
       return l10n.mfaErrorPasswordInvalid;
     case kMfaEmailUnverifiedCode:
       return l10n.mfaErrorEmailUnverified;
+    case kMfaUnavailableCode:
+      return l10n.mfaErrorUnavailable;
     default:
       return l10n.mfaErrorGeneric;
   }

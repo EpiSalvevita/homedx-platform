@@ -16,20 +16,18 @@ import { validateEnvironment } from '../src/config/env.config';
 import { MfaService } from '../src/services/mfa.service';
 import { PrismaService } from '../src/services/prisma.service';
 import { findUserByEmailInsensitive } from '../src/utils/email-normalization';
-
-function arg(name: string): string | undefined {
-  const index = process.argv.indexOf(`--${name}`);
-  return index >= 0 ? process.argv[index + 1]?.trim() : undefined;
-}
+import { readCliArgs } from '../src/utils/cli-args';
 
 async function main(): Promise<void> {
-  const email = arg('email');
-  const operator = arg('operator');
-  const reference = arg('reference');
-  if (!email || !operator || !reference) {
+  let args: Record<string, string>;
+  try {
+    args = readCliArgs(process.argv, ['email', 'operator', 'reference']);
+  } catch (error) {
+    console.error((error as Error).message);
     console.error('Usage: npm run mfa:reset -- --email <email> --operator "<name>" --reference <ticket>');
     process.exit(2);
   }
+  const { email, operator, reference } = args;
   validateEnvironment();
   const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error', 'warn'] });
   try {
@@ -40,11 +38,12 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    await app.get(MfaService).adminReset(user.id, operator, reference);
+    const { mailSent } = await app.get(MfaService).adminReset(user.id, operator, reference, { mailTimeoutMs: 20000 });
     console.log(`MFA reset done for userId=${user.id}`);
+    if (!mailSent) {
+      console.error('Warning: the notification email was not sent (SMTP not configured or failed). Inform the user directly.');
+    }
   } finally {
-    // Let the background security notice go out before closing.
-    await new Promise((resolve) => setTimeout(resolve, 2000));
     await app.close();
   }
 }

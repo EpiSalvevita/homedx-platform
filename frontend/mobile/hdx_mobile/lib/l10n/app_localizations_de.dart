@@ -2108,4 +2108,8 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get mfaRegenerateButton => 'Neue Codes erzeugen';
+
+  @override
+  String get mfaErrorUnavailable =>
+      'Die Zwei-Faktor-Anmeldung ist gerade nicht verfügbar. Bitte wenden Sie sich an den Support.';
 }

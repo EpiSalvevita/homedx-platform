@@ -5,6 +5,7 @@ ALTER TYPE "AuditAction" ADD VALUE 'SESSION_REUSE_DETECTED';
 ALTER TYPE "AuditAction" ADD VALUE 'MFA_RESET';
 ALTER TYPE "AuditAction" ADD VALUE 'MFA_RECOVERY_CODE_USED';
 ALTER TYPE "AuditAction" ADD VALUE 'MFA_RECOVERY_CODES_REGENERATED';
+ALTER TYPE "AuditAction" ADD VALUE 'SESSION_REFRESH_GRACE';
 
 -- AlterTable: TOTP second factor (secret encrypted at rest, see MFA_ENCRYPTION_KEY)
 ALTER TABLE "User" ADD COLUMN "mfaEnabled" BOOLEAN NOT NULL DEFAULT false;
@@ -29,6 +30,7 @@ CREATE TABLE "RefreshToken" (
     "revokedReason" TEXT,
     "replacedById" TEXT,
     "tokenVersion" INTEGER NOT NULL DEFAULT 0,
+    "familyExpiresAt" TIMESTAMP(3) NOT NULL,
     "userAgentHash" TEXT,
 
     CONSTRAINT "RefreshToken_pkey" PRIMARY KEY ("id")

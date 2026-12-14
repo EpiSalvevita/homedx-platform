@@ -14,10 +14,13 @@ export const MFA_NOT_ELIGIBLE = 'MFA_NOT_ELIGIBLE';
 export const MFA_ENROLMENT_EXPIRED = 'MFA_ENROLMENT_EXPIRED';
 export const MFA_PASSWORD_INVALID = 'MFA_PASSWORD_INVALID';
 export const MFA_EMAIL_UNVERIFIED = 'MFA_EMAIL_UNVERIFIED';
+/** The stored TOTP secret cannot be decrypted (key missing or rotated away): server-side problem. */
+export const MFA_UNAVAILABLE = 'MFA_UNAVAILABLE';
 /** Login without "client" for an MFA-eligible role, or after LEGACY_SESSIONS_UNTIL. */
 export const APP_UPDATE_REQUIRED = 'APP_UPDATE_REQUIRED';
 
 export const MFA_ERROR_CODES = [
+  MFA_UNAVAILABLE,
   MFA_PASSWORD_INVALID,
   MFA_EMAIL_UNVERIFIED,
   MFA_INVALID_CODE,
@@ -38,5 +41,18 @@ export class MfaError extends Error {
   constructor(public readonly code: string) {
     super(code);
     this.name = 'MfaError';
+  }
+}
+
+/**
+ * The account's credentials changed (tokenVersion moved on: password reset,
+ * MFA change, admin reset) between authentication and session creation.
+ * No session is issued; the user signs in again.
+ */
+export class SessionStaleError extends Error {
+  readonly code = 'SESSION_STALE';
+  constructor() {
+    super('SESSION_STALE');
+    this.name = 'SessionStaleError';
   }
 }

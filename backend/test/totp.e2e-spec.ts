@@ -1,5 +1,7 @@
 import { base32Decode, base32Encode, hotp, otpauthUri, totp, verifyTotp } from '../src/auth/totp';
 import { decryptSecret, encryptSecret } from '../src/auth/secret-box';
+import { getRefreshCookieOptions } from '../src/config/auth-cookie.config';
+import { readCliArgs } from '../src/utils/cli-args';
 import {
   getLegacySessionsUntil,
   getMfaEncryptionKeys,
@@ -130,5 +132,44 @@ describe('TOTP (RFC 6238) and secret encryption', () => {
       process.env.MFA_REQUIRED_ROLES = 'USER';
       expect(() => getMfaRequiredRoles()).toThrow(/MFA_REQUIRED_ROLES/);
     });
+  });
+});
+
+describe('Cookie flags and operator CLI arguments', () => {
+  const saved = { NODE_ENV: process.env.NODE_ENV, COOKIE_SECURE: process.env.COOKIE_SECURE };
+  afterEach(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  it('auth cookies are Secure + SameSite=Strict unless development/test or COOKIE_SECURE=false', () => {
+    delete process.env.COOKIE_SECURE;
+    for (const env of ['production', 'staging', '']) {
+      process.env.NODE_ENV = env;
+      expect(getRefreshCookieOptions()).toMatchObject({ secure: true, sameSite: 'strict', httpOnly: true });
+    }
+    process.env.NODE_ENV = 'test';
+    expect(getRefreshCookieOptions()).toMatchObject({ secure: false, sameSite: 'lax' });
+    process.env.COOKIE_SECURE = 'true';
+    expect(getRefreshCookieOptions()).toMatchObject({ secure: true, sameSite: 'strict' });
+    process.env.NODE_ENV = 'production';
+    process.env.COOKIE_SECURE = 'false';
+    expect(getRefreshCookieOptions()).toMatchObject({ secure: false, sameSite: 'lax' });
+    process.env.COOKIE_SECURE = 'yes';
+    expect(() => getRefreshCookieOptions()).toThrow(/COOKIE_SECURE/);
+  });
+
+  it('mfa:reset arguments: every flag needs a value', () => {
+    const names = ['email', 'operator', 'reference'] as const;
+    expect(readCliArgs(['node', 's', '--email', 'a@example.test', '--operator', 'Op', '--reference', 'T-1'], names)).toEqual({
+      email: 'a@example.test',
+      operator: 'Op',
+      reference: 'T-1',
+    });
+    expect(() => readCliArgs(['--email', '--operator', 'Op', '--reference', 'T-1'], names)).toThrow(/value for --email/);
+    expect(() => readCliArgs(['--email', 'a@example.test', '--operator', 'Op', '--reference'], names)).toThrow(/value for --reference/);
+    expect(() => readCliArgs(['--email', 'a@example.test', '--reference', 'T-1'], names)).toThrow(/Missing --operator/);
   });
 });

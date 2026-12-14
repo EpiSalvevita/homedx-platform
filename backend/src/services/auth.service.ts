@@ -243,10 +243,13 @@ export class AuthService {
   async verifyMfaLogin(
     mfaToken: string,
     input: { code?: string; recoveryCode?: string },
+    lang?: string,
   ): Promise<SessionUser> {
     if (!input.code && !input.recoveryCode) throw new MfaError(MFA_INVALID_CODE);
     const user = await this.mfaService.resolveChallenge(mfaToken, 'verify');
-    await this.mfaService.verifySecondFactor(user.id, input);
+    await this.mfaService.verifySecondFactor(user.id, input, lang);
+    // The returned tokenVersion is the one the challenge was bound to;
+    // createSession refuses if it moved on before the session is created.
     await this.recordLogin(user.id);
     return this.toSessionUser(user);
   }
@@ -261,10 +264,12 @@ export class AuthService {
   async confirmMfaEnrolmentAtLogin(
     mfaToken: string,
     code: string,
+    lang?: string,
   ): Promise<{ user: SessionUser; recoveryCodes: string[] }> {
     const user = await this.mfaService.resolveChallenge(mfaToken, 'enrol');
-    // No session exists yet, so every family is revoked and tokenVersion bumped.
-    const { recoveryCodes, tokenVersion } = await this.mfaService.confirmEnrolment(user.id, code, null);
+    // No session exists yet, so every family is revoked and tokenVersion
+    // bumped; the session is then created against the new tokenVersion.
+    const { recoveryCodes, tokenVersion } = await this.mfaService.confirmEnrolment(user.id, code, null, lang);
     await this.recordLogin(user.id);
     return { user: { ...this.toSessionUser(user), tokenVersion }, recoveryCodes };
   }

@@ -4,8 +4,8 @@ import { Prisma } from '@prisma/client';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { PrismaService } from './prisma.service';
 import { AuditLogService } from './audit-log.service';
-import { getAccessTokenTtlSeconds, getRefreshTokenTtlMs } from '../config/env.config';
-import { REFRESH_INVALID, unauthorized } from '../utils/session-codes';
+import { getAccessTokenTtlSeconds, getRefreshTokenTtlMs, getSessionMaxAgeMs } from '../config/env.config';
+import { REFRESH_INVALID, SessionStaleError, unauthorized } from '../utils/session-codes';
 
 export type SessionUser = { id: string; email: string; role: string; tokenVersion: number };
 
@@ -23,7 +23,7 @@ type Tx = Prisma.TransactionClient;
 type LockedUser = { id: string; email: string; role: string; tokenVersion: number; status: string };
 
 type RotateOutcome =
-  | { kind: 'ok'; session: IssuedSession; userId: string }
+  | { kind: 'ok'; session: IssuedSession; userId: string; grace: boolean }
   | { kind: 'invalid' }
   | { kind: 'reuse'; userId: string; global: boolean };
 
@@ -40,10 +40,16 @@ type RotateOutcome =
  * - Each family remembers User.tokenVersion at its start; rotation is refused
  *   once the account's tokenVersion moved on (password reset, MFA change).
  * - Grace window (REUSE_GRACE_MS): presenting the token that was rotated a
- *   moment ago, from the same client (same User-Agent hash), while its
- *   successor is still unused, re-issues the successor instead of treating it
- *   as theft. Covers a lost refresh response and two browser tabs. At most
- *   one token of a family is live at any time.
+ *   moment ago, with the same User-Agent hash, while its successor is still
+ *   unused, re-issues the successor instead of treating it as theft (audit
+ *   row SESSION_REFRESH_GRACE). Covers a lost refresh response and two
+ *   browser tabs. The User-Agent comparison is only a heuristic against
+ *   accidental matches, not client binding: a thief can copy the header.
+ *   At most one token of a family is live at any time. Clients must keep
+ *   their refresh timeout plus one retry well below this window (the app
+ *   uses 10 s; asserted in test/auth-refresh-mfa.e2e-spec.ts).
+ * - Each family has an absolute end (familyExpiresAt, SESSION_MAX_AGE_HOURS,
+ *   12 h for ADMIN/DOCTOR by default); refreshes never extend it.
  * - Any other use of a rotated-away token revokes its family (reuse
  *   detection). If a rotated-away token of a family that was already revoked
  *   for reuse is presented again, every session of the account ends
@@ -119,30 +125,44 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
 
   private async insertToken(
     tx: Tx,
-    data: { userId: string; familyId: string; tokenVersion: number; userAgentHash: string | null },
+    data: {
+      userId: string;
+      familyId: string;
+      tokenVersion: number;
+      userAgentHash: string | null;
+      familyExpiresAt: Date;
+    },
   ): Promise<{ id: string; raw: string }> {
     const raw = randomBytes(32).toString('base64url');
+    const sliding = Date.now() + getRefreshTokenTtlMs();
     const row = await tx.refreshToken.create({
       data: {
         ...data,
         tokenHash: SessionService.hashToken(raw),
-        expiresAt: new Date(Date.now() + getRefreshTokenTtlMs()),
+        expiresAt: new Date(Math.min(sliding, data.familyExpiresAt.getTime())),
       },
     });
     return { id: row.id, raw };
   }
 
-  /** Starts a new family. Uses the tokenVersion read under the user lock. */
+  /**
+   * Starts a new family. [user].tokenVersion must be the version the caller
+   * authenticated against (password check, MFA challenge); if it moved on in
+   * the meantime (password reset, MFA change, admin reset) no session is
+   * issued (SessionStaleError).
+   */
   async createSession(user: SessionUser, userAgent?: string, tx?: Tx): Promise<IssuedSession> {
     const run = async (t: Tx) => {
       const locked = await this.lockUser(t, user.id);
       if (!locked || locked.status !== 'ACTIVE') throw unauthorized(REFRESH_INVALID, 'Invalid session');
+      if (locked.tokenVersion !== user.tokenVersion) throw new SessionStaleError();
       const familyId = randomUUID();
       const token = await this.insertToken(t, {
         userId: user.id,
         familyId,
         tokenVersion: locked.tokenVersion,
         userAgentHash: SessionService.hashUserAgent(userAgent),
+        familyExpiresAt: new Date(Date.now() + getSessionMaxAgeMs(locked.role)),
       });
       const access = this.signAccessToken({ ...user, tokenVersion: locked.tokenVersion }, familyId);
       return { accessToken: access.token, expiresIn: access.expiresIn, refreshToken: token.raw, familyId };
@@ -181,6 +201,8 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
           successor.revokedAt === null &&
           successor.replacedById === null &&
           now.getTime() - row.revokedAt.getTime() <= SessionService.REUSE_GRACE_MS &&
+          row.familyExpiresAt.getTime() > now.getTime() &&
+          // Heuristic only (the header can be copied), see class comment.
           (row.userAgentHash ?? null) === uaHash &&
           row.tokenVersion === user.tokenVersion;
         if (inGrace && successor) {
@@ -190,6 +212,7 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
             familyId: row.familyId,
             tokenVersion: user.tokenVersion,
             userAgentHash: uaHash,
+            familyExpiresAt: row.familyExpiresAt,
           });
           await tx.refreshToken.update({
             where: { id: successor.id },
@@ -199,6 +222,7 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
           return {
             kind: 'ok',
             userId: row.userId,
+            grace: true,
             session: { accessToken: access.token, expiresIn: access.expiresIn, refreshToken: next.raw, familyId: row.familyId },
           };
         }
@@ -231,7 +255,11 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
         return { kind: 'invalid' };
       }
 
-      if (row.expiresAt.getTime() <= now.getTime() || row.tokenVersion !== user.tokenVersion) {
+      if (
+        row.expiresAt.getTime() <= now.getTime() ||
+        row.familyExpiresAt.getTime() <= now.getTime() ||
+        row.tokenVersion !== user.tokenVersion
+      ) {
         return { kind: 'invalid' };
       }
 
@@ -240,6 +268,7 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
         familyId: row.familyId,
         tokenVersion: user.tokenVersion,
         userAgentHash: uaHash ?? row.userAgentHash,
+        familyExpiresAt: row.familyExpiresAt,
       });
       const claimed = await tx.refreshToken.updateMany({
         where: { id: row.id, revokedAt: null },
@@ -250,30 +279,34 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
       return {
         kind: 'ok',
         userId: row.userId,
+        grace: false,
         session: { accessToken: access.token, expiresIn: access.expiresIn, refreshToken: next.raw, familyId: row.familyId },
       };
     });
 
-    if (outcome.kind === 'ok') return outcome.session;
+    if (outcome.kind === 'ok') {
+      if (outcome.grace) await this.audit(outcome.userId, 'SESSION_REFRESH_GRACE');
+      return outcome.session;
+    }
     if (outcome.kind === 'reuse') {
       this.logger.warn(
         `Refresh token reuse detected, ${outcome.global ? 'all sessions' : 'family'} revoked: userId=${outcome.userId}`,
       );
-      await this.audit(outcome.userId);
+      await this.audit(outcome.userId, 'SESSION_REUSE_DETECTED');
     }
     throw invalid();
   }
 
-  private async audit(userId: string): Promise<void> {
+  private async audit(userId: string, action: 'SESSION_REUSE_DETECTED' | 'SESSION_REFRESH_GRACE'): Promise<void> {
     try {
       await this.auditLogService.create({
         userId,
-        action: 'SESSION_REUSE_DETECTED',
+        action,
         entityType: 'USER',
         entityId: userId,
       });
     } catch (error) {
-      this.logger.warn(`Audit log write failed for reuse userId=${userId} (${(error as Error)?.name ?? 'unknown'})`);
+      this.logger.warn(`Audit log write failed (${action}) userId=${userId} (${(error as Error)?.name ?? 'unknown'})`);
     }
   }
 

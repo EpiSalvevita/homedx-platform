@@ -16,6 +16,7 @@ void main() {
   late bool refreshThrows;
   late int refreshThrowsTimes;
   late bool cookieSession;
+  late List<Duration> refreshDelays;
   late String validToken;
   late String expiredCode;
 
@@ -27,6 +28,7 @@ void main() {
           refreshCalls++;
           refreshBodies.add(jsonDecode(req.body) as Map<String, dynamic>);
           await refreshGate.future;
+          if (refreshDelays.isNotEmpty) await Future<void>.delayed(refreshDelays.removeAt(0));
           if (refreshThrows) throw http.ClientException('offline');
           if (refreshThrowsTimes > 0) {
             refreshThrowsTimes--;
@@ -53,6 +55,7 @@ void main() {
     refreshThrows = false;
     refreshThrowsTimes = 0;
     cookieSession = false;
+    refreshDelays = [];
     validToken = 'access-new';
     expiredCode = 'TOKEN_EXPIRED';
   });
@@ -144,6 +147,29 @@ void main() {
   test('lost refresh response: retried once with the same token, then the session continues', () async {
     final api = mobileApi();
     refreshThrowsTimes = 1;
+    final res = await api.post('/get-user-data');
+    expect(res['success'], isTrue);
+    expect(refreshCalls, 2);
+    expect(refreshBodies.map((b) => b['refreshToken']).toList(), ['refresh-1', 'refresh-1']);
+    expect(api.refreshToken, 'refresh-2');
+  });
+
+  test('refresh timeout plus one retry stays inside the server grace window', () {
+    // Lost response: first attempt times out, the retry must still be accepted
+    // as a grace-window retry (5 s margin for latency and server time).
+    expect(kRefreshTimeout * 2 + const Duration(seconds: 5) < kServerRefreshGraceWindow, isTrue);
+  });
+
+  test('a timed-out refresh is retried once with the same token and succeeds', () async {
+    final api = ApiService(
+      baseUrl: 'http://test.invalid',
+      client: client(),
+      cookieRefresh: false,
+      refreshTimeout: const Duration(milliseconds: 50),
+    )
+      ..setAuthToken('access-old')
+      ..setRefreshToken('refresh-1');
+    refreshDelays = [const Duration(milliseconds: 300)];
     final res = await api.post('/get-user-data');
     expect(res['success'], isTrue);
     expect(refreshCalls, 2);

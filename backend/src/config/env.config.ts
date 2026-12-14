@@ -424,8 +424,38 @@ export function legacySessionsAllowed(now: Date = new Date()): boolean {
   return until !== null && now.getTime() < until.getTime();
 }
 
+/**
+ * Absolute lifetime of a session family, independent of refreshes
+ * (SESSION_MAX_AGE_HOURS, default 720 = 30 days, 1-2160; for ADMIN and DOCTOR
+ * SESSION_MAX_AGE_HOURS_PRIVILEGED, default 12, 1-720). After it the user
+ * signs in again (with MFA where enabled).
+ */
+export function getSessionMaxAgeMs(role: string): number {
+  const hours = (MFA_ELIGIBLE_ROLES as readonly string[]).includes(role)
+    ? parseBoundedInt('SESSION_MAX_AGE_HOURS_PRIVILEGED', 12, 1, 720)
+    : parseBoundedInt('SESSION_MAX_AGE_HOURS', 720, 1, 2160);
+  return hours * 60 * 60 * 1000;
+}
+
+/**
+ * Secure flag of the auth cookies (COOKIE_SECURE=true|false). Default true
+ * unless NODE_ENV is development or test, so a missing or unusual NODE_ENV
+ * never sends session cookies over plain HTTP. Set false only for an HTTP-only
+ * LAN preview. SameSite is Strict with Secure, Lax without.
+ */
+export function getCookieSecure(): boolean {
+  const raw = process.env.COOKIE_SECURE?.trim().toLowerCase();
+  if (!raw) return !isDevOrTestEnv();
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  throw new Error('COOKIE_SECURE must be "true" or "false"');
+}
+
 export function validateSessionAndMfaConfig(): void {
   getLegacySessionsUntil();
+  getSessionMaxAgeMs('USER');
+  getSessionMaxAgeMs('ADMIN');
+  getCookieSecure();
   getAccessTokenTtlSeconds();
   getRefreshTokenTtlMs();
   getMfaRequiredRoles();

@@ -8,6 +8,7 @@ import { join } from 'path';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/services/prisma.service';
 import { bootstrapTestApp } from './test-app';
+import { sessionTokenFor } from './session-token';
 import { buildForms, V04Form } from '../src/utils/questionnaire-forms';
 import {
   evaluateVisibility,
@@ -153,7 +154,8 @@ describe('Questionnaires V04 (e2e)', () => {
     const jwt = moduleFixture.get(JwtService);
     reviewerToken = jwt.sign({ sub: reviewerId, email: reviewerEmail });
     patientToken = jwt.sign({ sub: patientId, email: patientEmail });
-    doctorToken = jwt.sign({ sub: doctorUserId, email: doctorEmail });
+    // DOCTOR needs a real session token (legacy typ-less tokens are refused for this role).
+    doctorToken = await sessionTokenFor(moduleFixture, doctorUserId);
   });
 
   afterAll(async () => {

@@ -1,17 +1,18 @@
 import type { CookieOptions } from 'express';
-import { getRefreshTokenTtlMs } from './env.config';
+import { getCookieSecure, getRefreshTokenTtlMs } from './env.config';
 
 export const AUTH_COOKIE_NAME = 'homedx_auth';
 /** Web refresh token cookie, sent only to the refresh endpoint (path-scoped). */
 export const REFRESH_COOKIE_NAME = 'homedx_refresh';
 export const REFRESH_COOKIE_PATH = '/gg-homedx-json/gg-api/v1/refresh-session';
 
+/** Secure + SameSite=Strict unless COOKIE_SECURE=false (see env.config). */
 function baseOptions(): CookieOptions {
-  const isProd = process.env.NODE_ENV === 'production';
+  const secure = getCookieSecure();
   return {
     httpOnly: true,
-    secure: isProd,
-    sameSite: isProd ? 'strict' : 'lax',
+    secure,
+    sameSite: secure ? 'strict' : 'lax',
   };
 }
 

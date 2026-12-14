@@ -93,6 +93,8 @@ model RefreshToken {
   replacedById  String?
   /// User.tokenVersion when the family was started; rotation is refused on mismatch.
   tokenVersion  Int       @default(0)
+  /// Absolute end of the family (SESSION_MAX_AGE_HOURS*); refreshes never extend it.
+  familyExpiresAt DateTime
   /// Optional SHA-256 of the User-Agent header (no IP address is stored).
   userAgentHash String?
   user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -480,6 +482,8 @@ enum AuditAction {
   MFA_RECOVERY_CODE_USED
   /// Recovery codes were replaced by a new set.
   MFA_RECOVERY_CODES_REGENERATED
+  /// A just-rotated refresh token was presented again inside the grace window.
+  SESSION_REFRESH_GRACE
 }
 
 enum AuditEntityType {

@@ -36,6 +36,8 @@ export class AuditLogService {
         return AuditAction.MFA_RECOVERY_CODE_USED;
       case 'MFA_RECOVERY_CODES_REGENERATED':
         return AuditAction.MFA_RECOVERY_CODES_REGENERATED;
+      case 'SESSION_REFRESH_GRACE':
+        return AuditAction.SESSION_REFRESH_GRACE;
       default:
         return AuditAction.VIEW;
     }

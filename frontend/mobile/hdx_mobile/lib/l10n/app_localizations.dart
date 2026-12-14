@@ -3877,6 +3877,12 @@ abstract class AppLocalizations {
   /// In de, this message translates to:
   /// **'Neue Codes erzeugen'**
   String get mfaRegenerateButton;
+
+  /// No description provided for @mfaErrorUnavailable.
+  ///
+  /// In de, this message translates to:
+  /// **'Die Zwei-Faktor-Anmeldung ist gerade nicht verfügbar. Bitte wenden Sie sich an den Support.'**
+  String get mfaErrorUnavailable;
 }
 
 class _AppLocalizationsDelegate

@@ -11,6 +11,17 @@ import 'session_refresh_coordinator.dart';
 /// Server code on a 401 whose access token is merely expired (refreshable).
 const String kTokenExpiredCode = 'TOKEN_EXPIRED';
 
+/// Timeout of one `refresh-session` request. It is shorter than the general
+/// API timeout on purpose: a refresh whose response was lost is retried once
+/// with the same token, and that retry must reach the server inside its reuse
+/// grace window ([kServerRefreshGraceWindow]). Keep
+/// 2 x kRefreshTimeout + margin < kServerRefreshGraceWindow (asserted in
+/// test/core/api_refresh_test.dart and backend test/auth-refresh-mfa.e2e-spec.ts).
+const Duration kRefreshTimeout = Duration(seconds: 10);
+
+/// Mirror of the backend's SessionService.REUSE_GRACE_MS (30 s).
+const Duration kServerRefreshGraceWindow = Duration(seconds: 30);
+
 class ApiService {
   final String baseUrl;
   final Map<String, String> defaultHeaders;
@@ -30,6 +41,9 @@ class ApiService {
   /// Cross-tab single flight on web (Web Locks), in-memory elsewhere.
   final SessionRefreshCoordinator _refreshCoordinator;
 
+  /// Per-request refresh timeout ([kRefreshTimeout]; injectable for tests).
+  final Duration _refreshTimeout;
+
   /// Called after every successful refresh so the caller can persist the
   /// rotated refresh token (mobile secure storage). [refreshToken] is null on web.
   Future<void> Function(String accessToken, String? refreshToken)? onTokensRefreshed;
@@ -44,7 +58,9 @@ class ApiService {
     // Test seam: defaults to kIsWeb (cookie-based refresh on web).
     @visibleForTesting bool? cookieRefresh,
     @visibleForTesting SessionRefreshCoordinator? refreshCoordinator,
+    @visibleForTesting Duration? refreshTimeout,
   })  : baseUrl = baseUrl ?? AppConstants.apiBaseUrl,
+        _refreshTimeout = refreshTimeout ?? kRefreshTimeout,
         _authToken = authToken,
         _cookieRefresh = cookieRefresh ?? kIsWeb,
         _refreshCoordinator = refreshCoordinator ??
@@ -105,7 +121,7 @@ class ApiService {
         headers: Map<String, String>.from(defaultHeaders),
         body: jsonEncode(body),
       )
-      .timeout(AppConstants.apiTimeout);
+      .timeout(_refreshTimeout);
 
   /// Web: the refresh token is the HttpOnly cookie; one tab at a time.
   Future<bool> _performWebRefresh(int? staleSince) {

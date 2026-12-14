@@ -2,6 +2,8 @@ import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import * as bcrypt from 'bcrypt';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import * as jwt from 'jsonwebtoken';
 import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
@@ -9,13 +11,15 @@ import { base32Decode, totp } from '../src/auth/totp';
 import { SessionService } from '../src/services/session.service';
 import { MfaService } from '../src/services/mfa.service';
 import { EmailService } from '../src/services/email.service';
+import { AuthService } from '../src/services/auth.service';
+import { SessionStaleError } from '../src/utils/session-codes';
 import { PrismaService } from '../src/services/prisma.service';
 import { bootstrapTestApp } from './test-app';
 
 const API = '/gg-homedx-json/gg-api/v1';
 const PASSWORD = 'Synthetic-Pass1!';
 const DOMAIN = '@refresh-mfa-e2e.homedx.local';
-const ENV_KEYS = ['MFA_REQUIRED_ROLES', 'ACCESS_TOKEN_TTL_MINUTES', 'NODE_ENV', 'LEGACY_SESSIONS_UNTIL'] as const;
+const ENV_KEYS = ['MFA_REQUIRED_ROLES', 'ACCESS_TOKEN_TTL_MINUTES', 'NODE_ENV', 'LEGACY_SESSIONS_UNTIL', 'SESSION_MAX_AGE_HOURS_PRIVILEGED'] as const;
 const UA_A = 'SyntheticAgent/1.0 (device A)';
 const UA_B = 'SyntheticAgent/1.0 (device B)';
 
@@ -216,11 +220,106 @@ describe('Sessions with rotating refresh tokens and TOTP MFA (e2e)', () => {
       expect(lostRow.revokedAt).not.toBeNull();
       expect(await liveTokens(id)).toBe(1);
       expect(await prisma.auditLog.count({ where: { userId: id, action: 'SESSION_REUSE_DETECTED' } })).toBe(0);
+      expect(await prisma.auditLog.count({ where: { userId: id, action: 'SESSION_REFRESH_GRACE' } })).toBe(1);
       expect((await prisma.user.findUniqueOrThrow({ where: { id } })).tokenVersion).toBe(0);
       await refresh(retry.body.refreshToken).expect(201);
     });
 
-    it('grace window does not apply to a different client (User-Agent) or once the successor was used', async () => {
+    it('the app refresh timeout plus one retry fits inside the grace window', () => {
+      const dart = readFileSync(join(__dirname, '../../frontend/mobile/hdx_mobile/lib/core/api_service.dart'), 'utf8');
+      const timeout = /kRefreshTimeout = Duration\(seconds: (\d+)\)/.exec(dart);
+      const grace = /kServerRefreshGraceWindow = Duration\(seconds: (\d+)\)/.exec(dart);
+      expect(timeout && grace).toBeTruthy();
+      expect(Number(grace![1]) * 1000).toBe(SessionService.REUSE_GRACE_MS);
+      // First attempt times out, the retry must still arrive inside the window (5 s margin).
+      expect(2 * Number(timeout![1]) * 1000 + 5000).toBeLessThan(SessionService.REUSE_GRACE_MS);
+    });
+
+    it('families have an absolute lifetime (12 h for ADMIN/DOCTOR, 30 days otherwise) that refreshes never extend', async () => {
+      const hoursOf = (row: { createdAt: Date; familyExpiresAt: Date }) =>
+        Math.round((row.familyExpiresAt.getTime() - row.createdAt.getTime()) / 3600_000);
+      const doctor = await createUser('DOCTOR');
+      const d = await loginUa(doctor.email);
+      const drow = await prisma.refreshToken.findFirstOrThrow({ where: { userId: doctor.id } });
+      expect(hoursOf(drow)).toBe(12);
+      expect(drow.expiresAt.getTime()).toBeLessThanOrEqual(drow.familyExpiresAt.getTime());
+      const rotated = await refresh(d.body.refreshToken).expect(201);
+      const next = await prisma.refreshToken.findUniqueOrThrow({
+        where: { tokenHash: SessionService.hashToken(rotated.body.refreshToken) },
+      });
+      expect(next.familyExpiresAt.getTime()).toBe(drow.familyExpiresAt.getTime());
+
+      const patient = await createUser();
+      const p = await loginUa(patient.email);
+      expect(hoursOf(await prisma.refreshToken.findFirstOrThrow({ where: { userId: patient.id } }))).toBe(720);
+      // Past the absolute end: no refresh, and the access token's family is no longer active.
+      await prisma.refreshToken.updateMany({
+        where: { userId: patient.id },
+        data: { familyExpiresAt: new Date(Date.now() - 1000), expiresAt: new Date(Date.now() - 1000) },
+      });
+      await refresh(p.body.refreshToken).expect(401);
+      await post('get-user-data', {}, p.body.token).expect(401);
+
+      process.env.SESSION_MAX_AGE_HOURS_PRIVILEGED = '2';
+      await loginUa(doctor.email);
+      const latest = await prisma.refreshToken.findFirstOrThrow({
+        where: { userId: doctor.id },
+        orderBy: { createdAt: 'desc' },
+      });
+      expect(hoursOf(latest)).toBe(2);
+    });
+
+    it('createSession refuses a tokenVersion that moved on after authentication', async () => {
+      const { id, email } = await createUser();
+      await prisma.user.update({ where: { id }, data: { tokenVersion: { increment: 1 } } });
+      await expect(
+        app.get(SessionService).createSession({ id, email, role: 'USER', tokenVersion: 0 }),
+      ).rejects.toBeInstanceOf(SessionStaleError);
+      expect(await prisma.refreshToken.count({ where: { userId: id } })).toBe(0);
+    });
+
+    it('login racing a password reset: the reset wins, no session is issued', async () => {
+      const { id, email } = await createUser();
+      const auth = app.get(AuthService);
+      const original = auth.login.bind(auth);
+      const rawToken = `synthetic-reset-login-race-${Date.now()}`;
+      jest.spyOn(auth, 'login').mockImplementation(async (...args: Parameters<AuthService['login']>) => {
+        const result = await original(...args);
+        // Password checked; the reset lands before the session is created.
+        await prisma.user.update({
+          where: { id },
+          data: {
+            passwordResetTokenHash: SessionService.hashToken(rawToken),
+            passwordResetExpiresAt: new Date(Date.now() + 3600_000),
+          },
+        });
+        await auth.resetPassword(rawToken, 'New-Synthetic-Pass2!');
+        return result;
+      });
+      const res = await login(email, 'mobile');
+      expect(res.body.success).toBe(false);
+      expect(res.body.token).toBeUndefined();
+      expect(await liveTokens(id)).toBe(0);
+    });
+
+    it('verify-mfa racing an admin MFA reset: no session is issued', async () => {
+      const { id, email } = await createUser('DOCTOR');
+      const { secret } = await enrol((await login(email, 'mobile')).body.token, id);
+      jest.spyOn(app.get(EmailService), 'sendSecurityNotice').mockResolvedValue(true);
+      const challenge = (await login(email, 'mobile')).body.mfaToken;
+      const auth = app.get(AuthService);
+      const original = auth.verifyMfaLogin.bind(auth);
+      jest.spyOn(auth, 'verifyMfaLogin').mockImplementation(async (...args: Parameters<AuthService['verifyMfaLogin']>) => {
+        const user = await original(...args);
+        await app.get(MfaService).adminReset(id, 'Synthetic Operator', 'TICKET-RACE');
+        return user;
+      });
+      const res = await post('verify-mfa', { mfaToken: challenge, code: totp(secret), client: 'mobile' }).expect(201);
+      expect(res.body).toEqual({ success: false, error: 'MFA_CHALLENGE_INVALID' });
+      expect(await liveTokens(id)).toBe(0);
+    });
+
+    it('grace window needs the same User-Agent (a heuristic, not client binding) and an unused successor', async () => {
       const { id, email } = await createUser();
       const first = await loginUa(email);
       await refresh(first.body.refreshToken).expect(201);
@@ -246,12 +345,14 @@ describe('Sessions with rotating refresh tokens and TOTP MFA (e2e)', () => {
       expect(await prisma.auditLog.count({ where: { userId: id, action: 'SESSION_REUSE_DETECTED' } })).toBe(0);
     });
 
-    it('concurrent rotations from different clients never leave two live tokens', async () => {
+    it('concurrent rotations with different User-Agents: exactly one rotation succeeds, the other counts as reuse', async () => {
       const { id, email } = await createUser();
       const first = await loginUa(email);
       const results = await Promise.all([refresh(first.body.refreshToken, UA_A), refresh(first.body.refreshToken, UA_B)]);
-      expect(results.filter((r) => r.status === 201).length).toBeLessThanOrEqual(1);
-      expect(await liveTokens(id)).toBeLessThanOrEqual(1);
+      expect(results.map((r) => r.status).sort()).toEqual([201, 401]);
+      // The loser presented a rotated-away token: the family (incl. the winner's token) is revoked.
+      expect(await liveTokens(id)).toBe(0);
+      expect(await prisma.auditLog.count({ where: { userId: id, action: 'SESSION_REUSE_DETECTED' } })).toBe(1);
     });
 
     it('rotation racing a revocation (logout, password reset) leaves no live token', async () => {
@@ -389,6 +490,12 @@ describe('Sessions with rotating refresh tokens and TOTP MFA (e2e)', () => {
       const res = await login(email);
       expect(res.body).toEqual({ success: false, error: 'APP_UPDATE_REQUIRED' });
       expect(await prisma.refreshToken.count({ where: { userId: id } })).toBe(0);
+      // Nor do typ-less tokens from before this release authenticate them.
+      const legacy = jwt.sign({ email, sub: id, role: 'DOCTOR', tv: 0 }, process.env.JWT_SECRET as string, {
+        algorithm: 'HS256',
+        expiresIn: '24h',
+      });
+      expect((await post('get-user-data', {}, legacy).expect(401)).body.code).toBe('TOKEN_INVALID');
     });
 
     it('a new web login revokes the session behind the browser\'s previous access cookie', async () => {
@@ -658,6 +765,32 @@ describe('Sessions with rotating refresh tokens and TOTP MFA (e2e)', () => {
       expect(await prisma.auditLog.count({ where: { userId: id, action: 'MFA_LOCKED' } })).toBe(1);
     });
 
+    it('an undecryptable secret fails as MFA_UNAVAILABLE without using up attempts', async () => {
+      const { id, email } = await createUser('DOCTOR');
+      await enrol((await login(email, 'mobile')).body.token, id);
+      await prisma.user.update({ where: { id }, data: { mfaSecretEnc: 'v1:00000000:AAAA:AAAA:AAAA' } });
+      const challenge = (await login(email, 'mobile')).body.mfaToken;
+      for (let i = 0; i < 6; i++) {
+        const res = await post('verify-mfa', { mfaToken: challenge, code: '123456' }).expect(201);
+        expect(res.body.error).toBe('MFA_UNAVAILABLE');
+      }
+      const row = await prisma.user.findUniqueOrThrow({ where: { id } });
+      expect([row.mfaFailedAttempts, row.mfaLockedUntil]).toEqual([0, null]);
+    });
+
+    it('wrong passwords on enrolment count towards the lock; a right one does not reset it', async () => {
+      const { id, email } = await createUser('DOCTOR');
+      const session = await login(email, 'mobile');
+      const start = (password: string) => post('mfa-enrol-start', { password }, session.body.token).expect(201);
+      for (let i = 0; i < 2; i++) expect((await start('wrong-synthetic')).body.error).toBe('MFA_PASSWORD_INVALID');
+      expect((await start(PASSWORD)).body.success).toBe(true);
+      expect((await prisma.user.findUniqueOrThrow({ where: { id } })).mfaFailedAttempts).toBe(2);
+      for (let i = 0; i < 2; i++) expect((await start('wrong-synthetic')).body.error).toBe('MFA_PASSWORD_INVALID');
+      expect((await start('wrong-synthetic')).body.error).toBe('MFA_LOCKED');
+      expect((await start(PASSWORD)).body.error).toBe('MFA_LOCKED');
+      expect(await prisma.auditLog.count({ where: { userId: id, action: 'MFA_LOCKED' } })).toBe(1);
+    });
+
     it('a replayed (correct, already used) code is not counted as a failure', async () => {
       const { id, email } = await createUser('DOCTOR');
       const { secret } = await enrol((await login(email, 'mobile')).body.token, id);
@@ -678,7 +811,8 @@ describe('Sessions with rotating refresh tokens and TOTP MFA (e2e)', () => {
       const { id, email } = await createUser('DOCTOR');
       const { token } = await enrol((await login(email, 'mobile')).body.token, id);
       const spy = jest.spyOn(app.get(EmailService), 'sendSecurityNotice').mockResolvedValue(true);
-      await app.get(MfaService).adminReset(id, 'Synthetic Operator', 'TICKET-0001');
+      const result = await app.get(MfaService).adminReset(id, 'Synthetic Operator', 'TICKET-0001');
+      expect(result.mailSent).toBe(true);
       const row = await prisma.user.findUniqueOrThrow({ where: { id } });
       expect([row.mfaEnabled, row.mfaSecretEnc]).toEqual([false, null]);
       expect(await prisma.mfaRecoveryCode.count({ where: { userId: id } })).toBe(0);

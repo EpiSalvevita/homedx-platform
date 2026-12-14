@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
-import { getJwtSecret, legacySessionsAllowed } from '../config/env.config';
+import { getJwtSecret, legacySessionsAllowed, MFA_ELIGIBLE_ROLES } from '../config/env.config';
 import { AUTH_COOKIE_NAME } from '../config/auth-cookie.config';
 import { IS_PUBLIC_KEY } from './public.decorator';
 import { PrismaService } from '../services/prisma.service';
@@ -74,6 +74,12 @@ export class JwtAuthGuard implements CanActivate {
 
       if (!user || user.status !== 'ACTIVE') {
         throw unauthorized(TOKEN_INVALID, 'User account is not active');
+      }
+
+      // Legacy 24 h tokens (no typ) never authenticate ADMIN or DOCTOR: those
+      // roles must use the short-lived, revocable, MFA-capable sessions.
+      if (payload.typ === undefined && (MFA_ELIGIBLE_ROLES as readonly string[]).includes(user.role)) {
+        throw unauthorized(TOKEN_INVALID, 'Invalid token');
       }
 
       const tokenVersion = typeof payload.tv === 'number' ? payload.tv : 0;

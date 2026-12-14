@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { createHash, randomBytes, randomInt } from 'crypto';
+import { AuditAction, AuditEntityType } from '@prisma/client';
 import { PrismaService } from './prisma.service';
 import { AuditLogService } from './audit-log.service';
 import { EmailService } from './email.service';
@@ -19,6 +20,7 @@ import {
   MFA_LOCKED,
   MFA_NOT_ELIGIBLE,
   MFA_PASSWORD_INVALID,
+  MFA_UNAVAILABLE,
   MfaError,
 } from '../utils/session-codes';
 
@@ -143,10 +145,35 @@ export class MfaService {
     };
   }
 
-  private async checkPassword(userId: string, password: string | undefined): Promise<void> {
+  /**
+   * Password re-check (enrolment from a session, regeneration). Uses the same
+   * per-account attempt counter as the codes (there is no separate login
+   * lockout): wrong passwords count, 5 in a row lock. A correct password only
+   * gives its own reservation back, it does not reset earlier failures.
+   */
+  private async checkPassword(userId: string, password: string | undefined, lang?: string): Promise<void> {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { password: true } });
+    const reserved = await this.reserveAttempt(userId);
     if (!password || !(await bcrypt.compare(password, user.password))) {
-      throw new MfaError(MFA_PASSWORD_INVALID);
+      return this.failAttempt(userId, reserved, MFA_PASSWORD_INVALID, lang);
+    }
+    await this.releaseAttempt(userId, 'replay', reserved);
+  }
+
+  /**
+   * Decrypts a stored secret before any attempt is reserved, so a key problem
+   * never burns the user's attempts. Fails with MFA_UNAVAILABLE and an error
+   * log for operators (no secret material logged).
+   */
+  private decryptOrUnavailable(payload: string, userId: string): { plaintext: Buffer; needsReencrypt: boolean } {
+    try {
+      return decryptSecret(payload, userId);
+    } catch (error) {
+      this.logger.error(
+        `MFA secret could not be decrypted for userId=${userId} (${(error as Error)?.name ?? 'unknown'}); ` +
+          'check MFA_ENCRYPTION_KEY / MFA_ENCRYPTION_KEY_PREVIOUS',
+      );
+      throw new MfaError(MFA_UNAVAILABLE);
     }
   }
 
@@ -156,7 +183,7 @@ export class MfaService {
    */
   async startEnrolment(
     userId: string,
-    opts: { password?: string; requirePassword: boolean },
+    opts: { password?: string; requirePassword: boolean; lang?: string },
   ): Promise<{ secret: string; otpauthUri: string }> {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
@@ -164,7 +191,7 @@ export class MfaService {
     });
     if (!this.isEligible(user.role)) throw new MfaError(MFA_NOT_ELIGIBLE);
     if (user.mfaEnabled) throw new MfaError(MFA_ALREADY_ENABLED);
-    if (opts.requirePassword) await this.checkPassword(userId, opts.password);
+    if (opts.requirePassword) await this.checkPassword(userId, opts.password, opts.lang);
 
     const secret = randomBytes(20);
     await this.prisma.user.update({
@@ -184,6 +211,7 @@ export class MfaService {
     userId: string,
     code: string,
     keepFamilyId: string | null,
+    lang?: string,
   ): Promise<{ recoveryCodes: string[]; tokenVersion: number }> {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
@@ -199,10 +227,10 @@ export class MfaService {
       throw new MfaError(MFA_ENROLMENT_EXPIRED);
     }
 
+    const { plaintext } = this.decryptOrUnavailable(user.mfaPendingSecretEnc, userId);
     const reserved = await this.reserveAttempt(userId);
-    const { plaintext } = decryptSecret(user.mfaPendingSecretEnc, userId);
     const step = verifyTotp(plaintext, code);
-    if (step === null) return this.failAttempt(userId, reserved);
+    if (step === null) return this.failAttempt(userId, reserved, MFA_INVALID_CODE, lang);
 
     const recoveryCodes = MfaService.newRecoveryCodes();
     const result = await this.prisma.$transaction(async (tx) => {
@@ -230,7 +258,7 @@ export class MfaService {
     });
 
     await this.audit(userId, 'MFA_ENROLLED');
-    this.notify(userId, 'MFA_ENROLLED');
+    void this.notify(userId, 'MFA_ENROLLED', lang);
     return { recoveryCodes, tokenVersion: result.tokenVersion };
   }
 
@@ -238,6 +266,7 @@ export class MfaService {
   async verifySecondFactor(
     userId: string,
     input: { code?: string; recoveryCode?: string },
+    lang?: string,
   ): Promise<{ usedRecoveryCode: boolean }> {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
@@ -245,6 +274,7 @@ export class MfaService {
     });
     if (!user.mfaEnabled || !user.mfaSecretEnc) throw new MfaError(MFA_CHALLENGE_INVALID);
 
+    const secret = input.recoveryCode ? null : this.decryptOrUnavailable(user.mfaSecretEnc, userId);
     const reserved = await this.reserveAttempt(userId);
 
     if (input.recoveryCode) {
@@ -252,16 +282,16 @@ export class MfaService {
         where: { userId, codeHash: MfaService.hashRecoveryCode(input.recoveryCode), usedAt: null },
         data: { usedAt: new Date() },
       });
-      if (used.count !== 1) return this.failAttempt(userId, reserved);
+      if (used.count !== 1) return this.failAttempt(userId, reserved, MFA_INVALID_CODE, lang);
       await this.releaseAttempt(userId, 'success');
       await this.audit(userId, 'MFA_RECOVERY_CODE_USED');
-      this.notify(userId, 'MFA_RECOVERY_CODE_USED');
+      void this.notify(userId, 'MFA_RECOVERY_CODE_USED', lang);
       return { usedRecoveryCode: true };
     }
 
-    const { plaintext, needsReencrypt } = decryptSecret(user.mfaSecretEnc, userId);
+    const { plaintext, needsReencrypt } = secret!;
     const step = verifyTotp(plaintext, input.code ?? '');
-    if (step === null) return this.failAttempt(userId, reserved);
+    if (step === null) return this.failAttempt(userId, reserved, MFA_INVALID_CODE, lang);
 
     // Accept each time step at most once (no replay within the window).
     const claimed = await this.prisma.user.updateMany({
@@ -283,9 +313,14 @@ export class MfaService {
   }
 
   /** New recovery codes; needs the password and a current TOTP code. */
-  async regenerateRecoveryCodes(userId: string, password: string, code: string): Promise<{ recoveryCodes: string[] }> {
-    await this.checkPassword(userId, password);
-    await this.verifySecondFactor(userId, { code });
+  async regenerateRecoveryCodes(
+    userId: string,
+    password: string,
+    code: string,
+    lang?: string,
+  ): Promise<{ recoveryCodes: string[] }> {
+    await this.checkPassword(userId, password, lang);
+    await this.verifySecondFactor(userId, { code }, lang);
     const recoveryCodes = MfaService.newRecoveryCodes();
     await this.prisma.$transaction([
       this.prisma.mfaRecoveryCode.deleteMany({ where: { userId } }),
@@ -294,16 +329,24 @@ export class MfaService {
       }),
     ]);
     await this.audit(userId, 'MFA_RECOVERY_CODES_REGENERATED');
-    this.notify(userId, 'MFA_RECOVERY_CODES_REGENERATED');
+    void this.notify(userId, 'MFA_RECOVERY_CODES_REGENERATED', lang);
     return { recoveryCodes };
   }
 
   /**
    * Operator procedure (scripts/mfa-reset.ts): removes the second factor,
    * ends every session, writes an MFA_RESET audit row with the operator and
-   * ticket reference, and emails the user. Identity must be verified out of band first.
+   * ticket reference (written in the same transaction, so there is no reset
+   * without its audit row), and emails the user (awaited, at most
+   * [mailTimeoutMs], so the CLI does not exit before the mail is handed over).
+   * Identity must be verified out of band first.
    */
-  async adminReset(userId: string, operator: string, reference: string): Promise<void> {
+  async adminReset(
+    userId: string,
+    operator: string,
+    reference: string,
+    opts: { lang?: string; mailTimeoutMs?: number } = {},
+  ): Promise<{ mailSent: boolean }> {
     await this.prisma.$transaction(async (tx) => {
       await this.sessionService.rotateCredentialsKeeping(tx, userId, null, 'ADMIN');
       await tx.user.update({
@@ -321,9 +364,23 @@ export class MfaService {
         },
       });
       await tx.mfaRecoveryCode.deleteMany({ where: { userId } });
+      await tx.auditLog.create({
+        data: {
+          userId,
+          action: AuditAction.MFA_RESET,
+          entityType: AuditEntityType.USER,
+          entityId: userId,
+          description: `operator=${operator.slice(0, 64)}; reference=${reference.slice(0, 64)}`,
+        },
+      });
     });
-    await this.audit(userId, 'MFA_RESET', `operator=${operator.slice(0, 64)}; reference=${reference.slice(0, 64)}`);
-    this.notify(userId, 'MFA_RESET');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), opts.mailTimeoutMs ?? 15000);
+    });
+    const mailSent = await Promise.race([this.notify(userId, 'MFA_RESET', opts.lang), timeout]);
+    if (timer) clearTimeout(timer);
+    return { mailSent };
   }
 
   /**
@@ -383,23 +440,35 @@ export class MfaService {
   }
 
   /** The reserved attempt was wrong. On the last attempt the lock is already set. Always throws. */
-  private async failAttempt(userId: string, reserved: number): Promise<never> {
-    if (reserved < MfaService.MAX_FAILED_ATTEMPTS) throw new MfaError(MFA_INVALID_CODE);
+  private async failAttempt(
+    userId: string,
+    reserved: number,
+    code: string = MFA_INVALID_CODE,
+    lang?: string,
+  ): Promise<never> {
+    if (reserved < MfaService.MAX_FAILED_ATTEMPTS) throw new MfaError(code);
     this.logger.warn(`MFA locked after repeated failures: userId=${userId}`);
     await this.audit(userId, 'MFA_LOCKED');
-    this.notify(userId, 'MFA_LOCKED');
+    void this.notify(userId, 'MFA_LOCKED', lang);
     throw new MfaError(MFA_LOCKED);
   }
 
-  /** Security mail in the background; failures are logged by error class only. */
-  private notify(userId: string, kind: SecurityNoticeKind): void {
-    this.prisma.user
+  /**
+   * Security mail. The user's language is not stored, so the language of the
+   * request that triggered it is used (German by default). Never rejects;
+   * failures are logged by error class only. Resolves true when handed over.
+   */
+  private notify(userId: string, kind: SecurityNoticeKind, lang?: string): Promise<boolean> {
+    return this.prisma.user
       .findUnique({ where: { id: userId }, select: { email: true, firstName: true } })
       .then((user) =>
-        user ? this.emailService.sendSecurityNotice({ to: user.email, firstName: user.firstName, kind }) : false,
+        user
+          ? this.emailService.sendSecurityNotice({ to: user.email, firstName: user.firstName, kind, lang })
+          : false,
       )
       .catch((error: unknown) => {
         this.logger.warn(`Security notice ${kind} failed for userId=${userId} (${(error as Error)?.name ?? 'unknown'})`);
+        return false;
       });
   }
 

@@ -2081,4 +2081,8 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mfaRegenerateButton => 'Create new codes';
+
+  @override
+  String get mfaErrorUnavailable =>
+      'Two-factor sign-in is not available right now. Please contact support.';
 }
