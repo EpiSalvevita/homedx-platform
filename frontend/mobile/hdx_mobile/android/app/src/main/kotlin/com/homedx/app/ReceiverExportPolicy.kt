@@ -59,8 +59,12 @@ object ReceiverExportPolicy {
      * an explicit flag (that overload is not intercepted).
      */
     fun decide(sdkInt: Int, actions: Collection<String>): Decision {
+        // Single source of truth for the SDK gate: callers pass Build.VERSION.SDK_INT
+        // and do not check the version themselves.
         if (sdkInt < ENFORCED_FROM_SDK) return Decision.PASS_THROUGH
-        if (actions.isEmpty()) return Decision.PASS_THROUGH
+        // Empty or null filter: we cannot prove it only receives system broadcasts,
+        // so fail closed to NOT_EXPORTED (never exported).
+        if (actions.isEmpty()) return Decision.NOT_EXPORTED
         if (actions.all { it in SYSTEM_ONLY_ACTIONS }) return Decision.PASS_THROUGH
         return Decision.NOT_EXPORTED
     }

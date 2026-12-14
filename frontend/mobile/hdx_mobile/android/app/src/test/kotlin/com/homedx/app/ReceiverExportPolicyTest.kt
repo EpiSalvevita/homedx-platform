@@ -62,7 +62,15 @@ class ReceiverExportPolicyTest {
     }
 
     @Test
-    fun emptyFilter_passThrough() {
-        assertEquals(Decision.PASS_THROUGH, ReceiverExportPolicy.decide(36, emptyList()))
+    fun emptyOrNullFilter_onApi34Plus_isNotExported() {
+        // HdxApplication maps a null filter to an empty action list.
+        for (sdk in listOf(34, 36)) {
+            assertEquals(Decision.NOT_EXPORTED, ReceiverExportPolicy.decide(sdk, emptyList()))
+        }
+    }
+
+    @Test
+    fun emptyFilter_belowApi34_passThrough() {
+        assertEquals(Decision.PASS_THROUGH, ReceiverExportPolicy.decide(33, emptyList()))
     }
 }

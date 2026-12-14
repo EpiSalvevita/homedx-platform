@@ -1,5 +1,6 @@
 package com.homedx.app
 
+import android.annotation.SuppressLint
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -16,28 +17,29 @@ import android.util.Log
  * Every `registerReceiver` call in the vendor AARs goes through
  * `context.getApplicationContext()`, which returns this instance whatever
  * Context the SDK was given, so overriding the flag-less overloads here
- * covers all call sites. See [ReceiverExportPolicy] for the flag decision.
+ * covers all call sites. [ReceiverExportPolicy] is the single source of
+ * truth for the flag decision, including the API level gate: it only returns
+ * NOT_EXPORTED on API 34+, so RECEIVER_NOT_EXPORTED (API 33) is never used
+ * on a release that lacks it.
  */
 class HdxApplication : Application() {
 
+    @SuppressLint("InlinedApi")
     override fun registerReceiver(receiver: BroadcastReceiver?, filter: IntentFilter?): Intent? {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-            needsNotExported(filter)
-        ) {
+        if (needsNotExported(filter)) {
             return super.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         }
         return super.registerReceiver(receiver, filter)
     }
 
+    @SuppressLint("InlinedApi")
     override fun registerReceiver(
         receiver: BroadcastReceiver?,
         filter: IntentFilter?,
         broadcastPermission: String?,
         scheduler: Handler?,
     ): Intent? {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-            needsNotExported(filter)
-        ) {
+        if (needsNotExported(filter)) {
             return super.registerReceiver(
                 receiver,
                 filter,
