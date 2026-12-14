@@ -15,8 +15,12 @@ val keystorePropertiesFile = rootProject.file("key.properties")
 if (keystorePropertiesFile.exists()) {
     keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
 }
-val hasReleaseKeystore = keystorePropertiesFile.exists()
-val allowDebugSign = System.getenv("HDX_CI_DEBUG_SIGN") == "1"
+val hasKeyProperties = keystorePropertiesFile.exists()
+// HDX_PREVIEW_DEBUG_SIGN=1 (LAN preview script only) forces debug signing even when key.properties exists,
+// so a preview APK can never carry the upload key.
+val forceDebugSign = System.getenv("HDX_PREVIEW_DEBUG_SIGN") == "1"
+val hasReleaseKeystore = hasKeyProperties && !forceDebugSign
+val allowDebugSign = System.getenv("HDX_CI_DEBUG_SIGN") == "1" || forceDebugSign
 
 dependencies {
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
@@ -91,13 +95,16 @@ android {
             signingConfig = when {
                 hasReleaseKeystore -> signingConfigs.getByName("release")
                 allowDebugSign -> {
-                    logger.warn(
-                        "\n!!! WARNING: HDX_CI_DEBUG_SIGN=1 and no android/key.properties: " +
-                            "release is signed with the DEBUG key. NOT for Play Store or production. !!!\n",
+                    logger.error(
+                        "\n!!! WARNING: release is signed with the DEBUG key (HDX_CI_DEBUG_SIGN / HDX_PREVIEW_DEBUG_SIGN). " +
+                            "NOT for Play Store or production. !!!\n",
                     )
                     signingConfigs.getByName("debug")
                 }
                 else -> null
+            }
+            if (!hasReleaseKeystore && allowDebugSign) {
+                versionNameSuffix = "-debugsigned"
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -113,12 +120,18 @@ flutter {
 
 // Fail closed: never produce an unsigned or silently debug-signed release artifact.
 gradle.taskGraph.whenReady {
-    val releaseBuild = allTasks.any {
-        it.project == project &&
-            (it.name.startsWith("assemble") || it.name.startsWith("bundle") || it.name.startsWith("package")) &&
-            it.name.endsWith("Release")
+    val mine = allTasks.filter { it.project == project && it.name.endsWith("Release") }
+    val apkRelease = mine.any { it.name.startsWith("assemble") || it.name.startsWith("package") }
+    val bundleRelease = mine.any { it.name.startsWith("bundle") }
+    // An AAB goes to a store: never debug-signed, regardless of HDX_CI_DEBUG_SIGN.
+    if (bundleRelease && !hasReleaseKeystore) {
+        throw GradleException(
+            "Refusing to build a release App Bundle (AAB) without a real upload key: " +
+                "android/key.properties not found (or HDX_PREVIEW_DEBUG_SIGN is set). " +
+                "HDX_CI_DEBUG_SIGN does not apply to bundles. See docs/RELEASE_SIGNING.md.",
+        )
     }
-    if (releaseBuild && !hasReleaseKeystore && !allowDebugSign) {
+    if (apkRelease && !hasReleaseKeystore && !allowDebugSign) {
         throw GradleException(
             "Release signing is not configured: android/key.properties not found. " +
                 "Create an upload keystore and key.properties (see docs/RELEASE_SIGNING.md). " +

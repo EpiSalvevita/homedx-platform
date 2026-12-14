@@ -11,7 +11,8 @@ keytool -genkeypair -v -storetype PKCS12 -keystore ~/homedx-upload-keystore.jks 
   -alias upload -keyalg RSA -keysize 2048 -validity 10000
 ```
 
-Use strong, distinct passwords. Record the SHA-256 fingerprint (`keytool -list -v -keystore ...`).
+Use strong, distinct passwords. Enter them at the interactive prompt; never pass `-storepass` or
+`-keypass` on the command line (shell history, process list). Record the SHA-256 fingerprint (`keytool -list -v -keystore ...`).
 
 ## 2. Store it securely (not in git)
 
@@ -20,6 +21,8 @@ Use strong, distinct passwords. Record the SHA-256 fingerprint (`keytool -list -
 - `*.jks`, `*.keystore` and `key.properties` are gitignored; never commit them or paste them
   into CI logs, tickets or chat.
 - With Play App Signing a lost upload key can be reset via Play support; a lost app-signing key cannot.
+
+Restrict access: `chmod 600 ~/homedx-upload-keystore.jks android/key.properties`.
 
 ## 3. `android/key.properties` (untracked)
 
@@ -43,6 +46,12 @@ flutter build apk --release           # optional, for direct install
 Raise `version:` in `pubspec.yaml` (build number after `+`) for every upload.
 The Cube config `.bin` files and `cube_license.dat` must be present locally (see `docs/MOBILE_APP.md`).
 
+Constraints:
+- A release App Bundle (`bundle*Release`) is refused without `key.properties`, even if
+  `HDX_CI_DEBUG_SIGN=1`. Bundles are only for stores.
+- Android Studio "Build > Generate Signed Bundle / APK" does not use `key.properties` and its own
+  signing dialog is not supported here; build with the `flutter build` commands above.
+
 ## 5. Play App Signing enrolment
 
 1. Play Console: create the app (package `com.homedx.app`), accept the Play App Signing terms.
@@ -59,4 +68,17 @@ The Cube config `.bin` files and `cube_license.dat` must be present locally (see
 Without a keystore, `HDX_CI_DEBUG_SIGN=1` signs the release with the **debug key** and prints a
 loud warning. Used by `.github/workflows/android.yml` (compile evidence, artifact not published)
 and `deploy/nas/build-artifacts.sh` (LAN preview APK). Such builds must never be distributed
-through a store or to end users.
+through a store or to end users. The debug-sign warning is printed with Gradle error level so it shows
+under `flutter build`; the versionName gets the suffix `-debugsigned`.
+
+- Never export `HDX_CI_DEBUG_SIGN` in a shell profile, `.env` or Dockerfile; set it per command or per CI step.
+- `deploy/nas/build-artifacts.sh` also sets `HDX_PREVIEW_DEBUG_SIGN=1`, which forces debug signing even
+  if `android/key.properties` exists, so the upload key never lands in a LAN preview APK. The file stays
+  `downloads/hdx-mobile.apk` (URL unchanged); the app version carries `-debugsigned`.
+
+## Future signed CI
+
+If CI ever signs releases: keep the base64 keystore and passwords in masked CI secrets, decode the
+keystore to a temp file (mode 600) and write `key.properties` in the job, never use `set -x` or echo
+secrets, delete both files at the end of the job, and never upload `key.properties`, the keystore or
+`android/` build outputs that embed them as artifacts. Restrict the job to protected branches/tags.

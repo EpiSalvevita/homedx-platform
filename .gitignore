@@ -70,3 +70,9 @@ vendor/cube-windows/
 *.keystore
 key.properties
 frontend/mobile/hdx_mobile/ios/Flutter/Signing.xcconfig
+*.p12
+*.mobileprovision
+*.cer
+*.p8
+AuthKey_*.p8
+*.pem
