@@ -1,4 +1,5 @@
 import { isIP } from 'net';
+import * as ipaddr from 'ipaddr.js';
 
 /**
  * Centralized environment validation.
@@ -199,6 +200,15 @@ function trustProxyError(detail: string): Error {
   );
 }
 
+/** True when an IPv6 address lies in ::ffff:0:0/96 (IPv4-mapped) or ::/96 (IPv4-compatible). */
+function isIPv4MappedOrCompatible(addr: ipaddr.IPv6): boolean {
+  const p = addr.parts;
+  return p.slice(0, 5).every((x) => x === 0) && (p[5] === 0xffff || p[5] === 0);
+}
+
+const IPV4_MAPPED_START = ipaddr.IPv6.parse('::ffff:0:0');
+const IPV4_COMPATIBLE_START = ipaddr.IPv6.parse('::');
+
 function validateTrustProxyEntry(entry: string): void {
   const lower = entry.toLowerCase();
   if (TRUST_ALL_SPELLINGS.has(lower)) {
@@ -209,23 +219,44 @@ function validateTrustProxyEntry(entry: string): void {
     throw trustProxyError(`"${entry}" covers whole private ranges (LAN clients could spoof X-Forwarded-For)`);
   }
   const [address, prefixRaw, ...rest] = entry.split('/');
+  // net.isIP first: only canonical spellings (no hex/octal IPv4 forms that
+  // ipaddr.js would also accept), then ipaddr.js for range semantics.
   const family = isIP(address);
   if (!family || rest.length > 0) {
     throw trustProxyError(`"${entry}" is not an IP address or CIDR`);
   }
-  if (prefixRaw === undefined) return;
-  if (!/^\d+$/.test(prefixRaw)) {
+  if (prefixRaw !== undefined && !/^\d+$/.test(prefixRaw)) {
     throw trustProxyError(`"${entry}" has an invalid prefix`);
   }
-  const prefix = Number.parseInt(prefixRaw, 10);
-  if (family === 4) {
-    if (prefix < 8 || prefix > 32) throw trustProxyError(`"${entry}" is wider than /8`);
+  let parsed: ipaddr.IPv4 | ipaddr.IPv6;
+  try {
+    parsed = ipaddr.parse(address);
+  } catch {
+    // e.g. "::172.18.0.3": valid for net.isIP but not for proxy-addr/ipaddr.js.
+    throw trustProxyError(`"${entry}" is not an address Express can use`);
+  }
+  const maxPrefix = family === 4 ? 32 : 128;
+  const prefix = prefixRaw === undefined ? maxPrefix : Number.parseInt(prefixRaw, 10);
+  if (prefix > maxPrefix) {
+    throw trustProxyError(`"${entry}" has an invalid prefix`);
+  }
+  if (parsed.kind() === 'ipv4') {
+    // RFC 1918 ranges (10/8, 172.16/12, 192.168/16) are accepted: see the
+    // TRUST_PROXY notes in docs/ENV_SETUP.md for the LAN spoofing risk.
+    if (prefix < 8) throw trustProxyError(`"${entry}" is wider than /8`);
     return;
   }
-  if (prefix > 128) throw trustProxyError(`"${entry}" has an invalid prefix`);
-  if (/^::ffff:/i.test(address) && prefix < 104) {
-    // IPv4-mapped range: ::ffff:0:0/96 would trust every IPv4 client.
-    throw trustProxyError(`"${entry}" is an IPv4-mapped range wider than /8`);
+  const v6 = parsed as ipaddr.IPv6;
+  // Any spelling of the IPv4-mapped/compatible space (::ffff:0:0/96,
+  // 0:0:0:0:0:ffff::/96, 0::ffff:0:0/96, ...) and any wider range that
+  // contains it would let IPv4 clients match. Write IPv4 proxies as IPv4.
+  const containsMappedSpace =
+    prefix <= 96 &&
+    (IPV4_MAPPED_START.match(v6, prefix) || IPV4_COMPATIBLE_START.match(v6, prefix));
+  if (v6.isIPv4MappedAddress() || isIPv4MappedOrCompatible(v6) || containsMappedSpace) {
+    if (!(prefix === 128 && v6.toNormalizedString() === '0:0:0:0:0:0:0:1')) {
+      throw trustProxyError(`"${entry}" is or contains IPv4-mapped/compatible addresses; use the IPv4 form`);
+    }
   }
   if (prefix < 32) throw trustProxyError(`"${entry}" is wider than /32`);
 }

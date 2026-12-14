@@ -345,8 +345,12 @@ describe('Auth hardening (e2e)', () => {
       expect(getTrustProxySetting()).toBe('10.0.0.0/8');
       process.env.TRUST_PROXY = 'fd00:1234::/32';
       expect(getTrustProxySetting()).toBe('fd00:1234::/32');
-      process.env.TRUST_PROXY = '::ffff:172.18.0.3';
-      expect(getTrustProxySetting()).toBe('::ffff:172.18.0.3');
+      process.env.TRUST_PROXY = '192.168.0.0/16';
+      expect(getTrustProxySetting()).toBe('192.168.0.0/16');
+      process.env.TRUST_PROXY = '::1';
+      expect(getTrustProxySetting()).toBe('::1');
+      process.env.TRUST_PROXY = '2001:db8::/32';
+      expect(getTrustProxySetting()).toBe('2001:db8::/32');
     });
 
     it.each([
@@ -365,6 +369,19 @@ describe('Auth hardening (e2e)', () => {
       'fc00::/7',
       '::ffff:0:0/96',
       '::ffff:0:0/100',
+      '0:0:0:0:0:ffff:0:0/96',
+      '0::ffff:0:0/96',
+      '::0:ffff:0:0/96',
+      '0000::ffff:0:0/96',
+      '0:0:0:0:0:ffff::/96',
+      '::ffff:172.18.0.3',
+      '::ffff:ac12:3',
+      '::ffff:172.18.0.0/120',
+      '::172.18.0.3',
+      '::/96',
+      '::/80',
+      '0:0:0:0:0:0:0:0/64',
+      '0x0a.0.0.1',
       'uniquelocal',
       'linklocal',
       'not-an-ip',
@@ -627,8 +644,11 @@ describe('Auth hardening (e2e)', () => {
       );
     });
 
-    it('in production SMTP errors are logged by code only, without the error text', async () => {
-      process.env.NODE_ENV = 'production';
+    it.each(['production', 'staging', undefined])(
+      'with NODE_ENV=%s SMTP errors are logged by code only, without the error text',
+      async (nodeEnv) => {
+      if (nodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = nodeEnv;
       const errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       const service = new EmailService();
       const failure = Object.assign(new Error('550 mailbox synthetic@example.test unavailable'), {
@@ -647,6 +667,104 @@ describe('Auth hardening (e2e)', () => {
       expect(logged).toContain('EENVELOPE');
       expect(logged).not.toContain('synthetic@example.test');
       expect(logged).not.toContain('550');
+      },
+    );
+
+    it('has the lower(email) index backing the case-insensitive lookup', async () => {
+      const rows = await prisma.$queryRaw<Array<{ indexdef: string }>>`
+        SELECT indexdef FROM pg_indexes WHERE tablename = 'User' AND indexname = 'User_email_lower_idx'`;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].indexdef).toMatch(/lower\(email\)/i);
+      expect(rows[0].indexdef).not.toMatch(/UNIQUE/);
+    });
+  });
+
+  describe('single-use tokens under concurrency', () => {
+    let app: INestApplication;
+    let prisma: PrismaService;
+    const sha = (raw: string) => createHash('sha256').update(raw).digest('hex');
+
+    beforeAll(async () => {
+      ({ app, prisma } = await createApp());
+      await cleanup(prisma);
+    });
+    afterAll(async () => {
+      await cleanup(prisma);
+      await app.close();
+    });
+
+    it('a reset token works exactly once, even for parallel requests', async () => {
+      const raw = 'synthetic-parallel-reset-token';
+      const email = `parallel-reset${DOMAIN}`;
+      await prisma.user.create({
+        data: {
+          email,
+          password: await bcrypt.hash('Old-Synthetic1!', 10),
+          firstName: 'Synth',
+          lastName: 'Etic',
+          passwordResetTokenHash: sha(raw),
+          passwordResetExpiresAt: new Date(Date.now() + 3600_000),
+        },
+      });
+      const responses = await Promise.all(
+        Array.from({ length: 4 }, () =>
+          request(app.getHttpServer())
+            .post(`${API}/reset-password`)
+            .send({ token: raw, password: PASSWORD })
+            .expect(201),
+        ),
+      );
+      expect(responses.filter((r) => r.body.success === true)).toHaveLength(1);
+      const user = await prisma.user.findUniqueOrThrow({ where: { email } });
+      expect(user.tokenVersion).toBe(1);
+      expect(user.passwordResetTokenHash).toBeNull();
+    });
+
+    it('an expired reset token is refused and changes nothing', async () => {
+      const raw = 'synthetic-expired-reset-token';
+      const email = `expired-reset${DOMAIN}`;
+      await prisma.user.create({
+        data: {
+          email,
+          password: await bcrypt.hash('Old-Synthetic1!', 10),
+          firstName: 'Synth',
+          lastName: 'Etic',
+          passwordResetTokenHash: sha(raw),
+          passwordResetExpiresAt: new Date(Date.now() - 1000),
+        },
+      });
+      const res = await request(app.getHttpServer())
+        .post(`${API}/reset-password`)
+        .send({ token: raw, password: PASSWORD })
+        .expect(201);
+      expect(res.body.success).toBe(false);
+      const user = await prisma.user.findUniqueOrThrow({ where: { email } });
+      expect(user.tokenVersion).toBe(0);
+      expect(await bcrypt.compare('Old-Synthetic1!', user.password)).toBe(true);
+    });
+
+    it('a verification token works exactly once, even for parallel requests', async () => {
+      const raw = 'synthetic-parallel-verify-token';
+      const email = `parallel-verify${DOMAIN}`;
+      await prisma.user.create({
+        data: {
+          email,
+          password: await bcrypt.hash(PASSWORD, 10),
+          firstName: 'Synth',
+          lastName: 'Etic',
+          emailVerificationTokenHash: sha(raw),
+          emailVerificationExpiresAt: new Date(Date.now() + 3600_000),
+        },
+      });
+      const responses = await Promise.all(
+        Array.from({ length: 4 }, () =>
+          request(app.getHttpServer()).post(`${API}/verify-email`).send({ token: raw }).expect(201),
+        ),
+      );
+      expect(responses.filter((r) => r.body.success === true)).toHaveLength(1);
+      const user = await prisma.user.findUniqueOrThrow({ where: { email } });
+      expect(user.emailVerified).toBe(true);
+      expect(user.emailVerificationTokenHash).toBeNull();
     });
   });
 });

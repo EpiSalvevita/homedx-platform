@@ -271,7 +271,9 @@ class _SignupScreenState extends State<SignupScreen> {
           key: key,
           value: value,
           activeColor: AppTheme.primaryBlue,
-          onChanged: (v) => onChanged(v ?? false),
+          // Disabled until the server's required versions are loaded, so
+          // consent can only be given for a known version.
+          onChanged: _legalVersions == null ? null : (v) => onChanged(v ?? false),
         ),
         const SizedBox(width: 4),
         Expanded(
@@ -281,7 +283,7 @@ class _SignupScreenState extends State<SignupScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 GestureDetector(
-                  onTap: () => onChanged(!value),
+                  onTap: _legalVersions == null ? null : () => onChanged(!value),
                   child: Text(
                     text,
                     style: FigmaUi.rubik(fontSize: 15, color: AppTheme.textColor),

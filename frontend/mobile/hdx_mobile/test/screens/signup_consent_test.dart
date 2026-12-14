@@ -186,20 +186,23 @@ void main() {
     );
   });
 
-  testWidgets('does not register when the server versions cannot be loaded', (tester) async {
+  testWidgets('consent stays disabled and nothing registers while versions are unavailable', (tester) async {
     _useTallSurface(tester);
     final api = _SignupMockApi()..legalVersions = {};
     await tester.pumpWidget(_harness(api));
     await tester.pumpAndSettle();
 
-    await fillPatientForm(tester);
-    await tester.tap(find.byKey(const ValueKey('signup-submit')));
-    await tester.pumpAndSettle();
+    final terms = tester.widget<Checkbox>(find.byKey(const ValueKey('signup-accept-terms')));
+    final privacy = tester.widget<Checkbox>(find.byKey(const ValueKey('signup-accept-privacy')));
+    expect(terms.onChanged, isNull);
+    expect(privacy.onChanged, isNull);
 
+    await tester.tap(find.byKey(const ValueKey('signup-accept-terms')));
+    await tester.tap(find.text('Ich akzeptiere die Nutzungsbedingungen.'));
+    await tester.pump();
+    expect(_checked(tester, 'signup-accept-terms'), isFalse);
+    expect(_submitEnabled(tester), isFalse);
     expect(api.registerBodies, isEmpty);
-    expect(
-      find.textContaining('Die aktuellen Rechtstexte konnten nicht geladen werden'),
-      findsOneWidget,
-    );
   });
+
 }
