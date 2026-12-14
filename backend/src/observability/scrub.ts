@@ -59,29 +59,27 @@ export function scrubUrlPath(path: string): string {
     .join('/');
 }
 
-/** URL without query/fragment/userinfo and with unknown path segments replaced by ':x'. */
+const HOST_CHARS = /^[A-Za-z0-9.:[\]-]{1,100}$/;
+const VALUE_CHARS = /^[A-Za-z0-9._@+:/ -]{1,100}$/;
+const SYMBOL_CHARS = /^[A-Za-z0-9_$.<>:@ -]{1,120}$/;
+const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
+
+/**
+ * URL without query/fragment/userinfo. The host is kept only when a "scheme://" is present; anything else
+ * (relative paths, tokens, "tel:...") is treated as a path whose segments must be known route words.
+ */
 export function scrubUrl(url: unknown): string | undefined {
   if (typeof url !== 'string') return undefined;
   const noQuery = url.split(/[?#]/)[0];
-  const m = /^([a-z][a-z0-9+.-]*:\/\/)?([^/]*)(\/.*)?$/i.exec(noQuery);
-  if (!m) return REDACTED;
-  const scheme = m[1] ?? '';
+  const m = /^([a-z][a-z0-9+.-]*:\/\/)([^/]*)(\/.*)?$/i.exec(noQuery);
+  if (!m) return scrubUrlPath(noQuery);
   const host = (m[2] ?? '').replace(/^.*@/, '');
-  return scheme + host + scrubUrlPath(m[3] ?? '');
+  return m[1] + (HOST_CHARS.test(host) ? host : REDACTED) + scrubUrlPath(m[3] ?? '');
 }
 
-/** Strips emails, digit runs, UUID/cuid/token-like strings and quoted values; truncates. */
-export function scrubText(text: unknown, max = 200): string | undefined {
-  if (typeof text !== 'string') return undefined;
-  return text
-    .replace(/[^\s@'"]+@[^\s@'"]+\.[^\s@'"]+/g, '[email]')
-    .replace(/Bearer\s+\S+/gi, 'Bearer [token]')
-    .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[jwt]')
-    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, ':id')
-    .replace(/'[^']*'|"[^"]*"|`[^`]*`/g, '[str]')
-    .replace(/\b[A-Za-z0-9_-]{24,}\b/g, '[token]')
-    .replace(/\d{4,}/g, '[num]')
-    .slice(0, max);
+/** The string if it matches the pattern (plain characters, bounded length), else undefined. */
+function safeStr(v: unknown, re: RegExp = VALUE_CHARS): string | undefined {
+  return typeof v === 'string' && re.test(v) ? v : undefined;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -93,7 +91,9 @@ function pick(src: unknown, keys: string[]): Obj | undefined {
   const out: Obj = {};
   for (const k of keys) {
     const v = src[k];
-    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') out[k] = typeof v === 'string' ? v.slice(0, 100) : v;
+    if (typeof v === 'string') {
+      if (VALUE_CHARS.test(v)) out[k] = v;
+    } else if (typeof v === 'number' || typeof v === 'boolean') out[k] = v;
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -102,6 +102,13 @@ function scrubFrame(f: unknown): Obj | undefined {
   if (!isObj(f)) return undefined;
   const out = pick(f, ['filename', 'function', 'module', 'lineno', 'colno', 'in_app', 'package', 'platform']) ?? {};
   if (typeof out.filename === 'string') out.filename = scrubPath(out.filename);
+  for (const k of ['function', 'module']) {
+    if (typeof f[k] === 'string') {
+      const ok = safeStr(f[k], SYMBOL_CHARS);
+      if (ok) out[k] = ok;
+      else delete out[k];
+    }
+  }
   return out; // vars, context_line, pre/post_context, abs_path dropped
 }
 
@@ -117,7 +124,8 @@ function scrubException(ex: unknown): Obj | undefined {
         typeof v.type === 'string' && typeof v.value === 'string' && STATIC_MESSAGES[v.type]?.includes(v.value)
           ? v.value
           : REDACTED;
-      if (typeof v.module === 'string') out.module = v.module.slice(0, 100);
+      const mod = safeStr(v.module, SYMBOL_CHARS);
+      if (mod) out.module = mod;
       const mech = pick(v.mechanism, ['type', 'handled', 'synthetic']);
       if (mech) out.mechanism = mech; // mechanism.data dropped
       const frames = v.stacktrace?.frames;
@@ -145,7 +153,10 @@ function scrubTags(tags: unknown): Obj | undefined {
   if (!isObj(tags)) return undefined;
   const out: Obj = {};
   for (const [k, v] of Object.entries(tags)) {
-    if (ALLOWED_TAGS.has(k) && (typeof v === 'string' || typeof v === 'boolean')) out[k] = typeof v === 'string' ? v.slice(0, 100) : v;
+    if (ALLOWED_TAGS.has(k)) {
+      if (typeof v === 'boolean') out[k] = v;
+      else if (safeStr(v)) out[k] = v;
+    }
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -154,9 +165,9 @@ function scrubTags(tags: unknown): Obj | undefined {
 export function scrubTransactionName(name: unknown): string | undefined {
   if (typeof name !== 'string') return undefined;
   return name
-    .split(/(\s+)/)
-    .map((tok) => (tok.includes('/') ? scrubUrl(tok) ?? REDACTED : tok))
-    .join('')
+    .split(/\s+/)
+    .map((tok) => (HTTP_METHODS.has(tok) ? tok : scrubUrl(tok) ?? REDACTED))
+    .join(' ')
     .slice(0, 200);
 }
 
@@ -166,7 +177,7 @@ export function scrubBreadcrumb<T extends Obj>(crumb: T | null): T | null {
   const out: Obj = {};
   for (const k of ['category', 'level', 'timestamp', 'type']) {
     const v = crumb[k];
-    if (typeof v === 'string' || typeof v === 'number') out[k] = v;
+    if (typeof v === 'number' || safeStr(v)) out[k] = v;
   }
   const d = isObj(crumb.data) ? crumb.data : {};
   const data: Obj = {};
@@ -186,7 +197,7 @@ export function scrubEvent<T extends Obj>(event: T): T {
   const out: Obj = {};
   for (const k of ['event_id', 'timestamp', 'platform', 'level', 'environment', 'release', 'dist', 'type']) {
     const v = event[k];
-    if (typeof v === 'string' || typeof v === 'number') out[k] = v;
+    if (typeof v === 'number' || safeStr(v)) out[k] = v;
   }
   if (isObj(event.sdk)) out.sdk = pick(event.sdk, ['name', 'version']);
   if (isObj(event.debug_meta) && Array.isArray(event.debug_meta.images)) {

@@ -19,10 +19,11 @@ export function initSentry(): void {
     sendDefaultPii: false,
     tracesSampleRate: 0,
     maxBreadcrumbs: 30,
-    // No console breadcrumbs (free text), no local variables.
-    // Also: no request-session tracking (session envelopes bypass beforeSend and carry an install id).
+    // No console breadcrumbs (free text), no local variables/source lines/module list, no process sessions
+    // (session envelopes bypass beforeSend and carry an install id), no request-session tracking.
+    tracePropagationTargets: [], // never add sentry-trace/baggage headers to outgoing requests (Stripe, PayPal, ...)
     integrations: (defaults) => [
-      ...defaults.filter((i) => i.name !== 'Console' && i.name !== 'Http'),
+      ...defaults.filter((i) => !['Console', 'Http', 'ProcessSession', 'LocalVariablesAsync', 'ContextLines', 'Modules'].includes(i.name)),
       Sentry.httpIntegration({ trackIncomingRequestsAsSessions: false }),
     ],
     beforeSend: (event) => {
@@ -46,7 +47,12 @@ export function initSentry(): void {
 
 /** Report an unexpected (non-HTTP) exception. No-op when error tracking is off. */
 export function captureUnexpected(exception: unknown): void {
-  if (enabled) Sentry.captureException(exception);
+  if (!enabled) return;
+  try {
+    Sentry.captureException(exception);
+  } catch {
+    // error tracking must never affect the response
+  }
 }
 
 /** Flush pending events (graceful shutdown). */

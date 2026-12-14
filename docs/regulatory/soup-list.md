@@ -66,7 +66,7 @@
 | `com.google.android.material:material` (Android, Gradle) | 1.6.0 | Android UI theme (Theme.MaterialComponents), pulled in for Stripe PaymentSheet; not result logic |
 | `androidx.appcompat:appcompat` (Android, Gradle, transitive via stripe_android) | 1.4.1 | Android UI base theme, pulled in for Stripe PaymentSheet; not result logic |
 | `webview_flutter` | ^4.9.0 | PayPal checkout |
-| `sentry_flutter` (+ `sentry`, native Sentry SDKs on Android/iOS) | ^8.14.2 | Error tracking client. Initialised only when `SENTRY_DSN` is in `.env`; PHI scrubbed in `beforeSend`/`beforeBreadcrumb` (`lib/config/sentry_scrubber.dart`), screenshots/view hierarchy/user-interaction breadcrumbs off, tracing 0. Not on the result path (2026-12-14) |
+| `sentry_flutter` (+ `sentry`, native Sentry SDKs on Android/iOS) | 8.14.2 (exact pin) | Error tracking client. Initialised only when `SENTRY_DSN` is in `.env`; PHI scrubbed in `beforeSend`/`beforeBreadcrumb` (`lib/config/sentry_scrubber.dart`), screenshots/view hierarchy/user-interaction breadcrumbs off, tracing 0. Not on the result path (2026-12-14) |
 | `firebase_core`, `firebase_messaging` | ^3.8.1 / ^15.1.6 | Push notifications |
 | `google_fonts`, `cupertino_icons`, `intl`, `url_launcher` | — | UI/formatting, not regulated-surface |
 | Dev: `flutter_lints`, `flutter_launcher_icons` | — | Build tooling only |

@@ -11,6 +11,9 @@ umask 077
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "$HERE/.." && pwd)"
+# shellcheck source=lib.sh
+source "$HERE/lib.sh"
+load_env BACKUP_DIR
 BACKUP_DIR="${BACKUP_DIR:-$PROD_DIR/backups}"
 PG_IMAGE="${PG_IMAGE:-postgres:15.20}"
 MIN_USERS="${MIN_USERS:-0}"
@@ -25,6 +28,9 @@ MODE="$(stat -c '%a' "$IDENTITY")"
 [[ "${MODE: -2}" == "00" ]] || die "identity file is accessible by group/others (mode $MODE); chmod 600 it"
 [[ -n "$BACKUP" && -r "$BACKUP" ]] || die "no backup file found"
 command -v age >/dev/null || die "age is not installed"
+if [[ -r "$BACKUP.sha256" ]]; then
+  [[ "$(sha256sum "$BACKUP" | cut -d' ' -f1)" == "$(cut -d' ' -f1 < "$BACKUP.sha256")" ]] || die "SHA-256 mismatch against sidecar"
+fi
 
 NAME="hdx_restore_test_$$"
 # -v removes the anonymous volumes too; the data directory is a tmpfs, so no plaintext DB is ever written to disk.

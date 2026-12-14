@@ -1,4 +1,6 @@
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hdx_mobile/config/sentry_init.dart';
 import 'package:hdx_mobile/config/sentry_scrubber.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
@@ -7,11 +9,26 @@ const uuid = '123e4567-e89b-12d3-a456-426614174000';
 const cuid = 'cjld2cjxh0000qzrmn831i7rn';
 
 void main() {
+  test('invalid DSN falls back to running the app exactly once', () async {
+    dotenv.loadFromString(envString: 'SENTRY_DSN=not a dsn');
+    var runs = 0;
+    await runWithErrorTracking(() => runs++);
+    expect(runs, 1);
+    dotenv.loadFromString(envString: 'SENTRY_DSN=');
+    await runWithErrorTracking(() => runs++);
+    expect(runs, 2);
+  });
+
   test('paths and urls', () {
     expect(scrubPath('/a/$uuid/b/$cuid/c/12345/d/123'), '/a/:id/b/:id/c/:id/d/123');
     expect(scrubUrl('https://u:p@x.test/gg-homedx-json/gg-api/v1/get-certificate/Max-Mustermann?token=abc#f'),
         'https://x.test/gg-homedx-json/gg-api/v1/get-certificate/:x');
     expect(scrubUrl(42), isNull);
+    expect(scrubUrl('certificate-DE-2026-000123'), ':x');
+    expect(scrubUrl('tel:+4915112345678'), ':x');
+    expect(scrubUrl('POSITIVE/detail'), ':x/detail');
+    expect(scrubUrl('/results/detail'), '/results/detail');
+    expect(scrubUrl('jane.doe.example/login'), ':x/login');
     expect(scrubTransactionName('GET /api/tests/$uuid/x'), 'GET /api/tests/:x/:x');
   });
 

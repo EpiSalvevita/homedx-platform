@@ -19,6 +19,19 @@ Future<void> runWithErrorTracking(FutureOr<void> Function() appRunner) async {
     await appRunner();
     return;
   }
+  var started = false;
+  try {
+    await _initAndRun(dsn, () {
+      started = true;
+      return appRunner();
+    });
+  } catch (_) {
+    // Invalid DSN or SDK failure must never stop the app: run it without error tracking (never twice).
+    if (!started) await appRunner();
+  }
+}
+
+Future<void> _initAndRun(String dsn, FutureOr<void> Function() appRunner) async {
   await SentryFlutter.init((options) {
     options.dsn = dsn;
     options.environment = dotenv.env['SENTRY_ENVIRONMENT']?.trim().isNotEmpty == true

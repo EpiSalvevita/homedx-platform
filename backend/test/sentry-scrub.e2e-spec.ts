@@ -18,6 +18,11 @@ describe('Sentry/GlitchTip PHI scrubber (allowlist)', () => {
       'https://x.test/gg-homedx-json/gg-api/v1/get-certificate/:x',
     );
     expect(scrubUrl('/reset-password/abc123')).toBe('/reset-password/:x');
+    expect(scrubUrl('certificate-DE-2026-000123')).toBe(':x');
+    expect(scrubUrl('tel:+4915112345678')).toBe(':x');
+    expect(scrubUrl('POSITIVE/detail')).toBe(':x/detail');
+    expect(scrubUrl('https://jane doe.example/login')).toBe('https://[Filtered]/login');
+    expect(scrubUrl('jane.doe.example/login')).toBe(':x/login');
   });
 
   it('exception values are redacted by default; only known static messages pass; types must look like class names', () => {
@@ -108,6 +113,19 @@ describe('Sentry/GlitchTip PHI scrubber (allowlist)', () => {
     for (const needle of ['POSITIVE', 'jane@x.de', 'a@b.c', 'Bearer', '1.2.3.4', 'token=abc', 'jwt', '123456', UUID, CUID, 'secret()', 'Jane']) {
       expect(json).not.toContain(needle);
     }
+  });
+
+  it('validates allowlisted string values (tags, release, environment, frame function/module)', () => {
+    const out: any = scrubEvent({
+      release: 'jane@x.de result POSITIVE!',
+      environment: 'production',
+      tags: { environment: 'prod', release: '1980-01-02 Jane\nDoe' },
+      exception: { values: [{ type: 'Error', stacktrace: { frames: [{ filename: 'a.js', function: 'Jane Doe: POSITIVE!', module: 'ok.mod' }] } }] },
+    });
+    expect(out.release).toBeUndefined();
+    expect(out.environment).toBe('production');
+    expect(out.tags).toEqual({ environment: 'prod' });
+    expect(out.exception.values[0].stacktrace.frames[0]).toEqual({ filename: 'a.js', module: 'ok.mod' });
   });
 
   it('drops console breadcrumbs (incl. provider error objects) and non-allowlisted categories', () => {

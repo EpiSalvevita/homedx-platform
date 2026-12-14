@@ -29,6 +29,7 @@ const Map<String, List<String>> _staticMessages = {};
 const Set<String> _allowedTags = {
   'environment', 'release', 'level', 'handled', 'runtime', 'runtime.name', 'os.name', 'mechanism',
 };
+const Set<String> _httpMethods = {'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'};
 const Set<String> _allowedCrumbCategories = {'navigation', 'http'};
 
 bool _isIdSegment(String s) =>
@@ -52,22 +53,30 @@ String scrubPath(String path) => path
 String scrubUrlPath(String path) =>
     path.split('/').map((s) => s.isEmpty || _routeWords.contains(s) ? s : ':x').join('/');
 
-/// URL without query/fragment/userinfo and with unknown path segments replaced by ':x'.
+/// URL without query/fragment/userinfo. The host is kept only when a "scheme://" is present; anything else
+/// (relative paths, tokens, "tel:...") is treated as a path whose segments must be known route words.
 String? scrubUrl(Object? url) {
   if (url is! String) return null;
   final noQuery = url.split(RegExp(r'[?#]')).first;
-  final m = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*://)?([^/]*)(/.*)?$').firstMatch(noQuery);
-  if (m == null) return redacted;
+  final m = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*://)([^/]*)(/.*)?$').firstMatch(noQuery);
+  if (m == null) return scrubUrlPath(noQuery);
   final host = (m.group(2) ?? '').replaceFirst(RegExp(r'^.*@'), '');
-  return '${m.group(1) ?? ''}$host${scrubUrlPath(m.group(3) ?? '')}';
+  return '${m.group(1)}${_safeStr(host, _hostChars) ?? redacted}${scrubUrlPath(m.group(3) ?? '')}';
 }
+
+final RegExp _hostChars = RegExp(r'^[A-Za-z0-9.:\[\]-]{1,100}$');
+final RegExp _valueChars = RegExp(r'^[A-Za-z0-9._@+:/ -]{1,100}$');
+final RegExp _symbolChars = RegExp(r'^[A-Za-z0-9_$.<>:@ -]{1,120}$');
+
+/// Returns [v] only if it is a string matching [re] (default: plain value characters, max 100), else null.
+String? _safeStr(Object? v, [RegExp? re]) => v is String && (re ?? _valueChars).hasMatch(v) ? v : null;
 
 /// Transaction/route names: path-like tokens are scrubbed like URLs.
 String? scrubTransactionName(Object? name) {
   if (name is! String) return null;
   final out = name
       .split(RegExp(r'(\s+)'))
-      .map((tok) => tok.contains('/') ? (scrubUrl(tok) ?? redacted) : tok)
+      .map((tok) => _httpMethods.contains(tok) ? tok : (scrubUrl(tok) ?? redacted))
       .join(' ');
   return out.length > 200 ? out.substring(0, 200) : out;
 }
@@ -78,7 +87,7 @@ Map<String, dynamic>? _pick(Object? src, List<String> keys) {
   for (final k in keys) {
     final v = src[k];
     if (v is String) {
-      out[k] = v.length > 100 ? v.substring(0, 100) : v;
+      if (_valueChars.hasMatch(v)) out[k] = v;
     } else if (v is num || v is bool) {
       out[k] = v;
     }
@@ -90,6 +99,16 @@ Map<String, dynamic>? _scrubFrame(Object? f) {
   final out = _pick(f, ['filename', 'function', 'module', 'lineno', 'colno', 'in_app', 'package', 'platform']);
   if (out == null) return null;
   if (out['filename'] is String) out['filename'] = scrubPath(out['filename'] as String);
+  for (final k in const ['function', 'module']) {
+    final raw = (f as Map)[k];
+    if (raw is String) {
+      if (_symbolChars.hasMatch(raw)) {
+        out[k] = raw;
+      } else {
+        out.remove(k);
+      }
+    }
+  }
   return out; // vars, context lines, abs_path dropped
 }
 
@@ -183,7 +202,8 @@ Map<String, dynamic> scrubEventJson(Map<String, dynamic> event) {
   final out = <String, dynamic>{};
   for (final k in const ['event_id', 'timestamp', 'platform', 'level', 'environment', 'release', 'dist', 'type']) {
     final v = event[k];
-    if (v is String || v is num) out[k] = v;
+    if (v is num) out[k] = v;
+    if (v is String && _valueChars.hasMatch(v)) out[k] = v;
   }
   final sdk = _pick(event['sdk'], ['name', 'version']);
   if (sdk != null) out['sdk'] = sdk;

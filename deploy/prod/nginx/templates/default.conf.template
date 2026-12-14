@@ -145,17 +145,18 @@ server {
     # Flutter web. index and the service worker must never be stale.
     # CSP starts as Report-Only because enforcing could not be verified against a real browser session here
     # (Flutter web loads CanvasKit/fonts from gstatic by default); no script 'unsafe-inline'. Violations go to the
-    # GlitchTip security endpoint (CSP_REPORT_URI). Promote to enforcing after a clean report period (docs/PROD_DEPLOY.md).
+    # nowhere: reports would carry unscrubbed URLs (tokens, ids), so there is no report-uri. Enforcement needs the
+# checklist in docs/PROD_DEPLOY.md (section 4).
     location ~ ^/(index\.html|flutter_service_worker\.js|flutter_bootstrap\.js|version\.json)$ {
         expires -1;
         include /etc/nginx/snippets/security-headers.conf;
-        add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com https://www.gstatic.com; img-src 'self' data: blob: https://www.gstatic.com; connect-src 'self' https://www.gstatic.com https://fonts.gstatic.com https://fonts.googleapis.com; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; report-uri ${CSP_REPORT_URI}" always;
+        add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com https://www.gstatic.com; img-src 'self' data: blob: https://www.gstatic.com; connect-src 'self' https://www.gstatic.com https://fonts.gstatic.com https://fonts.googleapis.com; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
         try_files $uri =404;
     }
     location / {
         expires 1h;
         include /etc/nginx/snippets/security-headers.conf;
-        add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com https://www.gstatic.com; img-src 'self' data: blob: https://www.gstatic.com; connect-src 'self' https://www.gstatic.com https://fonts.gstatic.com https://fonts.googleapis.com; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; report-uri ${CSP_REPORT_URI}" always;
+        add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com https://www.gstatic.com; img-src 'self' data: blob: https://www.gstatic.com; connect-src 'self' https://www.gstatic.com https://fonts.gstatic.com https://fonts.googleapis.com; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
         try_files $uri $uri/ /index.html;
     }
 
@@ -181,8 +182,10 @@ server {
     limit_conn perip 40;
 
     # Apps send here from the public internet; authenticated by the DSN key. Reject path tricks on the raw URI.
-    location ~ ^/api/\d+/(envelope|store|security)/$ {
-        if ($request_uri ~* "(\.\.|%2e|%2f|%5c|//)") { return 400; }
+    location ~ ^/api/\d+/(envelope|store)/$ {
+        # Reject path tricks (checked on the path part of the raw URI only, not the query string).
+        if ($request_uri ~* "^[^?]*(\.\.|%2e|%2f|%5c|//)") { return 400; }
+        client_max_body_size 1m;
         limit_req zone=ingest burst=60 nodelay;
         include /etc/nginx/snippets/security-headers.conf;
         include /etc/nginx/snippets/proxy-common.conf;
