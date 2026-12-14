@@ -81,17 +81,26 @@ void main() {
     expect(find.textContaining('mpfohlen'), findsNothing);
   });
 
-  testWidgets('unknown test type falls back to Allgemeinmedizin, shown as such',
+  testWidgets('unknown test type: Allgemeinmedizin fallback uses the generic sentence',
       (tester) async {
-    // Fallback presentation is an open PRRC question (CHANGELOG); this pins
-    // the current behaviour so a change is deliberate.
+    // The fallback is not a specialty assigned to the test, so the banner
+    // must not say "Diese Fachrichtung ist dem Test … zugeordnet". How the
+    // fallback is presented is an open PRRC question (CHANGELOG).
     await _pumpScreen(tester, testTypeId: 'unknown-type', testTypeName: 'Testkit X');
 
     expect(find.text('Fachärzte für Allgemeinmedizin'), findsOneWidget);
+    expect(find.text('Angezeigt werden Fachärzte für Allgemeinmedizin.'), findsOneWidget);
+    expect(find.textContaining('zugeordnet'), findsNothing);
+    expect(find.textContaining('Testkit X'), findsNothing);
+  });
+
+  testWidgets('test name is trimmed before it is shown', (tester) async {
+    await _pumpScreen(tester, testTypeId: 'rheumacheck', testTypeName: '  RheumaCheck  ');
+
     expect(
       find.text(
-        'Angezeigt werden Fachärzte für Allgemeinmedizin. '
-        'Diese Fachrichtung ist dem Test Testkit X zugeordnet.',
+        'Angezeigt werden Fachärzte für Rheumatologie. '
+        'Diese Fachrichtung ist dem Test RheumaCheck zugeordnet.',
       ),
       findsOneWidget,
     );

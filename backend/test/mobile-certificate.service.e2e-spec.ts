@@ -200,12 +200,14 @@ describe('MobileCertificateService PDF content', () => {
     return doc.text.mock.calls.map((call: unknown[]) => String(call[0]));
   }
 
-  function expectNoValidityLine(lines: string[]) {
+  function expectNoValidityLine(lines: string[], validUntil: Date) {
+    const untilDate = validUntil.toISOString().slice(0, 10);
     expect(lines.some((l) => l.startsWith('Issued: '))).toBe(true);
     expect(lines.some((l) => l.startsWith('Result: '))).toBe(true);
     for (const line of lines) {
       expect(line.startsWith('Valid until')).toBe(false);
       expect(line.startsWith('Gültig bis')).toBe(false);
+      expect(line).not.toContain(untilDate);
     }
   }
 
@@ -216,7 +218,8 @@ describe('MobileCertificateService PDF content', () => {
 
     await service.issueForRapidTest('rt-1');
 
-    expectNoValidityLine(lastPdfTextLines());
+    const created = prisma.certificate.create.mock.calls[0][0] as { data: { validUntil: Date } };
+    expectNoValidityLine(lastPdfTextLines(), created.data.validUntil);
   });
 
   it('regeneration path (getPdfBufferForUser, no cached file): no validity line', async () => {
@@ -236,6 +239,6 @@ describe('MobileCertificateService PDF content', () => {
     const buffer = await service.getPdfBufferForUser('user-1', 'cert-9');
 
     expect(Buffer.isBuffer(buffer)).toBe(true);
-    expectNoValidityLine(lastPdfTextLines());
+    expectNoValidityLine(lastPdfTextLines(), certificate.validUntil);
   });
 });

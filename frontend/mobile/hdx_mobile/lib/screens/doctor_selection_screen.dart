@@ -185,15 +185,19 @@ class _DoctorSelectionScreenState extends State<DoctorSelectionScreen> {
   Widget _buildTestContextBanner(BuildContext context) {
     final specialization =
         TestSpecializationMapping.primarySpecialization(widget.testTypeId);
-    final hasTestName = widget.testTypeName?.trim().isNotEmpty == true;
-    final testName = hasTestName ? widget.testTypeName! : context.l10n.docTestFallback;
+    final trimmedName = widget.testTypeName?.trim() ?? '';
+    final hasTestName = trimmedName.isNotEmpty;
+    final testName = hasTestName ? trimmedName : context.l10n.docTestFallback;
+    // Only claim "assigned to {test}" when the test type is actually mapped;
+    // the Allgemeinmedizin fallback for unknown types uses the generic text.
+    final isMapped = TestSpecializationMapping.isMapped(widget.testTypeId);
 
     final headline = _fellBackToFullList
         ? context.l10n.docNoMatchingSpecialist
         : context.l10n.docRecommendedSpecialists(specialization);
     final body = _fellBackToFullList
         ? context.l10n.docNoSpecialistFound(testName, specialization)
-        : hasTestName
+        : hasTestName && isMapped
             ? context.l10n.docBasedOnTest(testName, specialization)
             : context.l10n.docBasedOnTestGeneric(specialization);
 
