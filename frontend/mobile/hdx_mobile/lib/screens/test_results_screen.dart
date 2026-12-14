@@ -25,8 +25,10 @@ class _TestResultsScreenState extends State<TestResultsScreen> {
   final ScrollController _scrollController = ScrollController();
   bool _isLoading = true;
   bool _isLoadingMore = false;
-  String? _error;
-  String? _loadMoreError;
+  /// Error flags only: the UI shows localized text, never the exception
+  /// message (which can contain the server URL).
+  bool _error = false;
+  bool _loadMoreError = false;
   String? _nextCursor;
   List<UserTestResult> _results = const [];
 
@@ -63,8 +65,8 @@ class _TestResultsScreenState extends State<TestResultsScreen> {
     setState(() {
       _isLoading = true;
       _isLoadingMore = false;
-      _error = null;
-      _loadMoreError = null;
+      _error = false;
+      _loadMoreError = false;
     });
 
     try {
@@ -75,10 +77,10 @@ class _TestResultsScreenState extends State<TestResultsScreen> {
         _nextCursor = page.nextCursor;
         _isLoading = false;
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted || generation != _generation) return;
       setState(() {
-        _error = e.toString().replaceAll('Exception: ', '');
+        _error = true;
         _results = const [];
         _nextCursor = null;
         _isLoading = false;
@@ -89,28 +91,30 @@ class _TestResultsScreenState extends State<TestResultsScreen> {
   /// Appends the next page; no-op while loading or on the last page.
   Future<void> _loadMore() async {
     final cursor = _nextCursor;
-    if (cursor == null || _isLoading || _isLoadingMore || _loadMoreError != null) return;
+    if (cursor == null || _isLoading || _isLoadingMore || _loadMoreError) return;
     final generation = _generation;
     setState(() => _isLoadingMore = true);
     try {
       final page = await _testService.getTestHistoryPage(cursor: cursor);
       if (!mounted || generation != _generation) return;
       setState(() {
-        _results = [..._results, ...page.items];
+        // De-duplicate by id: a row must never be listed twice.
+        final seen = {for (final r in _results) r.id};
+        _results = [..._results, ...page.items.where((r) => seen.add(r.id))];
         _nextCursor = page.nextCursor;
         _isLoadingMore = false;
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted || generation != _generation) return;
       setState(() {
-        _loadMoreError = e.toString().replaceAll('Exception: ', '');
+        _loadMoreError = true;
         _isLoadingMore = false;
       });
     }
   }
 
   void _retryLoadMore() {
-    setState(() => _loadMoreError = null);
+    setState(() => _loadMoreError = false);
     _loadMore();
   }
 
@@ -130,7 +134,7 @@ class _TestResultsScreenState extends State<TestResultsScreen> {
         ),
       );
     }
-    if (_loadMoreError != null) {
+    if (_loadMoreError) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
         child: Column(
@@ -209,7 +213,7 @@ class _TestResultsScreenState extends State<TestResultsScreen> {
                           child: CircularProgressIndicator(),
                         ),
                       )
-                    else if (_error != null)
+                    else if (_error)
                       FigmaEmptyState(
                         icon: Icons.error_outline,
                         title: context.l10n.testResultsLoadError,

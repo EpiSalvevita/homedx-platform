@@ -25,7 +25,7 @@ class _HistoryMockApi extends ApiService {
     requests.add(body);
     final cursor = body?['cursor'] as String?;
     if (failOnce.remove(cursor)) {
-      throw ApiException('Network error: offline', 0);
+      throw ApiException('Network error: offline. Check your connection and server URL: http://mock', 0);
     }
     return pages[cursor] ?? {'success': false, 'error': 'Invalid request'};
   }
@@ -146,6 +146,7 @@ void main() {
       ..failOnce.add(null);
     await _pump(tester, api);
     expect(find.text('Ergebnisse konnten nicht geladen werden'), findsOneWidget);
+    expect(find.textContaining('http://mock'), findsNothing);
 
     await tester.tap(find.text('Erneut versuchen'));
     await tester.pumpAndSettle();
@@ -170,5 +171,26 @@ void main() {
     expect(find.text('Ausstehend'), findsOneWidget);
     expect(find.text('Negativ'), findsNothing);
     expect(find.text('Positiv'), findsNothing);
+  });
+
+  testWidgets('appending a page skips ids already listed', (tester) async {
+    final api = _HistoryMockApi({
+      null: _page([_item('a', result: 'POSITIVE'), _item('b', result: 'NEGATIVE')], 'cur-1'),
+      'cur-1': _page([_item('b', result: 'NEGATIVE'), _item('c', result: 'INVALID')], null),
+    });
+    await _pump(tester, api);
+    await tester.tap(find.text('Weitere laden'));
+    await tester.pumpAndSettle();
+    expect(find.text('Negativ'), findsOneWidget);
+    expect(find.text('Positiv'), findsOneWidget);
+    expect(find.text('Ungültig'), findsOneWidget);
+  });
+
+  testWidgets('a failed first page shows the error state, never sample data', (tester) async {
+    final api = _HistoryMockApi({})..failOnce.add(null);
+    await _pump(tester, api);
+    expect(find.text('Ergebnisse konnten nicht geladen werden'), findsOneWidget);
+    expect(find.text('Positiv'), findsNothing);
+    expect(find.text('Negativ'), findsNothing);
   });
 }

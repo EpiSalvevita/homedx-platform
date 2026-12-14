@@ -887,5 +887,11 @@
   "testUploadReadFailed": "The file could not be read. Please select it again.",
   "testUploadNetworkError": "Upload failed: no connection to the server. Please check your connection and try again.",
   "testUploadFailed": "Upload failed. Please try again.",
-  "testUploadWaitBeforeSubmit": "Please wait until the upload has finished."
+  "testUploadWaitBeforeSubmit": "Please wait until the upload has finished.",
+  "testUploadStatusUnknown": "Status unclear – please check again",
+  "testUploadRecheckAction": "Check status again",
+  "testUploadChecking": "Checking status…",
+  "testUploadProcessing": "Being processed by the server…",
+  "testUploadCheckBeforeSubmit": "Please check the status of all uploads first.",
+  "testSubmitFailed": "The test could not be completed. Please check your connection and try again."
 }

@@ -14,6 +14,9 @@ export interface TestHistoryCursor {
 
 const CURSOR_VERSION = 2;
 const MAX_ID_LENGTH = 64;
+const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+/** Plain four-digit-year ISO timestamps only (years 0001-9999). */
+const ISO_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 export function encodeTestHistoryCursor(cursor: TestHistoryCursor): string {
   const payload = JSON.stringify({
@@ -38,7 +41,8 @@ export function decodeTestHistoryCursor(raw: string): TestHistoryCursor {
   const { v, d, i } = parsed as { v?: unknown; d?: unknown; i?: unknown };
   if (v !== CURSOR_VERSION) throw invalid();
   if (typeof d !== 'string' || typeof i !== 'string') throw invalid();
-  if (i.length === 0 || i.length > MAX_ID_LENGTH) throw invalid();
+  if (i.length === 0 || i.length > MAX_ID_LENGTH || !ID_PATTERN.test(i)) throw invalid();
+  if (!ISO_PATTERN.test(d) || d.startsWith('0000')) throw invalid();
   const effectiveDate = new Date(d);
   if (Number.isNaN(effectiveDate.getTime()) || effectiveDate.toISOString() !== d) {
     throw invalid();

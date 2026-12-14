@@ -1924,4 +1924,24 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get testUploadWaitBeforeSubmit =>
       'Bitte warten Sie, bis der Upload abgeschlossen ist.';
+
+  @override
+  String get testUploadStatusUnknown => 'Status unklar – bitte erneut prüfen';
+
+  @override
+  String get testUploadRecheckAction => 'Status erneut prüfen';
+
+  @override
+  String get testUploadChecking => 'Status wird geprüft …';
+
+  @override
+  String get testUploadProcessing => 'Wird vom Server verarbeitet …';
+
+  @override
+  String get testUploadCheckBeforeSubmit =>
+      'Bitte prüfen Sie zuerst den Status aller Uploads.';
+
+  @override
+  String get testSubmitFailed =>
+      'Der Test konnte nicht abgeschlossen werden. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.';
 }

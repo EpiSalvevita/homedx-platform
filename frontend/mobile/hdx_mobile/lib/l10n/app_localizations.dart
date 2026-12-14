@@ -3553,6 +3553,42 @@ abstract class AppLocalizations {
   /// In de, this message translates to:
   /// **'Bitte warten Sie, bis der Upload abgeschlossen ist.'**
   String get testUploadWaitBeforeSubmit;
+
+  /// No description provided for @testUploadStatusUnknown.
+  ///
+  /// In de, this message translates to:
+  /// **'Status unklar – bitte erneut prüfen'**
+  String get testUploadStatusUnknown;
+
+  /// No description provided for @testUploadRecheckAction.
+  ///
+  /// In de, this message translates to:
+  /// **'Status erneut prüfen'**
+  String get testUploadRecheckAction;
+
+  /// No description provided for @testUploadChecking.
+  ///
+  /// In de, this message translates to:
+  /// **'Status wird geprüft …'**
+  String get testUploadChecking;
+
+  /// No description provided for @testUploadProcessing.
+  ///
+  /// In de, this message translates to:
+  /// **'Wird vom Server verarbeitet …'**
+  String get testUploadProcessing;
+
+  /// No description provided for @testUploadCheckBeforeSubmit.
+  ///
+  /// In de, this message translates to:
+  /// **'Bitte prüfen Sie zuerst den Status aller Uploads.'**
+  String get testUploadCheckBeforeSubmit;
+
+  /// No description provided for @testSubmitFailed.
+  ///
+  /// In de, this message translates to:
+  /// **'Der Test konnte nicht abgeschlossen werden. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.'**
+  String get testSubmitFailed;
 }
 
 class _AppLocalizationsDelegate

@@ -64,6 +64,32 @@ void main() {
     }
   });
 
+  test('streamed upload (mobile path) sends the same multipart parts', () async {
+    late http.Request captured;
+    final client = MockClient((req) async {
+      captured = req;
+      return http.Response('{"success":true,"objectName":"videos_x.mp4"}', 201);
+    });
+    final api = ApiService(baseUrl: 'http://mock', client: client);
+    final chunks = [bytes.sublist(0, 1000), bytes.sublist(1000)];
+    var last = (0, 0);
+    final res = await api.uploadFile(
+      'add-rapid-test-video',
+      stream: Stream<List<int>>.fromIterable(chunks),
+      length: bytes.length,
+      filename: 'clip.mp4',
+      additionalFields: {'rapidTestId': 'rt-1'},
+      onProgress: (s, t) => last = (s, t),
+    );
+    expect(res['objectName'], 'videos_x.mp4');
+    final body = latin1.decode(captured.bodyBytes);
+    expect(body, contains('name="media"; filename="clip.mp4"'));
+    expect(body, contains('content-type: video/mp4'));
+    expect(body, contains('rt-1'));
+    expect(last.$1, last.$2);
+    expect(captured.bodyBytes.length, last.$2);
+  });
+
   test('completing abortTrigger throws UploadCancelledException', () async {
     final client = _HoldingClient();
     final api = ApiService(baseUrl: 'http://mock', client: client);

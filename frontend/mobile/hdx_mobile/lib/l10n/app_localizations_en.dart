@@ -1902,4 +1902,24 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get testUploadWaitBeforeSubmit =>
       'Please wait until the upload has finished.';
+
+  @override
+  String get testUploadStatusUnknown => 'Status unclear – please check again';
+
+  @override
+  String get testUploadRecheckAction => 'Check status again';
+
+  @override
+  String get testUploadChecking => 'Checking status…';
+
+  @override
+  String get testUploadProcessing => 'Being processed by the server…';
+
+  @override
+  String get testUploadCheckBeforeSubmit =>
+      'Please check the status of all uploads first.';
+
+  @override
+  String get testSubmitFailed =>
+      'The test could not be completed. Please check your connection and try again.';
 }

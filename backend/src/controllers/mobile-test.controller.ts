@@ -21,6 +21,7 @@ import {
   AddTestDto,
   FinalizeTestDto,
   GetTestHistoryDto,
+  GetTestMediaStatusDto,
   IdentificationPhotoUploadDto,
   RapidTestMediaUploadDto,
   SubmitCubeDataDto,
@@ -34,6 +35,7 @@ import {
   MOBILE_API_PATH,
   SubmitCubeDataResponse,
   TestHistoryResponse,
+  TestMediaStatusResponse,
   TestListResponse,
   TestResultResponse,
 } from './mobile.types';
@@ -123,7 +125,8 @@ export class MobileTestController {
 
   /**
    * Paginated history of the caller's own tests, newest first by
-   * (createdAt, id). Items have exactly the get-last-test shape.
+   * (COALESCE(testDate, createdAt), id), the get-last-test order. Items have
+   * exactly the get-last-test shape.
    */
   @Post('get-test-history')
   @UseGuards(JwtAuthGuard)
@@ -148,6 +151,29 @@ export class MobileTestController {
       };
     } catch (error) {
       return sanitizeMobileError(error, 'Failed to get test results');
+    }
+  }
+
+  /**
+   * Which media the server holds for one of the caller's tests (object names
+   * only). The app re-reads this after an upload ended ambiguously (late
+   * cancel, timeout, network error) so it shows the server's actual state.
+   */
+  @Post('get-test-media-status')
+  @UseGuards(JwtAuthGuard)
+  async getTestMediaStatus(
+    @Request() req: { user?: { sub: string } },
+    @Body() body: GetTestMediaStatusDto,
+  ): Promise<TestMediaStatusResponse> {
+    try {
+      const userId = req.user?.sub;
+      if (!userId) {
+        return { success: false, error: 'Invalid token' };
+      }
+      const media = await this.mobileTestService.getMediaStatus(userId, body.rapidTestId);
+      return { success: true, media };
+    } catch (error) {
+      return sanitizeMobileError(error, 'Failed to get media status');
     }
   }
 

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'media_file_io.dart';
+
 /// Client-side pre-checks for media uploads. They mirror the backend
 /// (backend/src/config/media-upload.config.ts and
 /// backend/src/services/file-upload.service.ts) so obvious rejections are
@@ -24,12 +26,42 @@ class MediaUploadLimits {
       kind == MediaKind.video ? 'MP4, MOV, WebM' : 'JPEG, PNG, GIF';
 }
 
-/// A file the user picked: its bytes and original name.
-class PickedMedia {
-  final Uint8List bytes;
-  final String name;
+/// Number of leading bytes needed for magic-byte detection (as the backend).
+const int kMediaHeadBytes = 16;
 
-  const PickedMedia({required this.bytes, required this.name});
+/// A file the user picked. On mobile only [path] and [size] are set, so the
+/// file is never read into memory (only its first 16 bytes for the type check,
+/// then streamed for the upload). On web the picker supplies [bytes].
+class PickedMedia {
+  final String name;
+  final int size;
+  final Uint8List? bytes;
+  final String? path;
+
+  const PickedMedia({required this.name, required this.size, this.bytes, this.path});
+
+  factory PickedMedia.fromBytes(Uint8List bytes, String name) =>
+      PickedMedia(name: name, size: bytes.length, bytes: bytes);
+
+  bool get isReadable => bytes != null || path != null;
+
+  /// First [count] bytes, for magic-byte detection.
+  Future<Uint8List> readHead([int count = kMediaHeadBytes]) async {
+    final b = bytes;
+    if (b != null) return Uint8List.sublistView(b, 0, b.length < count ? b.length : count);
+    final p = path;
+    if (p != null) return readFileHead(p, count);
+    throw StateError('Picked file has neither bytes nor a path');
+  }
+
+  /// Opens the content for upload; can be called again for a retry.
+  Stream<List<int>> openRead() {
+    final b = bytes;
+    if (b != null) return Stream<List<int>>.value(b);
+    final p = path;
+    if (p != null) return openFileStream(p);
+    throw StateError('Picked file has neither bytes nor a path');
+  }
 }
 
 const _mp4Brands = ['isom', 'iso2', 'mp41', 'mp42', 'avc1', 'M4V '];
@@ -54,10 +86,32 @@ String? detectMediaMime(Uint8List b) {
   return null;
 }
 
+/// Size check only; run it before reading any content.
+MediaValidationError? validateMediaSize(int size, MediaKind kind) {
+  if (size <= 0) return MediaValidationError.empty;
+  if (size > MediaUploadLimits.maxBytes(kind)) return MediaValidationError.tooLarge;
+  return null;
+}
+
+/// Type check on the first bytes of the file.
+MediaValidationError? validateMediaHead(Uint8List head, MediaKind kind) {
+  final mime = detectMediaMime(head);
+  final prefix = kind == MediaKind.video ? 'video/' : 'image/';
+  if (mime == null || !mime.startsWith(prefix)) return MediaValidationError.unsupportedType;
+  return null;
+}
+
+/// Size first (no read), then the type from the first 16 bytes only.
+Future<MediaValidationError?> validatePickedMedia(PickedMedia media, MediaKind kind) async {
+  final sizeError = validateMediaSize(media.size, kind);
+  if (sizeError != null) return sizeError;
+  return validateMediaHead(await media.readHead(), kind);
+}
+
 /// Returns null when [bytes] would pass the backend checks for [kind].
 MediaValidationError? validateMedia(Uint8List bytes, MediaKind kind) {
-  if (bytes.isEmpty) return MediaValidationError.empty;
-  if (bytes.length > MediaUploadLimits.maxBytes(kind)) return MediaValidationError.tooLarge;
+  final sizeError = validateMediaSize(bytes.length, kind);
+  if (sizeError != null) return sizeError;
   final mime = detectMediaMime(bytes);
   final prefix = kind == MediaKind.video ? 'video/' : 'image/';
   if (mime == null || !mime.startsWith(prefix)) return MediaValidationError.unsupportedType;

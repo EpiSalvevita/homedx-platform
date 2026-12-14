@@ -118,3 +118,10 @@ export class GetTestHistoryDto extends LangBodyDto {
   @MaxLength(256)
   cursor?: string;
 }
+
+export class GetTestMediaStatusDto extends LangBodyDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  rapidTestId: string;
+}

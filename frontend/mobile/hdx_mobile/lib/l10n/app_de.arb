@@ -887,5 +887,11 @@
   "testUploadReadFailed": "Die Datei konnte nicht gelesen werden. Bitte wählen Sie sie erneut aus.",
   "testUploadNetworkError": "Upload fehlgeschlagen: keine Verbindung zum Server. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
   "testUploadFailed": "Upload fehlgeschlagen. Bitte versuchen Sie es erneut.",
-  "testUploadWaitBeforeSubmit": "Bitte warten Sie, bis der Upload abgeschlossen ist."
+  "testUploadWaitBeforeSubmit": "Bitte warten Sie, bis der Upload abgeschlossen ist.",
+  "testUploadStatusUnknown": "Status unklar – bitte erneut prüfen",
+  "testUploadRecheckAction": "Status erneut prüfen",
+  "testUploadChecking": "Status wird geprüft …",
+  "testUploadProcessing": "Wird vom Server verarbeitet …",
+  "testUploadCheckBeforeSubmit": "Bitte prüfen Sie zuerst den Status aller Uploads.",
+  "testSubmitFailed": "Der Test konnte nicht abgeschlossen werden. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut."
 }

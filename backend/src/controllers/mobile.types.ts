@@ -29,6 +29,16 @@ export interface TestHistoryResponse extends MobileResponse {
   nextCursor?: string | null;
 }
 
+export interface TestMediaStatusResponse extends MobileResponse {
+  /** Stored object name per slot, or null when nothing is attached. */
+  media?: {
+    photo: string | null;
+    video: string | null;
+    idFront: string | null;
+    idBack: string | null;
+  };
+}
+
 export interface BackendStatusResponse extends MobileResponse {
   online?: boolean;
 }

@@ -141,7 +141,8 @@ class ApiService {
     }
   }
 
-  /// Multipart upload. Optional [onProgress] reports request-body bytes handed
+  /// Multipart upload of [bytes] (web) or a [stream] of [length] bytes (mobile,
+  /// read from disk). Optional [onProgress] reports request-body bytes handed
   /// to the HTTP client (sent, total); on web the browser client buffers the
   /// body first, so progress can jump to 100% before the server answers.
   /// Completing [abortTrigger] cancels the request and throws
@@ -149,7 +150,9 @@ class ApiService {
   /// same as before; only progress, cancel and the longer upload timeout are new.
   Future<Map<String, dynamic>> uploadFile(
     String endpoint, {
-    required Uint8List bytes,
+    Uint8List? bytes,
+    Stream<List<int>>? stream,
+    int? length,
     required String filename,
     String fieldName = 'media',
     Map<String, String>? additionalFields,
@@ -175,14 +178,29 @@ class ApiService {
       // Add file
       final fileExtension = filename.split('.').last;
       final contentType = _getContentType(fileExtension);
-      multipart.files.add(
-        http.MultipartFile.fromBytes(
-          fieldName,
-          bytes,
-          filename: filename,
-          contentType: contentType,
-        ),
-      );
+      if (bytes != null) {
+        multipart.files.add(
+          http.MultipartFile.fromBytes(
+            fieldName,
+            bytes,
+            filename: filename,
+            contentType: contentType,
+          ),
+        );
+      } else if (stream != null && length != null) {
+        // Streamed from disk (mobile): the file is never held in memory.
+        multipart.files.add(
+          http.MultipartFile(
+            fieldName,
+            stream,
+            length,
+            filename: filename,
+            contentType: contentType,
+          ),
+        );
+      } else {
+        throw ArgumentError('uploadFile needs bytes, or a stream with its length');
+      }
 
       // Add additional fields
       if (additionalFields != null) {

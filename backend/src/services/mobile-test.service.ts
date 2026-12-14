@@ -82,6 +82,19 @@ export class MobileTestService {
     return { rows: page, nextCursor };
   }
 
+  /** Object names of the media attached to the caller's own test. */
+  async getMediaStatus(userId: string, rapidTestId: string) {
+    const test = await this.assertTestOwner(rapidTestId, userId);
+    const objectName = (stored: string | null) =>
+      stored ? stored.slice(stored.lastIndexOf('/') + 1) : null;
+    return {
+      photo: objectName(test.photoUrl),
+      video: objectName(test.videoUrl),
+      idFront: objectName(test.identityCard1Url),
+      idBack: objectName(test.identityCard2Url),
+    };
+  }
+
   async resolveAvailableTestKit() {
     let testKit = await this.prisma.testKit.findFirst({
       where: { status: 'AVAILABLE' },

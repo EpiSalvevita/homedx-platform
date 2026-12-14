@@ -25,7 +25,7 @@ describe('POST /get-test-history (e2e)', () => {
   let ownerToken: string;
   let otherToken: string;
   let emptyToken: string;
-  /** Owner's test ids in the expected order (createdAt desc, id desc). */
+  /** Owner's test ids in the expected order (testDate desc, id desc). */
   let expectedOrder: string[];
 
   const post = (token: string, body: Record<string, unknown>) =>
@@ -72,13 +72,17 @@ describe('POST /get-test-history (e2e)', () => {
         model: 'E2E',
         batchNumber: 'E2E',
         expirationDate: new Date('2030-01-01T00:00:00.000Z'),
+        // Not AVAILABLE: other suites running in parallel pick any AVAILABLE
+        // kit for new tests, which would block deleting this one.
+        status: 'USED',
       },
     });
 
     // Owner tests. Effective date = COALESCE(testDate, createdAt); testDate
     // deliberately differs from createdAt on most rows so that ordering by
     // createdAt would give a different (wrong) order.
-    const tie = new Date('2026-06-01T10:00:00.000Z');
+    // Non-zero milliseconds: ties at .123 with neighbours 1 ms either side.
+    const tie = new Date('2026-06-01T10:00:00.123Z');
     const d = (iso: string) => new Date(iso);
     const owner = [
       // Four rows share one effective date but have different createdAt:
@@ -87,6 +91,8 @@ describe('POST /get-test-history (e2e)', () => {
       { id: 'hist-t-b', createdAt: d('2026-08-15T00:00:00.000Z'), testDate: tie, status: 'COMPLETED', result: 'NEGATIVE' },
       { id: 'hist-t-c', createdAt: d('2026-03-01T00:00:00.000Z'), testDate: tie, status: 'COMPLETED', result: 'INVALID' },
       { id: 'hist-t-d', createdAt: tie, testDate: tie, status: 'COMPLETED', result: 'INCONCLUSIVE' },
+      { id: 'hist-ms-next', createdAt: d('2026-04-01T00:00:00.000Z'), testDate: d('2026-06-01T10:00:00.124Z'), status: 'COMPLETED', result: 'NEGATIVE' },
+      { id: 'hist-ms-prev', createdAt: d('2026-08-01T00:00:00.999Z'), testDate: d('2026-06-01T10:00:00.122Z'), status: 'COMPLETED', result: 'NEGATIVE' },
       // Newest createdAt of all, but measured long ago: belongs near the end.
       { id: 'hist-old', createdAt: d('2026-08-20T00:00:00.000Z'), testDate: d('2026-02-01T08:00:00.000Z'), status: 'COMPLETED', result: 'NEGATIVE' },
       // testDate == createdAt (what the COALESCE fallback would yield).
@@ -132,10 +138,12 @@ describe('POST /get-test-history (e2e)', () => {
     expectedOrder = [
       'hist-new2',
       'hist-new1',
+      'hist-ms-next',
       'hist-t-d',
       'hist-t-c',
       'hist-t-b',
       'hist-t-a',
+      'hist-ms-prev',
       'hist-old',
       'hist-p-late',
     ];
@@ -196,6 +204,10 @@ describe('POST /get-test-history (e2e)', () => {
       .send({});
     const history = await post(ownerToken, { limit: 50 });
     expect(history.body.tests[0]).toEqual(last.body.lastTests[0]);
+    // get-last-test now orders ties by id desc too, so the full order matches.
+    expect(history.body.tests.map((t: { id: string }) => t.id)).toEqual(
+      last.body.lastTests.map((t: { id: string }) => t.id),
+    );
     expect(history.body.tests.map((t: { testDate: number }) => t.testDate)).toEqual(
       last.body.lastTests.map((t: { testDate: number }) => t.testDate),
     );
@@ -253,7 +265,7 @@ describe('POST /get-test-history (e2e)', () => {
       testTypeId: 'crp',
       result: 'POSITIVE',
       status: 'COMPLETED',
-      testDate: new Date('2026-06-01T10:00:00.000Z').getTime(),
+      testDate: new Date('2026-06-01T10:00:00.123Z').getTime(),
       resultData: [{ name: 'CRP', value: '1', unit: 'mg/L', class: 'NEGATIVE' }],
     });
     const pending = history.body.tests.find((t: { id: string }) => t.id === 'hist-p-late');
@@ -261,18 +273,22 @@ describe('POST /get-test-history (e2e)', () => {
     expect(pending.status).toBe('PENDING');
   });
 
-  it.each([1, 2, 3, 4, 5])('cursor pages of %i cover every test exactly once in order', async (limit) => {
+  it.each([1, 2, 3, 4, 5, 7])('cursor pages of %i cover every test exactly once in order', async (limit) => {
     const ids = await collectAll(ownerToken, limit);
     expect(ids).toEqual(expectedOrder);
   });
 
   it('continues correctly when page boundaries fall inside equal effective dates', async () => {
+    const ids = (res: { body: { tests: { id: string }[] } }) => res.body.tests.map((t) => t.id);
     const first = await post(ownerToken, { limit: 3 });
-    expect(first.body.tests.map((t: { id: string }) => t.id)).toEqual(['hist-new2', 'hist-new1', 'hist-t-d']);
+    expect(ids(first)).toEqual(['hist-new2', 'hist-new1', 'hist-ms-next']);
+    // Boundary after the first .123 row, then inside the .123 group.
     const second = await post(ownerToken, { limit: 2, cursor: first.body.nextCursor });
-    expect(second.body.tests.map((t: { id: string }) => t.id)).toEqual(['hist-t-c', 'hist-t-b']);
+    expect(ids(second)).toEqual(['hist-t-d', 'hist-t-c']);
     const third = await post(ownerToken, { limit: 2, cursor: second.body.nextCursor });
-    expect(third.body.tests.map((t: { id: string }) => t.id)).toEqual(['hist-t-a', 'hist-old']);
+    expect(ids(third)).toEqual(['hist-t-b', 'hist-t-a']);
+    const fourth = await post(ownerToken, { limit: 2, cursor: third.body.nextCursor });
+    expect(ids(fourth)).toEqual(['hist-ms-prev', 'hist-old']);
   });
 
   it('is stable when a newer test is inserted between page requests', async () => {
@@ -290,7 +306,7 @@ describe('POST /get-test-history (e2e)', () => {
     });
     try {
         const second = await post(ownerToken, { limit: 2, cursor: first.body.nextCursor });
-      expect(second.body.tests.map((t: { id: string }) => t.id)).toEqual(['hist-t-d', 'hist-t-c']);
+      expect(second.body.tests.map((t: { id: string }) => t.id)).toEqual(['hist-ms-next', 'hist-t-d']);
     } finally {
       await prisma.rapidTest.delete({ where: { id: 'hist-inserted' } });
     }
@@ -347,6 +363,11 @@ describe('POST /get-test-history (e2e)', () => {
     ['missing id', Buffer.from(JSON.stringify({ v: 2, d: '2026-06-01T10:00:00.000Z' })).toString('base64url')],
     ['non-string id', Buffer.from(JSON.stringify({ v: 2, d: '2026-06-01T10:00:00.000Z', i: 5 })).toString('base64url')],
     ['too long', 'a'.repeat(300)],
+    ['year 10000', Buffer.from(JSON.stringify({ v: 2, d: '+010000-01-01T00:00:00.000Z', i: 'x' })).toString('base64url')],
+    ['year 0000', Buffer.from(JSON.stringify({ v: 2, d: '0000-01-01T00:00:00.000Z', i: 'x' })).toString('base64url')],
+    ['negative year', Buffer.from(JSON.stringify({ v: 2, d: '-000001-01-01T00:00:00.000Z', i: 'x' })).toString('base64url')],
+    ['id with quote', Buffer.from(JSON.stringify({ v: 2, d: '2026-06-01T10:00:00.000Z', i: "x' OR '1'='1" })).toString('base64url')],
+    ['id with space', Buffer.from(JSON.stringify({ v: 2, d: '2026-06-01T10:00:00.000Z', i: 'a b' })).toString('base64url')],
   ])('rejects an invalid cursor (%s)', async (_label, cursor) => {
     const res = await post(ownerToken, { cursor });
     expect(res.body.success).toBe(false);
@@ -354,21 +375,54 @@ describe('POST /get-test-history (e2e)', () => {
     expect(res.body.tests).toBeUndefined();
   });
 
-  it('treats cursor values as parameters (no SQL injection)', async () => {
-    const cursor = Buffer.from(
-      JSON.stringify({ v: 2, d: '2026-06-01T10:00:00.000Z', i: "x' OR '1'='1" }),
-    ).toString('base64url');
-    const res = await post(otherToken, { limit: 50, cursor });
-    expect(res.body.success).toBe(true);
-    for (const item of res.body.tests) expect(item.id.startsWith('hist-other')).toBe(true);
+  it('accepts boundary years 0001 and 9999', async () => {
+    for (const d of ['0001-01-01T00:00:00.000Z', '9999-12-31T23:59:59.999Z']) {
+      const cursor = Buffer.from(JSON.stringify({ v: 2, d, i: 'zzz' })).toString('base64url');
+      const res = await post(ownerToken, { limit: 50, cursor });
+      expect(res.body.success).toBe(true);
+    }
   });
 
   it('accepts a well-formed cursor it issued itself', async () => {
     const cursor = encodeTestHistoryCursor({
-      effectiveDate: new Date('2026-06-01T10:00:00.000Z'),
+      effectiveDate: new Date('2026-06-01T10:00:00.123Z'),
       id: 'hist-t-b',
     });
     const res = await post(ownerToken, { cursor });
-    expect(res.body.tests.map((t: { id: string }) => t.id)).toEqual(['hist-t-a', 'hist-old', 'hist-p-late']);
+    expect(res.body.tests.map((t: { id: string }) => t.id)).toEqual([
+      'hist-t-a',
+      'hist-ms-prev',
+      'hist-old',
+      'hist-p-late',
+    ]);
+  });
+
+  describe('POST /get-test-media-status', () => {
+    const MEDIA = `${API}/get-test-media-status`;
+    const media = (token: string, body: Record<string, unknown>) =>
+      request(app.getHttpServer()).post(MEDIA).set('Authorization', `Bearer ${token}`).send(body);
+
+    it('requires authentication', async () => {
+      await request(app.getHttpServer()).post(MEDIA).send({ rapidTestId: 'hist-t-a' }).expect(401);
+    });
+
+    it('returns object names (no folders) for the owner', async () => {
+      const res = await media(ownerToken, { rapidTestId: 'hist-t-a' });
+      expect(res.body).toEqual({
+        success: true,
+        media: { photo: 'synthetic.jpeg', video: null, idFront: 'synthetic.jpeg', idBack: null },
+      });
+    });
+
+    it("does not reveal another user's test", async () => {
+      const res = await media(otherToken, { rapidTestId: 'hist-t-a' });
+      expect(res.body).toEqual({ success: false, error: 'Rapid test not found' });
+    });
+
+    it('rejects a missing rapidTestId', async () => {
+      const res = await media(ownerToken, {});
+      expect(res.body.success).toBe(false);
+      expect(res.body.error).toBe('Invalid request');
+    });
   });
 });

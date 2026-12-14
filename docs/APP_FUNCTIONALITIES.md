@@ -15,8 +15,8 @@ Snapshot of what exists today in the backend vs the Flutter app, plus a short ba
 
 ### Rapid test & Cube flow
 
-- **Backend:** `get-test-type-list` (hardcoded catalog), `add-test`, `get-last-test`, `get-test-history` (cursor-paginated, caller's own tests only, `limit` 1-50 default 20, opaque `cursor`, ordered by `COALESCE(testDate, createdAt)` desc then `id` desc, i.e. the `get-last-test` order; items have the `get-last-test` shape), `submit-cube-data`, media uploads (`add-rapid-test-photo`, `add-rapid-test-video`, `add-identification-photo`), `finalize-test-submission`
-- **App:** test selection, Cube BLE scan/connect (Android), on-device evaluation via `lib/features/cube/cube_service.dart`, result submission/display; Ergebnisse list (`/results`, from `get-test-history` with infinite scroll, a "Weitere laden" fallback, pull-to-refresh, empty and error states) + detail share `UserTestResult` labels (Ausstehend vs Unbestimmt; mapping pinned by `test/models/user_test_result_labels_test.dart`); web shows Cube stubs
+- **Backend:** `get-test-type-list` (hardcoded catalog), `add-test`, `get-last-test`, `get-test-history` (cursor-paginated, caller's own tests only, `limit` 1-50 default 20, opaque `cursor`, ordered by `COALESCE(testDate, createdAt)` desc then `id` desc, i.e. the `get-last-test` order; items have the `get-last-test` shape), `get-test-media-status` (stored object name per media slot, for upload reconciliation), `submit-cube-data`, media uploads (`add-rapid-test-photo`, `add-rapid-test-video`, `add-identification-photo`), `finalize-test-submission`
+- **App:** test selection, Cube BLE scan/connect (Android), on-device evaluation via `lib/features/cube/cube_service.dart`, result submission/display; Ergebnisse list (`/results`, from `get-test-history` with infinite scroll, a "Weitere laden" fallback, pull-to-refresh, empty and error states, de-duplicated by id; web sample results only with `--dart-define=HDX_RESULTS_DEMO=true`) + detail share `UserTestResult` labels (Ausstehend vs Unbestimmt; mapping pinned by `test/models/user_test_result_labels_test.dart`); web shows Cube stubs
 - **Gap:** review step before finalize; DB-driven test catalog
 ### Appointments & video
 
@@ -68,9 +68,9 @@ Snapshot of what exists today in the backend vs the Flutter app, plus a short ba
 
 ### File uploads
 
-- **Backend:** multipart routes for test photo/video and ID photos; finalize step
-- **App:** `test_submission_screen.dart`: per-file upload progress, cancel (aborts the HTTP request), retry of the same file, localized error messages (raw server text is not shown), size/type pre-check matching the backend (images JPEG/PNG/GIF up to 10 MB, video MP4/MOV/WebM up to 100 MB, magic-byte detection), one upload at a time, submit disabled while an upload runs and guarded against double tap. Upload timeout 10 min (`AppConstants.uploadTimeout`). Finalize is unchanged and does not require uploads.
-- **Gap:** in-app camera capture (picker only), HEIC, background/offline uploads; a cancel that lands after the server stored the file still shows "cancelled" although the file is attached (a later upload for the same slot replaces it); on web, progress reflects the browser buffering the body, not network transfer
+- **Backend:** multipart routes for test photo/video and ID photos; `get-test-media-status`; finalize step
+- **App:** `test_submission_screen.dart`: per-file upload progress, cancel (aborts the HTTP request; disabled once the body is fully sent), retry of the same file, reconciliation with `get-test-media-status` after a cancel, timeout or network error (shows the server's file, or "Status unklar" with a re-check button and Submit blocked), mobile files streamed from disk (size checked from metadata, only 16 bytes read for the type check; web holds bytes in memory), localized error messages (raw server text is not shown), size/type pre-check matching the backend (images JPEG/PNG/GIF up to 10 MB, video MP4/MOV/WebM up to 100 MB, magic-byte detection), one upload at a time, picker/upload/finalize mutually exclusive, leaving the screen aborts a running upload. Upload timeout 10 min (`AppConstants.uploadTimeout`). Finalize is unchanged and does not require uploads.
+- **Gap:** in-app camera capture (picker only), HEIC, background/offline uploads; on web, progress reflects the browser buffering the body, not network transfer
 
 ### System & legal
 

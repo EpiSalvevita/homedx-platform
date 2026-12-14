@@ -31,8 +31,11 @@ export class RapidTestService {
   }
 
   async findByUserId(userId: string) {
+    // Deterministic order (testDate desc, id desc) so get-last-test breaks
+    // ties the same way as get-test-history; testDate is NOT NULL.
     return this.prisma.rapidTest.findMany({
       where: { userId },
+      orderBy: [{ testDate: 'desc' }, { id: 'desc' }],
       include: this.includeRelations,
     });
   }

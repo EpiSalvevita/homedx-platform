@@ -50,4 +50,21 @@ void main() {
   test('empty file is rejected', () {
     expect(validateMedia(Uint8List(0), MediaKind.image), MediaValidationError.empty);
   });
+
+  test('size is checked from metadata before any read (size-only file)', () async {
+    const oversize = PickedMedia(name: 'big.mp4', size: MediaUploadLimits.maxVideoBytes + 1);
+    expect(await validatePickedMedia(oversize, MediaKind.video), MediaValidationError.tooLarge);
+    const empty = PickedMedia(name: 'e.jpg', size: 0);
+    expect(await validatePickedMedia(empty, MediaKind.image), MediaValidationError.empty);
+    // Within limits, the head must be read; a file without bytes or path fails.
+    const unreadable = PickedMedia(name: 'x.jpg', size: 10);
+    expect(unreadable.isReadable, isFalse);
+    await expectLater(validatePickedMedia(unreadable, MediaKind.image), throwsStateError);
+  });
+
+  test('readHead returns at most 16 bytes', () async {
+    final media = PickedMedia.fromBytes(_withHead(_jpeg, 1000), 'a.jpg');
+    expect((await media.readHead()).length, kMediaHeadBytes);
+    expect(await validatePickedMedia(media, MediaKind.image), isNull);
+  });
 }
