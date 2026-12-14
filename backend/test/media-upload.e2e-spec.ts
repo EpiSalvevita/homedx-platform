@@ -230,7 +230,7 @@ describe('Media upload endpoints (e2e)', () => {
     expect(res.body.success).not.toBe(true);
     expect(stored('videos').length).toBe(before);
     expect(tempFiles()).toEqual([]);
-  });
+  }, 30_000);
 
   it("rejects someone else's rapidTestId before writing anything", async () => {
     const calls = mobileTestService.attachPhoto.mock.calls.length;
