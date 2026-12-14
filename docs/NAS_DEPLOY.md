@@ -16,7 +16,7 @@ Web and mobile are **separate artifacts** from the same Flutter project; the NAS
 ## Prerequisites
 
 - Ugreen NAS with **Docker** (Compose)
-- Your dev machine: Flutter SDK, Node 22 LTS (for local builds; the backend image uses `node:22.24.0-alpine`)
+- Your dev machine: Flutter SDK, Node 24 LTS (for local builds; the backend image uses `node:24.24.0-alpine`)
 - Colleagues on the **same Wi‑Fi/LAN** as the NAS
 
 ## 1. Clone on the NAS (or copy `deploy/nas`)
