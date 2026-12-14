@@ -38,7 +38,16 @@ class _SubmissionMockApi extends ApiService {
   final List<_UploadCall> uploads = [];
 
   /// Responses for get-test-media-status, in order: a media map or an error.
+  /// What the server holds when the screen opens (first status read), or an
+  /// exception to make that read fail.
+  Object initialMedia = _media();
+  bool initialRead = false;
+
+  /// Later get-test-media-status responses, in order: a media map or an
+  /// exception. When empty, the server reports nothing attached.
   final List<Object> mediaStatus = [];
+
+  /// Status reads after the initial one.
   int mediaStatusCalls = 0;
 
   @override
@@ -56,9 +65,15 @@ class _SubmissionMockApi extends ApiService {
       return {'success': true};
     }
     if (endpoint == 'get-test-media-status') {
-      mediaStatusCalls++;
       expect(body, {'rapidTestId': 'rt-1'});
-      final next = mediaStatus.removeAt(0);
+      final Object next;
+      if (!initialRead) {
+        initialRead = true;
+        next = initialMedia;
+      } else {
+        mediaStatusCalls++;
+        next = mediaStatus.isEmpty ? _media() : mediaStatus.removeAt(0);
+      }
       if (next is Exception) throw next;
       return {'success': true, 'media': next};
     }
@@ -154,6 +169,32 @@ IconButton _iconButton(WidgetTester tester, String key) =>
     tester.widget<IconButton>(find.byKey(Key(key)));
 
 const _unknownText = 'Status unklar – bitte erneut prüfen';
+
+/// Taps re-check and waits past the delay between its two status reads.
+Future<void> _recheck(WidgetTester tester, String slot) async {
+  await tester.tap(find.byKey(Key('upload-recheck-$slot')));
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 2));
+  await tester.pumpAndSettle();
+}
+
+/// Uploads [name] successfully into the photo slot.
+Future<void> _attachPhoto(WidgetTester tester, _SubmissionMockApi api, String name) async {
+  await tester.tap(find.text('Testfoto (optional)'));
+  await tester.pump();
+  api.uploads.last.onProgress!(100, 100);
+  api.uploads.last.result.complete({'success': true, 'objectName': name});
+  await tester.pumpAndSettle();
+}
+
+/// Starts a photo upload whose body is fully sent and then times out.
+Future<void> _photoTimesOutAfterBody(WidgetTester tester, _SubmissionMockApi api) async {
+  await tester.tap(find.text('Testfoto (optional)'));
+  await tester.pump();
+  api.uploads.last.onProgress!(100, 100);
+  api.uploads.last.result.completeError(_timeout());
+  await tester.pumpAndSettle();
+}
 
 void main() {
   testWidgets('submission screen shows steps and requires agreement', (tester) async {
@@ -314,7 +355,7 @@ void main() {
     call.onProgress!(100, 100);
     await tester.pump();
     expect(_iconButton(tester, 'upload-cancel-photo').onPressed, isNull);
-    expect(find.text('Wird vom Server verarbeitet …'), findsOneWidget);
+    expect(find.text('Upload wird abgeschlossen …'), findsOneWidget);
     await tester.tap(find.byKey(const Key('upload-cancel-photo')), warnIfMissed: false);
     await tester.pump();
     expect(call.aborted, isFalse);
@@ -342,7 +383,11 @@ void main() {
       'timeout after the body was sent: nothing new yet -> status unknown, submit blocked, '
       'recheck shows the server state', (tester) async {
     final api = _SubmissionMockApi()
-      ..mediaStatus.addAll([_media(), _media(photo: 'photos_late.jpeg')]);
+      ..mediaStatus.addAll([
+        _media(),
+        _media(photo: 'photos_late.jpeg'),
+        _media(photo: 'photos_late.jpeg'),
+      ]);
     await _pump(tester, api, picker: _pickJpeg);
     await tester.tap(find.byType(Checkbox));
     await tester.pump();
@@ -358,9 +403,8 @@ void main() {
     await _tapSubmit(tester);
     expect(api.finalizeCalls, 0);
 
-    await tester.tap(find.byKey(const Key('upload-recheck-photo')));
-    await tester.pumpAndSettle();
-    expect(api.mediaStatusCalls, 2);
+    await _recheck(tester, 'photo');
+    expect(api.mediaStatusCalls, 3);
     expect(find.text('Hochgeladen: photos_late.jpeg'), findsOneWidget);
     expect(_submitEnabled(tester), isTrue);
   });
@@ -497,4 +541,161 @@ void main() {
     );
     expect(find.textContaining('http://mock'), findsNothing);
   });
+
+  group('round 2: baseline and unknown state', () {
+    testWidgets('A attached, B ends unknown: tile tap and retry are blocked, A is not shown as current',
+        (tester) async {
+      final api = _SubmissionMockApi();
+      var picks = 0;
+      await _pump(tester, api, picker: (_) async {
+        picks++;
+        return PickedMedia.fromBytes(_jpeg(), 'photo.jpg');
+      });
+      await _attachPhoto(tester, api, 'photos_A.jpeg');
+      expect(find.text('Hochgeladen: photos_A.jpeg'), findsOneWidget);
+
+      // B: body sent, timeout; the server still returns A.
+      api.mediaStatus.add(_media(photo: 'photos_A.jpeg'));
+      await _photoTimesOutAfterBody(tester, api);
+      expect(find.text(_unknownText), findsOneWidget);
+      expect(find.text('Hochgeladen: photos_A.jpeg'), findsNothing);
+      expect(find.byKey(const Key('upload-retry-photo')), findsNothing);
+      expect(_submitEnabled(tester), isFalse);
+
+      await tester.tap(find.text('Testfoto (optional)'));
+      await tester.pumpAndSettle();
+      expect(picks, 2);
+      expect(api.uploads, hasLength(2));
+    });
+
+    testWidgets(
+        'manual re-check still showing A settles as not stored; a later failure with the server '
+        'still on A never renders done', (tester) async {
+      final api = _SubmissionMockApi();
+      await _pump(tester, api, picker: _pickJpeg);
+      await tester.tap(find.byType(Checkbox));
+      await tester.pump();
+      await _attachPhoto(tester, api, 'photos_A.jpeg');
+
+      api.mediaStatus.add(_media(photo: 'photos_A.jpeg'));
+      await _photoTimesOutAfterBody(tester, api);
+      expect(find.text(_unknownText), findsOneWidget);
+
+      // Manual re-check: two reads, both still A -> B was not stored.
+      api.mediaStatus.addAll([_media(photo: 'photos_A.jpeg'), _media(photo: 'photos_A.jpeg')]);
+      await _recheck(tester, 'photo');
+      expect(find.text(_unknownText), findsNothing);
+      expect(find.text('Upload fehlgeschlagen. Bitte versuchen Sie es erneut.'), findsOneWidget);
+      expect(find.text('Weiterhin gespeichert: photos_A.jpeg'), findsOneWidget);
+      expect(find.text('Hochgeladen: photos_A.jpeg'), findsNothing);
+      expect(_submitEnabled(tester), isTrue);
+
+      // C: body sent, timeout, server still returns A -> unknown again, never done.
+      api.mediaStatus.add(_media(photo: 'photos_A.jpeg'));
+      await _photoTimesOutAfterBody(tester, api);
+      expect(find.text(_unknownText), findsOneWidget);
+      expect(find.textContaining('photos_A.jpeg'), findsNothing);
+      expect(find.byIcon(Icons.check_circle), findsNothing);
+      expect(_submitEnabled(tester), isFalse);
+    });
+
+    testWidgets('replacement after a status read failure: server returns A -> still unknown, not done',
+        (tester) async {
+      final api = _SubmissionMockApi();
+      await _pump(tester, api, picker: _pickJpeg);
+      await _attachPhoto(tester, api, 'photos_A.jpeg');
+
+      // B: timeout and the status read fails -> unknown, baseline A kept.
+      api.mediaStatus.add(Exception('offline'));
+      await _photoTimesOutAfterBody(tester, api);
+      expect(find.text(_unknownText), findsOneWidget);
+
+      // Re-check now returns A twice: B not stored; A is still the baseline.
+      api.mediaStatus.addAll([_media(photo: 'photos_A.jpeg'), _media(photo: 'photos_A.jpeg')]);
+      await _recheck(tester, 'photo');
+      expect(find.text('Hochgeladen: photos_A.jpeg'), findsNothing);
+      expect(find.text('Weiterhin gespeichert: photos_A.jpeg'), findsOneWidget);
+    });
+
+    testWidgets('manual re-check with two different reads stays unknown', (tester) async {
+      final api = _SubmissionMockApi();
+      await _pump(tester, api, picker: _pickJpeg);
+      api.mediaStatus.add(_media());
+      await _photoTimesOutAfterBody(tester, api);
+      expect(find.text(_unknownText), findsOneWidget);
+
+      api.mediaStatus.addAll([_media(), _media(photo: 'photos_B.jpeg')]);
+      await _recheck(tester, 'photo');
+      expect(find.text(_unknownText), findsOneWidget);
+      expect(_submitEnabled(tester), isFalse);
+    });
+
+    testWidgets('a 2xx without an object name is reconciled with the server', (tester) async {
+      final api = _SubmissionMockApi();
+      await _pump(tester, api, picker: _pickJpeg);
+      api.mediaStatus.add(_media(photo: 'photos_srv.jpeg'));
+      await tester.tap(find.text('Testfoto (optional)'));
+      await tester.pump();
+      api.uploads.single.result.complete({'success': true});
+      await tester.pumpAndSettle();
+      expect(api.mediaStatusCalls, 1);
+      expect(find.text('Hochgeladen: photos_srv.jpeg'), findsOneWidget);
+    });
+
+    testWidgets('slots are initialised from the server when the screen opens', (tester) async {
+      final api = _SubmissionMockApi()..initialMedia = _media(idFront: 'identification_old.jpeg');
+      await _pump(tester, api, picker: _pickJpeg);
+      expect(find.text('Hochgeladen: identification_old.jpeg'), findsOneWidget);
+      expect(_submitEnabled(tester), isTrue);
+    });
+
+    testWidgets('initial status read failure: all slots unknown, picking and submit blocked',
+        (tester) async {
+      var picks = 0;
+      final api = _SubmissionMockApi()..initialMedia = Exception('offline');
+      await _pump(tester, api, picker: (_) async {
+        picks++;
+        return null;
+      });
+      expect(find.text(_unknownText), findsWidgets);
+      expect(_submitEnabled(tester), isFalse);
+      await tester.tap(find.text('Testfoto (optional)'));
+      await tester.pumpAndSettle();
+      expect(picks, 0);
+
+      api.mediaStatus.addAll([_media(photo: 'photos_X.jpeg'), _media(photo: 'photos_X.jpeg')]);
+      await _recheck(tester, 'photo');
+      expect(find.text('Hochgeladen: photos_X.jpeg'), findsOneWidget);
+    });
+
+    testWidgets('validation of a picked file keeps other tiles and submit blocked', (tester) async {
+      final api = _SubmissionMockApi();
+      final head = Completer<void>();
+      await _pump(tester, api, picker: (_) async => _SlowHeadMedia(head.future));
+      await tester.tap(find.byType(Checkbox));
+      await tester.pump();
+      await tester.tap(find.text('Testfoto (optional)'));
+      await tester.pump();
+      await tester.pump();
+      expect(_submitEnabled(tester), isFalse);
+      await tester.tap(find.text('Ausweis Vorderseite'));
+      await tester.pump();
+      head.complete();
+      await tester.pumpAndSettle();
+      expect(api.uploads, hasLength(1));
+      expect(api.uploads.single.endpoint, 'add-rapid-test-photo');
+    });
+  });
+}
+
+/// A picked file whose header read waits for [gate].
+class _SlowHeadMedia extends PickedMedia {
+  final Future<void> gate;
+  _SlowHeadMedia(this.gate) : super(name: 'slow.jpg', size: 64, bytes: _jpeg());
+
+  @override
+  Future<Uint8List> readHead([int count = kMediaHeadBytes]) async {
+    await gate;
+    return super.readHead(count);
+  }
 }

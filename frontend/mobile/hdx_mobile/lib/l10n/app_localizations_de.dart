@@ -1935,13 +1935,18 @@ class AppLocalizationsDe extends AppLocalizations {
   String get testUploadChecking => 'Status wird geprüft …';
 
   @override
-  String get testUploadProcessing => 'Wird vom Server verarbeitet …';
-
-  @override
   String get testUploadCheckBeforeSubmit =>
       'Bitte prüfen Sie zuerst den Status aller Uploads.';
 
   @override
   String get testSubmitFailed =>
       'Der Test konnte nicht abgeschlossen werden. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.';
+
+  @override
+  String get testUploadFinishing => 'Upload wird abgeschlossen …';
+
+  @override
+  String testUploadRetained(String name) {
+    return 'Weiterhin gespeichert: $name';
+  }
 }

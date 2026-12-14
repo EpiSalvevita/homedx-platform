@@ -891,7 +891,15 @@
   "testUploadStatusUnknown": "Status unklar – bitte erneut prüfen",
   "testUploadRecheckAction": "Status erneut prüfen",
   "testUploadChecking": "Status wird geprüft …",
-  "testUploadProcessing": "Wird vom Server verarbeitet …",
   "testUploadCheckBeforeSubmit": "Bitte prüfen Sie zuerst den Status aller Uploads.",
-  "testSubmitFailed": "Der Test konnte nicht abgeschlossen werden. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut."
+  "testSubmitFailed": "Der Test konnte nicht abgeschlossen werden. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+  "testUploadFinishing": "Upload wird abgeschlossen …",
+  "testUploadRetained": "Weiterhin gespeichert: {name}",
+  "@testUploadRetained": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  }
 }

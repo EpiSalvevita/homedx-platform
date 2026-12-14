@@ -40,26 +40,36 @@ class TestSubmissionScreen extends StatefulWidget {
 
 enum _Slot { photo, video, idFront, idBack }
 
-/// idle: nothing attached (known); done: [objectName] confirmed on the server;
-/// failed: last attempt definitely not stored; checking: re-reading the
-/// server; unknown: the server state could not be established.
-enum _SlotStatus { idle, uploading, checking, done, failed, unknown }
+/// loading: first server read on open; idle: settled (shows the
+/// server-confirmed object, if any); uploading; checking: re-reading the
+/// server; done: a new upload confirmed by the server; failed: the last
+/// attempt was not stored (server-confirmed); unknown: the server state could
+/// not be established (picking and Submit blocked until re-checked).
+enum _SlotStatus { loading, idle, uploading, checking, done, failed, unknown }
 
 class _SlotState {
-  _SlotStatus status = _SlotStatus.idle;
+  _SlotStatus status = _SlotStatus.loading;
 
-  /// Object name the server is known to hold for this slot.
-  String? objectName;
+  /// Last object name the server confirmed for this slot (the baseline for
+  /// reconciliation). Kept while the slot is unknown, but not displayed then.
+  /// Never set from a guess: only from a 2xx upload response with a name or
+  /// from a status read.
+  String? confirmed;
 
-  /// Object name known before the current attempt (for reconciliation).
-  String? previous;
+  /// False until [confirmed] has been read from the server at least once.
+  bool confirmedKnown = false;
+
+  /// True once an upload was attempted for this slot (changes the wording for
+  /// a retained earlier file).
+  bool attempted = false;
   String? error;
 
   /// 0..1 while uploading.
   double? progress;
 
-  /// True once the whole request body was handed to the HTTP client; from
-  /// then on the server may store the file, so cancel is disabled.
+  /// True once the last attempt's whole request body was handed to the HTTP
+  /// client; from then on the server may store the file, so cancel is disabled
+  /// and an unanswered attempt is ambiguous.
   bool bodySent = false;
 
   /// Last picked file, kept so a failed upload can be retried as-is.
@@ -68,6 +78,9 @@ class _SlotState {
 }
 
 class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
+  /// Gap between the two reads of a manual re-check.
+  static const Duration recheckDelay = Duration(milliseconds: 1500);
+
   bool _agreement = false;
   bool _submitting = false;
   bool _picking = false;
@@ -79,14 +92,56 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
 
   bool _slotIs(Set<_SlotStatus> statuses) => _slots.values.any((s) => statuses.contains(s.status));
 
-  bool get _uploadBusy => _slotIs({_SlotStatus.uploading, _SlotStatus.checking});
+  bool get _uploadBusy =>
+      _slotIs({_SlotStatus.loading, _SlotStatus.uploading, _SlotStatus.checking});
 
   bool get _hasUnknown => _slotIs({_SlotStatus.unknown});
 
-  /// Blocks picking, retry and submit.
+  /// Blocks picking, retry, re-check and submit.
   bool get _busy => _picking || _submitting || _uploadBusy;
 
+  bool _canPick(_Slot slot) => !_busy && _slots[slot]!.status != _SlotStatus.unknown;
+
   static MediaKind _kindOf(_Slot slot) => slot == _Slot.video ? MediaKind.video : MediaKind.image;
+
+  static String? _serverName(TestMediaStatus status, _Slot slot) => switch (slot) {
+        _Slot.photo => status.photo,
+        _Slot.video => status.video,
+        _Slot.idFront => status.idFront,
+        _Slot.idBack => status.idBack,
+      };
+
+  @override
+  void initState() {
+    super.initState();
+    _loadInitialStatus();
+  }
+
+  /// Initialises every slot from the server, so files attached earlier (for
+  /// example before an app restart) are shown and used as the baseline.
+  Future<void> _loadInitialStatus() async {
+    try {
+      final status = await _testService.getMediaStatus(widget.rapidTestId);
+      if (!mounted) return;
+      setState(() {
+        for (final slot in _Slot.values) {
+          _slots[slot]!
+            ..confirmed = _serverName(status, slot)
+            ..confirmedKnown = true
+            ..status = _SlotStatus.idle;
+        }
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        for (final state in _slots.values) {
+          state
+            ..status = _SlotStatus.unknown
+            ..error = context.l10n.testUploadStatusUnknown;
+        }
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -117,51 +172,50 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
     );
   }
 
+  /// [_picking] stays true from opening the picker until the upload has
+  /// started (or validation failed), so nothing else can start in between.
   Future<void> _pickAndUpload(_Slot slot) async {
-    if (_busy) return;
+    if (!_canPick(slot)) return;
     final kind = _kindOf(slot);
     setState(() => _picking = true);
-    PickedMedia? media;
-    var pickFailed = false;
     try {
-      media = await _pick(kind);
-    } catch (_) {
-      pickFailed = true;
-    } finally {
-      if (mounted) setState(() => _picking = false);
-    }
-    if (!mounted) return;
-    // Re-check: nothing else may have started while the picker was open.
-    if (_busy) return;
-    if (pickFailed) {
-      _setFailed(slot, context.l10n.testUploadReadFailed, keepPending: false);
-      return;
-    }
-    if (media == null) return;
+      PickedMedia? media;
+      try {
+        media = await _pick(kind);
+      } catch (_) {
+        if (mounted) _setFailed(slot, context.l10n.testUploadReadFailed, keepPending: false);
+        return;
+      }
+      if (!mounted || media == null) return;
 
-    // Size first, from metadata only: an oversize file is never read.
-    final sizeError = validateMediaSize(media.size, kind);
-    if (sizeError != null) {
-      _setFailed(slot, _validationMessage(sizeError, kind), keepPending: false);
-      return;
+      // Size first, from metadata only: an oversize file is never read.
+      final sizeError = validateMediaSize(media.size, kind);
+      if (sizeError != null) {
+        _setFailed(slot, _validationMessage(sizeError, kind), keepPending: false);
+        return;
+      }
+      if (!media.isReadable) {
+        _setFailed(slot, context.l10n.testUploadReadFailed, keepPending: false);
+        return;
+      }
+      MediaValidationError? typeError;
+      try {
+        typeError = validateMediaHead(await media.readHead(), kind);
+      } catch (_) {
+        if (mounted) _setFailed(slot, context.l10n.testUploadReadFailed, keepPending: false);
+        return;
+      }
+      if (!mounted) return;
+      if (typeError != null) {
+        _setFailed(slot, _validationMessage(typeError, kind), keepPending: false);
+        return;
+      }
+      // Hand over from "picking" to "uploading" in one frame.
+      _picking = false;
+      await _upload(slot, media);
+    } finally {
+      if (mounted && _picking) setState(() => _picking = false);
     }
-    if (!media.isReadable) {
-      _setFailed(slot, context.l10n.testUploadReadFailed, keepPending: false);
-      return;
-    }
-    MediaValidationError? typeError;
-    try {
-      typeError = validateMediaHead(await media.readHead(), kind);
-    } catch (_) {
-      if (mounted) _setFailed(slot, context.l10n.testUploadReadFailed, keepPending: false);
-      return;
-    }
-    if (!mounted) return;
-    if (typeError != null) {
-      _setFailed(slot, _validationMessage(typeError, kind), keepPending: false);
-      return;
-    }
-    await _upload(slot, media);
   }
 
   void _setFailed(_Slot slot, String message, {required bool keepPending}) {
@@ -176,7 +230,7 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
 
   Future<void> _retry(_Slot slot) async {
     final media = _slots[slot]!.pending;
-    if (media == null || _busy) return;
+    if (media == null || !_canPick(slot)) return;
     await _upload(slot, media);
   }
 
@@ -190,12 +244,11 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
   Future<void> _upload(_Slot slot, PickedMedia media) async {
     final state = _slots[slot]!;
     final abort = Completer<void>();
-    final previous = state.objectName;
     setState(() {
       _error = null;
       state
         ..status = _SlotStatus.uploading
-        ..previous = previous
+        ..attempted = true
         ..progress = 0
         ..bodySent = false
         ..error = null
@@ -204,11 +257,11 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
     });
 
     void onProgress(int sent, int total) {
-      if (!mounted || total <= 0) return;
-      setState(() {
-        state.progress = (sent / total).clamp(0.0, 1.0);
-        if (sent >= total) state.bodySent = true;
-      });
+      if (total <= 0) return;
+      // Set synchronously (before the chunk is handed on), then repaint.
+      if (sent >= total) state.bodySent = true;
+      state.progress = (sent / total).clamp(0.0, 1.0);
+      if (mounted) setState(() {});
     }
 
     final service = _testService;
@@ -229,9 +282,19 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
               type: 'back', onProgress: onProgress, abortTrigger: abort.future);
       }
       if (!mounted) return;
+      if (name.isEmpty) {
+        // 2xx without an object name: the server answered after receiving the
+        // body, but we cannot tell what it stored.
+        state.bodySent = true;
+        await _reconcile(slot, service: service, cancelled: false,
+            message: context.l10n.testUploadFailed, manual: false);
+        return;
+      }
       setState(() => state
         ..status = _SlotStatus.done
-        ..objectName = name
+        ..confirmed = name
+        ..confirmedKnown = true
+        ..error = null
         ..pending = null);
     } catch (e) {
       if (!mounted) return;
@@ -261,9 +324,15 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
     return e is ApiException && e.statusCode >= 400 && e.statusCode < 500;
   }
 
-  /// Re-reads which file the server holds for [slot] after an ambiguous end
-  /// and shows that state. Never presents the old object as current while
-  /// the server may hold a new one.
+  /// Re-reads which file the server holds for [slot] and shows that state.
+  ///
+  /// Rules: "done" only when the server holds an object different from the
+  /// last server-confirmed baseline AND the attempt's body was fully sent.
+  /// Server still on the baseline after a fully sent body: unknown (it may
+  /// still be storing), except after a manual re-check with two matching
+  /// reads [recheckDelay] apart, which settles it as "not stored". A read
+  /// failure or two different reads: unknown. The baseline is never shown as
+  /// current while unknown.
   Future<void> _reconcile(
     _Slot slot, {
     TestService? service,
@@ -272,51 +341,69 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
     required bool manual,
   }) async {
     final state = _slots[slot]!;
-    final previous = state.previous;
+    final svc = service ?? _testService;
     setState(() => state
       ..status = _SlotStatus.checking
       ..error = null);
+
+    String? server;
     try {
-      final status = await (service ?? _testService).getMediaStatus(widget.rapidTestId);
-      if (!mounted) return;
-      final server = switch (slot) {
-        _Slot.photo => status.photo,
-        _Slot.video => status.video,
-        _Slot.idFront => status.idFront,
-        _Slot.idBack => status.idBack,
-      };
-      setState(() {
-        if (server != null && server != previous) {
-          // The new file was stored despite the error or cancel.
-          state
-            ..status = _SlotStatus.done
-            ..objectName = server
-            ..previous = server
-            ..pending = null
-            ..error = null;
-        } else if (state.bodySent && !manual) {
-          // Body fully sent: the server may still be storing it.
-          state
-            ..status = _SlotStatus.unknown
-            ..objectName = null
-            ..error = context.l10n.testUploadStatusUnknown;
-        } else {
-          state
-            ..objectName = server
-            ..previous = server
-            ..status = cancelled
-                ? (server != null ? _SlotStatus.done : _SlotStatus.idle)
-                : _SlotStatus.failed
-            ..error = cancelled ? context.l10n.testUploadCancelled : message;
-        }
-      });
+      server = _serverName(await svc.getMediaStatus(widget.rapidTestId), slot);
+      if (manual) {
+        await Future<void>.delayed(recheckDelay);
+        final again = _serverName(await svc.getMediaStatus(widget.rapidTestId), slot);
+        if (again != server) throw StateError('server state still changing');
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() => state
         ..status = _SlotStatus.unknown
-        ..objectName = null
         ..error = context.l10n.testUploadStatusUnknown);
+      return;
     }
+    if (!mounted) return;
+
+    setState(() {
+      final baseline = state.confirmed;
+      if (!state.confirmedKnown) {
+        // Never had a server read (initial read failed): take it as is.
+        state
+          ..status = _SlotStatus.idle
+          ..confirmed = server
+          ..confirmedKnown = true
+          ..error = null;
+      } else if (server != baseline) {
+        if (state.attempted && state.bodySent) {
+          // The new file was stored despite the error or cancel.
+          state
+            ..status = _SlotStatus.done
+            ..confirmed = server
+            ..pending = null
+            ..error = null;
+        } else if (manual) {
+          // Changed without our body being sent (another device?): show the
+          // server's file as the current state, not as this upload.
+          state
+            ..status = _SlotStatus.idle
+            ..confirmed = server
+            ..error = null;
+        } else {
+          state
+            ..status = _SlotStatus.unknown
+            ..error = context.l10n.testUploadStatusUnknown;
+        }
+      } else if (state.attempted && state.bodySent && !manual) {
+        // Body fully sent but nothing new yet: the server may still store it.
+        state
+          ..status = _SlotStatus.unknown
+          ..error = context.l10n.testUploadStatusUnknown;
+      } else {
+        // Server confirms nothing new was stored; the baseline stays.
+        state
+          ..status = cancelled ? _SlotStatus.idle : _SlotStatus.failed
+          ..error = cancelled ? context.l10n.testUploadCancelled : message;
+      }
+    });
   }
 
   Future<void> _recheck(_Slot slot) async {
@@ -490,11 +577,13 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
               backgroundColor: AppTheme.primaryLight,
             ),
             const SizedBox(height: 4),
+            // Neutral wording: on web the browser may still be buffering.
             Text(state.bodySent
-                ? context.l10n.testUploadProcessing
+                ? context.l10n.testUploadFinishing
                 : context.l10n.testUploadProgress(percent)),
           ],
         );
+      case _SlotStatus.loading:
       case _SlotStatus.checking:
         return Text(context.l10n.testUploadChecking);
       case _SlotStatus.unknown:
@@ -515,7 +604,10 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
                     : AppTheme.textColorSecondary,
               ),
             ),
-          if (state.objectName != null) Text(context.l10n.testUploadedAs(state.objectName!)),
+          if (state.confirmed != null)
+            Text(state.status == _SlotStatus.done || !state.attempted
+                ? context.l10n.testUploadedAs(state.confirmed!)
+                : context.l10n.testUploadRetained(state.confirmed!)),
         ];
         if (lines.isEmpty) return null;
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: lines);
@@ -531,6 +623,7 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
           tooltip: context.l10n.testUploadCancelAction,
           onPressed: state.bodySent ? null : () => _cancel(slot),
         );
+      case _SlotStatus.loading:
       case _SlotStatus.checking:
         return const SizedBox(
           width: 24,
@@ -552,7 +645,7 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
           onPressed: _busy ? null : () => _retry(slot),
         );
       default:
-        final done = state.objectName != null;
+        final done = state.confirmed != null;
         return Icon(
           done ? Icons.check_circle : Icons.upload_file,
           color: done ? AppTheme.successColor : AppTheme.primaryColor,
@@ -571,7 +664,7 @@ class _TestSubmissionScreenState extends State<TestSubmissionScreen> {
         title: Text(label),
         subtitle: _subtitle(slot, state),
         trailing: _trailing(slot, state),
-        onTap: _busy ? null : () => _pickAndUpload(slot),
+        onTap: _canPick(slot) ? () => _pickAndUpload(slot) : null,
       ),
     );
   }

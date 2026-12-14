@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../models/test_type.dart';
 import '../models/user_test_result.dart';
-import '../core/api_service.dart' show ApiService, ApiException;
+import '../core/api_service.dart' show ApiService, ApiException, UnauthorizedException;
 import '../utils/media_upload_validation.dart' show PickedMedia;
 
 /// Web demo builds only (`--dart-define=HDX_RESULTS_DEMO=true`): show
@@ -12,7 +12,12 @@ const bool kResultsDemoBuild = bool.fromEnvironment('HDX_RESULTS_DEMO');
 class TestService {
   final ApiService _apiService;
 
-  TestService(this._apiService);
+  /// Whether synthetic samples may replace an empty or failed first page.
+  /// Only web demo builds; overridable in tests.
+  final bool _demoSamples;
+
+  TestService(this._apiService, {@visibleForTesting bool? demoSamples})
+      : _demoSamples = demoSamples ?? (kIsWeb && kResultsDemoBuild);
 
   /// Get list of available test types from backend
   Future<List<TestType>> getTestTypes() async {
@@ -128,13 +133,14 @@ class TestService {
         return TestHistoryPage(mockUserTestResults(), null);
       }
       return TestHistoryPage(results, nextCursor);
+    } on UnauthorizedException {
+      // Never mask an auth failure with samples (the 401 handler logs out).
+      rethrow;
     } on ApiException {
       if (_demoSamples && isFirstPage) return TestHistoryPage(mockUserTestResults(), null);
       rethrow;
     }
   }
-
-  static bool get _demoSamples => kIsWeb && kResultsDemoBuild;
 
   /// Synthetic sample results, shown only in web demo builds
   /// (`--dart-define=HDX_RESULTS_DEMO=true`), never for a real user.

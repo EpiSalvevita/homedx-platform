@@ -3572,12 +3572,6 @@ abstract class AppLocalizations {
   /// **'Status wird geprüft …'**
   String get testUploadChecking;
 
-  /// No description provided for @testUploadProcessing.
-  ///
-  /// In de, this message translates to:
-  /// **'Wird vom Server verarbeitet …'**
-  String get testUploadProcessing;
-
   /// No description provided for @testUploadCheckBeforeSubmit.
   ///
   /// In de, this message translates to:
@@ -3589,6 +3583,18 @@ abstract class AppLocalizations {
   /// In de, this message translates to:
   /// **'Der Test konnte nicht abgeschlossen werden. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.'**
   String get testSubmitFailed;
+
+  /// No description provided for @testUploadFinishing.
+  ///
+  /// In de, this message translates to:
+  /// **'Upload wird abgeschlossen …'**
+  String get testUploadFinishing;
+
+  /// No description provided for @testUploadRetained.
+  ///
+  /// In de, this message translates to:
+  /// **'Weiterhin gespeichert: {name}'**
+  String testUploadRetained(String name);
 }
 
 class _AppLocalizationsDelegate

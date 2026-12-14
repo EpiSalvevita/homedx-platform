@@ -49,6 +49,8 @@ Copy the whole `deploy/nas` folder to the NAS (SCP, SMB share, or git pull on NA
 
 `API_BASE_URL` is **baked into** the web/APK build — rebuild if the NAS IP changes.
 
+**Sample results (`HDX_RESULTS_DEMO`).** The web app can show synthetic sample results in the Ergebnisse list when the history is empty or fails to load. This is off by default, and the NAS preview build leaves it off because it runs against a real backend with real logins: a real user must never see invented results. For a pure demo build without real users, run `HDX_RESULTS_DEMO=true HOMEDX_NAS_IP=… ./build-artifacts.sh` (passes `--dart-define=HDX_RESULTS_DEMO=true` to the web build only). Even then, samples never replace a session error (401); the app logs out instead.
+
 ## 3. Start the stack on the NAS
 
 On the NAS (SSH or Ugreen Docker UI → Compose):

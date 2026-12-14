@@ -274,9 +274,11 @@ class ApiService {
       for (var i = 0; i < data.length; i += _uploadChunkBytes) {
         if (isAborted()) return;
         final end = i + _uploadChunkBytes < data.length ? i + _uploadChunkBytes : data.length;
-        yield data is Uint8List ? Uint8List.sublistView(data, i, end) : data.sublist(i, end);
+        // Report before yielding: once the final chunk is handed on, the
+        // caller must already treat the body as sent (cancel disabled).
         sent += end - i;
         onProgress?.call(sent, total);
+        yield data is Uint8List ? Uint8List.sublistView(data, i, end) : data.sublist(i, end);
       }
     }
   }

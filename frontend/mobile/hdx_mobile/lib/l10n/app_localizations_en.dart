@@ -1913,13 +1913,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get testUploadChecking => 'Checking status…';
 
   @override
-  String get testUploadProcessing => 'Being processed by the server…';
-
-  @override
   String get testUploadCheckBeforeSubmit =>
       'Please check the status of all uploads first.';
 
   @override
   String get testSubmitFailed =>
       'The test could not be completed. Please check your connection and try again.';
+
+  @override
+  String get testUploadFinishing => 'Finishing upload…';
+
+  @override
+  String testUploadRetained(String name) {
+    return 'Still stored: $name';
+  }
 }
