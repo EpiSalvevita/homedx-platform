@@ -25,11 +25,14 @@ dependencies {
 
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    // Plain JVM unit tests (src/test): ReceiverExportPolicyTest
+    testImplementation("junit:junit:4.13.2")
 }
 
 android {
     namespace = "com.homedx.app"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = maxOf(flutter.compileSdkVersion, 36)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -49,9 +52,11 @@ android {
     defaultConfig {
         applicationId = "com.homedx.app"
         minSdk = maxOf(flutter.minSdkVersion, 26)
-        // Cube SDK's FTDI driver uses registerReceiver() without RECEIVER_EXPORTED flag,
-        // which crashes on targetSdk 34+. Pin to 33 until the vendor updates the SDK.
-        targetSdk = 33
+        // Google Play: new apps and app updates must target API 36 since 2026-08-31.
+        // The Cube SDK's FTDI D2xx driver calls registerReceiver() without an export flag,
+        // which throws on targetSdk 34+; HdxApplication adds RECEIVER_NOT_EXPORTED for it
+        // (see ReceiverExportPolicy). Hardware-test with a Cube before raising this further.
+        targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
