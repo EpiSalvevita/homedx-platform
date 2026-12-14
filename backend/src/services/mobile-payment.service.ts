@@ -272,6 +272,7 @@ export class MobilePaymentService {
       title: 'Zahlung erfolgreich',
       message: 'Ihre Zahlung wurde bestätigt.',
       data: { paymentId: linked.id },
+      push: { route: 'payment', id: linked.id },
     });
   }
 
@@ -315,6 +316,7 @@ export class MobilePaymentService {
       title: 'Zahlung erfolgreich',
       message: `Ihre Zahlung über ${payment.amount} ${payment.currency} wurde bestätigt.`,
       data: { paymentId: payment.id },
+      push: { route: 'payment', id: payment.id },
     });
   }
 

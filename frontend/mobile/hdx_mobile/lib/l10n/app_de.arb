@@ -604,6 +604,8 @@
   "notifTapHint": "Tippen Sie auf eine Meldung, um sie als gelesen zu markieren.",
   "notifEmptyTitle": "Keine Benachrichtigungen",
   "notifEmptyMessage": "Sie sind auf dem neuesten Stand.",
+  "pushForegroundNotice": "Sie haben eine neue Benachrichtigung",
+  "pushForegroundView": "Ansehen",
   "profileSaved": "Profil gespeichert",
   "profileErrorWith": "Fehler: {message}",
   "@profileErrorWith": {

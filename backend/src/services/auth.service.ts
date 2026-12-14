@@ -164,10 +164,17 @@ export class AuthService {
         passwordResetTokenHash: null,
         passwordResetExpiresAt: null,
         tokenVersion: user.tokenVersion + 1,
+        // Sessions are invalidated, so the device must stop receiving pushes too.
+        pushToken: null,
       },
     });
 
     return { message: passwordResetSuccessMessage(lang) };
+  }
+
+  /** Logout: stop pushing to this account's device. TODO(account deletion, PR #46): also clear pushToken there. */
+  async clearPushToken(userId: string): Promise<void> {
+    await this.prisma.user.updateMany({ where: { id: userId }, data: { pushToken: null } });
   }
 
   async signup(

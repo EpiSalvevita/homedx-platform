@@ -1385,6 +1385,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get notifEmptyMessage => 'Sie sind auf dem neuesten Stand.';
 
   @override
+  String get pushForegroundNotice => 'Sie haben eine neue Benachrichtigung';
+
+  @override
+  String get pushForegroundView => 'Ansehen';
+
+  @override
   String get profileSaved => 'Profil gespeichert';
 
   @override

@@ -6,6 +6,11 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// google-services.json is gitignored. Without it the build (and app) still work, push is off.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 // Release signing (see docs/RELEASE_SIGNING.md).
 // android/key.properties (gitignored) supplies storeFile, storePassword, keyAlias, keyPassword.
 // Without it a release build FAILS, unless HDX_CI_DEBUG_SIGN=1 is set (CI / LAN preview only,

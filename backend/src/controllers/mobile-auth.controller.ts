@@ -212,6 +212,12 @@ export class MobileAuthController {
     if (!req.user?.sub) {
       return { success: false, error: 'Invalid token' };
     }
+    try {
+      await this.authService.clearPushToken(req.user.sub);
+    } catch {
+      // Logout must succeed even if the token cleanup fails.
+      this.logger.warn(`Push token cleanup on logout failed userId=${req.user.sub}`);
+    }
     res.clearCookie(AUTH_COOKIE_NAME, getAuthCookieClearOptions());
     return { success: true };
   }

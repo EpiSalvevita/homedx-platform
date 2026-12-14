@@ -6,7 +6,10 @@ import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'config/stripe_init.dart';
-import 'config/push_init.dart';
+import 'config/push_gateway.dart';
+import 'config/push_route.dart';
+import 'services/push_service.dart';
+import 'widgets/push_notice.dart';
 import 'config/app_theme.dart';
 import 'l10n/app_localizations.dart';
 import 'config/app_router.dart';
@@ -59,10 +62,6 @@ Future<void> main() async {
 
   await authProvider.initialize();
 
-  if (!kIsWeb && authProvider.isAuthenticated) {
-    await initPush(notificationService);
-  }
-
   runApp(
     MyApp(
       localeProvider: localeProvider,
@@ -73,6 +72,7 @@ Future<void> main() async {
       authService: authService,
       paymentService: paymentService,
       notificationProvider: notificationProvider,
+      notificationService: notificationService,
     ),
   );
 }
@@ -86,6 +86,7 @@ class MyApp extends StatefulWidget {
   final AuthService authService;
   final PaymentService paymentService;
   final NotificationProvider notificationProvider;
+  final NotificationService notificationService;
 
   const MyApp({
     super.key,
@@ -97,19 +98,81 @@ class MyApp extends StatefulWidget {
     required this.authService,
     required this.paymentService,
     required this.notificationProvider,
+    required this.notificationService,
   });
 
   @override
   State<MyApp> createState() => _MyAppState();
 }
 
-class _MyAppState extends State<MyApp> {
+class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   late final GoRouter _router;
+  late final PushController _push;
+  final GlobalKey<ScaffoldMessengerState> _messengerKey =
+      GlobalKey<ScaffoldMessengerState>();
+  bool _pushWasAuthenticated = false;
 
   @override
   void initState() {
     super.initState();
     _router = AppRouter.createRouter(widget.authProvider);
+    _push = PushController(
+      gateway: createPushGateway(),
+      api: widget.notificationService,
+      isDoctor: () => widget.authProvider.isDoctor,
+      navigate: _router.go,
+      isBusy: () => PushRoute.isUninterruptible(
+        _router.routeInformationProvider.value.uri.path,
+      ),
+      onForeground: _showForegroundNotice,
+      onOpened: widget.notificationProvider.refresh,
+    );
+    WidgetsBinding.instance.addObserver(this);
+    widget.authProvider.beforeLogout = _push.stop;
+    widget.authProvider.addListener(_syncPush);
+    // Start after the first frame so the router exists for tap navigation.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncPush());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && widget.authProvider.isAuthenticated) {
+      widget.notificationProvider.refresh();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.authProvider.removeListener(_syncPush);
+    super.dispose();
+  }
+
+  void _syncPush() {
+    final authed = widget.authProvider.isAuthenticated;
+    if (authed == _pushWasAuthenticated) return;
+    _pushWasAuthenticated = authed;
+    if (authed && !kIsWeb) {
+      _push.start();
+    }
+  }
+
+  void _showForegroundNotice(PushMessage message) {
+    widget.notificationProvider.refresh();
+    final messenger = _messengerKey.currentState;
+    final context = _messengerKey.currentContext;
+    if (messenger == null || context == null) return;
+    final l10n = AppLocalizations.of(context);
+    final location = PushRoute.parse(
+      message.data,
+      isDoctor: widget.authProvider.isDoctor,
+    );
+    showPushForegroundNotice(
+      messenger,
+      l10n,
+      location: location,
+      onView: _router.go,
+    );
   }
 
   @override
@@ -133,6 +196,7 @@ class _MyAppState extends State<MyApp> {
             debugShowCheckedModeBanner: false,
             theme: AppTheme.lightTheme,
             scrollBehavior: const AppScrollBehavior(),
+            scaffoldMessengerKey: _messengerKey,
             routerConfig: _router,
             locale: locale,
             supportedLocales: AppLocalizations.supportedLocales,

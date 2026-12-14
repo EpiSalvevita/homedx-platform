@@ -63,9 +63,9 @@ Snapshot of what exists today in the backend vs the Flutter app, plus a short ba
 
 ### Notifications
 
-- **Backend:** `list-notifications`, `get-unread-notification-count`, `mark-notification-read`, `mark-all-notifications-read`, `register-push-token`
-- **App:** in-app inbox; push registration optional (Firebase may be off)
-- **Gap:** reliable FCM/APNs in all builds; richer badge/deep-link behavior
+- **Backend:** `list-notifications`, `get-unread-notification-count`, `mark-notification-read`, `mark-all-notifications-read`, `register-push-token`, `unregister-push-token`; PHI-free push (generic text + `{route, id}`), dead tokens removed on FCM `registration-token-not-registered`
+- **App:** in-app inbox; push is optional (`FIREBASE_ENABLED` plus bundled config): permission after login, token register/refresh/unregister, in-app notice and badge refresh in foreground, tap opens a whitelisted route
+- **Gap:** appointment events create in-app notifications only (no push yet); iOS push needs a paid Apple account (see `docs/IOS_SETUP.md`); no end-to-end delivery test on real devices
 
 ### File uploads
 

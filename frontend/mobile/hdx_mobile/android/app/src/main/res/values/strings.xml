@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">homeDX</string>
+    <string name="notification_channel_name">Notifications</string>
+    <string name="notification_channel_description">Alerts about your tests, appointments and payments</string>
 </resources>

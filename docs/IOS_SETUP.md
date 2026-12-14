@@ -55,6 +55,22 @@ bundle id or signing team.
 3. After the first install: Settings > General > VPN & Device Management > trust your developer profile.
 4. `flutter run --release` from `frontend/mobile/hdx_mobile`.
 
+## Push notifications (optional)
+
+Push needs a **paid Apple Developer account**: the `aps-environment` entitlement (Runner target >
+Signing & Capabilities > + Capability > Push Notifications, plus Background Modes > Remote
+notifications) cannot be provisioned with a free Personal Team. For that reason the repo does **not**
+contain a `Runner.entitlements` file; adding it would break free-account builds. Steps for a paid account:
+
+1. Add the Push Notifications capability in Xcode (creates `Runner.entitlements` locally; do not commit it
+   unless the team agrees to require a paid account).
+2. In Firebase console > Project settings > Cloud Messaging, upload an APNs auth key (.p8).
+3. Download `GoogleService-Info.plist` into `ios/Runner/` and add it to the Runner target (gitignored).
+4. Set `FIREBASE_ENABLED=true` in `.env` and rebuild. **Never set it without the plist**: Firebase aborts
+   natively on iOS when the plist is missing.
+
+Free-account builds run fine without any of this; push stays off and in-app notifications still work.
+
 ## Store distribution (paid account)
 
 For TestFlight and App Store builds you need a paid Apple Developer Program membership.

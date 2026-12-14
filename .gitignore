@@ -20,6 +20,10 @@ backend/uploads/
 # Local gitleaks binary (scripts/install-git-hooks.sh)
 scripts/gitleaks
 
+# Firebase client config (per environment, never commit)
+**/google-services.json
+**/GoogleService-Info.plist
+
 # Environment
 .env
 backend/.env
