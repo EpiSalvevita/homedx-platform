@@ -68,3 +68,16 @@ vendor/cube-windows/
 # Local dev server logs
 /backend.log
 /web.log
+
+# Release signing material (never commit)
+*.jks
+*.keystore
+key.properties
+frontend/mobile/hdx_mobile/ios/Flutter/Signing.xcconfig
+*.p12
+*.mobileprovision
+*.p8
+frontend/mobile/hdx_mobile/ios/**/*.pem
+frontend/mobile/hdx_mobile/ios/**/*.cer
+frontend/mobile/hdx_mobile/android/**/*.pem
+frontend/mobile/hdx_mobile/android/**/*.cer

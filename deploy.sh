@@ -310,7 +310,9 @@ if [ "$START_MOBILE" = true ]; then
         grep -E '^[[:space:]]*API_BASE_URL=' "$FLUTTER_APP/.env" | head -1 || true
     fi
     print_info "To run on a device: cd $FLUTTER_APP && flutter run"
-    print_info "Release install: cd $FLUTTER_APP && flutter run --release -d <deviceId>"
+    # Android release needs android/key.properties; for a local non-store test install only, prefix
+    # HDX_CI_DEBUG_SIGN=1 (debug-signed). Deliberately not set here.
+    print_info "Release install: cd $FLUTTER_APP && flutter run --release -d <deviceId>  (Android: needs android/key.properties, or HDX_CI_DEBUG_SIGN=1 for a local non-store test build; see docs/RELEASE_SIGNING.md)"
     if [ "$START_BACKEND" = false ]; then
         print_mobile_network_hints
     fi

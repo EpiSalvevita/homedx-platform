@@ -118,8 +118,12 @@ flutter run
 #### Android APK
 ```bash
 flutter build apk --debug
-flutter build apk --release
+# Release needs android/key.properties (see docs/RELEASE_SIGNING.md). For a local, NON-store test
+# build only, sign with the debug key instead:
+HDX_CI_DEBUG_SIGN=1 flutter build apk --release
 ```
+Store builds: `flutter build appbundle --release` with a real `key.properties` (debug signing is refused for bundles).
+Also `flutter run --release` needs `key.properties` or `HDX_CI_DEBUG_SIGN=1` on Android.
 
 #### iOS (macOS only)
 ```bash
