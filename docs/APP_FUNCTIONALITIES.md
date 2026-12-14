@@ -39,9 +39,11 @@ Snapshot of what exists today in the backend vs the Flutter app, plus a short ba
 
 ### Payments
 
-- **Backend:** `get-payment-amount`, `create-payment`, `get-payment`, `list-payments`, Stripe intent/confirm, PayPal create/capture, `update-payment`; webhooks `/webhooks/stripe`, `/webhooks/paypal`
-- **App:** shop/checkout via `PaymentService` (Stripe SDK, PayPal WebView); payment history screen
-- **Gap:** refunds; receipt polish; shop catalog still partly mocked (`shop_service.dart`)
+- **Backend:** `get-product-list`, `get-payment-amount`, `create-payment`, `get-payment`, `list-payments`, Stripe intent/confirm, PayPal create/capture, `update-payment`, `refund-payment` (ADMIN); webhooks `/webhooks/stripe`, `/webhooks/paypal` (incl. refund events)
+- **Catalogue:** `Product` table, prices in `backend/src/config/product-catalogue.ts` (`npm run seed:products`). `create-payment` prices carts and the rapid-test fee server-side; client prices are ignored
+- **Refunds:** full or partial, idempotent, never above the captured amount; statuses `PARTIALLY_REFUNDED` / `REFUNDED` derived from `Refund` rows and converged by webhooks
+- **App:** shop loads the catalogue from the backend (loading/error/retry states); checkout via `PaymentService` (Stripe SDK, PayPal WebView); payment history and detail show refunded / partially refunded and the refunded amount
+- **Gap:** no admin UI for refunds (API only); no refund notification to the user; stock is not tracked; receipt polish
 
 ### Certificates
 
@@ -93,12 +95,12 @@ Rough order for product work — not a commitment.
 
 1. Complete rapid-test submission UI (media + review step)
 2. Harden push (Firebase) across release builds
-3. Shop catalog from real backend data (replace mock `shop_service`)
+3. ~~Shop catalog from real backend data~~ (done: `get-product-list`)
 4. Paginated test-history API (Ergebnisse already lists `lastTests`)
 
 **Medium**
 
-5. Refunds / receipt polish
+5. Receipt polish; admin UI for refunds (API done: `refund-payment`)
 6. Dashboard summary (recent tests, unread notification count)
 7. Terms acceptance on signup (if required)
 8. QR scanner (kit / certificate) if product needs it

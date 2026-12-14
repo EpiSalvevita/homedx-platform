@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   Client,
   OrdersController,
+  PaymentsController,
   Environment,
   OrderApplicationContextUserAction,
   CheckoutPaymentIntent,
@@ -11,6 +12,7 @@ import {
 @Injectable()
 export class PayPalService {
   private ordersController: OrdersController | null = null;
+  private paymentsController: PaymentsController | null = null;
 
   constructor() {
     const clientId = process.env.PAYPAL_CLIENT_ID;
@@ -31,6 +33,7 @@ export class PayPalService {
         },
       });
       this.ordersController = new OrdersController(client);
+      this.paymentsController = new PaymentsController(client);
     } catch (error) {
       console.error('Failed to initialize PayPal client:', error);
     }
@@ -155,6 +158,60 @@ export class PayPalService {
       console.error('PayPal order retrieval error:', error);
       throw new Error(`Failed to get PayPal order: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
+  }
+
+  /**
+   * Refund (part of) a captured payment. amountCents is in the smallest currency unit.
+   * requestId is sent as PayPal-Request-Id, so a retried call cannot refund twice.
+   */
+  async refundCapture(params: {
+    captureId: string;
+    amountCents: number;
+    currency: string;
+    requestId: string;
+  }): Promise<{ id?: string; status?: string }> {
+    if (!this.paymentsController) {
+      throw new Error('PayPal is not configured.');
+    }
+
+    const response = await this.paymentsController.refundCapturedPayment({
+      captureId: params.captureId,
+      paypalRequestId: params.requestId,
+      prefer: 'return=representation',
+      body: {
+        amount: {
+          currencyCode: params.currency.toUpperCase(),
+          value: (params.amountCents / 100).toFixed(2),
+        },
+      },
+    });
+
+    if (response.statusCode !== 201 && response.statusCode !== 200) {
+      throw new Error(`PayPal refund failed with status ${response.statusCode}`);
+    }
+
+    return { id: response.result?.id, status: response.result?.status };
+  }
+
+  /**
+   * First capture id of an order (SDK models are camelCase; raw REST payloads
+   * are snake_case, so both are accepted).
+   */
+  static extractCaptureId(order: unknown): string | undefined {
+    const capture = PayPalService.firstCapture(order);
+    return typeof capture?.id === 'string' ? capture.id : undefined;
+  }
+
+  static extractCaptureStatus(order: unknown): string | undefined {
+    const capture = PayPalService.firstCapture(order);
+    return typeof capture?.status === 'string' ? capture.status : undefined;
+  }
+
+  private static firstCapture(order: unknown): { id?: unknown; status?: unknown } | undefined {
+    type Units = Array<{ payments?: { captures?: Array<{ id?: unknown; status?: unknown }> } }>;
+    const o = order as { purchaseUnits?: Units; purchase_units?: Units } | null | undefined;
+    const units = o?.purchaseUnits ?? o?.purchase_units;
+    return units?.[0]?.payments?.captures?.[0];
   }
 
   /**

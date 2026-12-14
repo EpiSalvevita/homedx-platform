@@ -170,6 +170,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get statusRefunded => 'Erstattet';
 
   @override
+  String get statusPartiallyRefunded => 'Teilweise erstattet';
+
+  @override
+  String get refundedAmountLabel => 'Erstatteter Betrag';
+
+  @override
   String get statusCancelled => 'Storniert';
 
   @override

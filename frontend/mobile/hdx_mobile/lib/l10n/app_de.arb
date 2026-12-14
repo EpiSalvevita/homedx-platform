@@ -70,6 +70,8 @@
   "statusPending": "Ausstehend",
   "statusFailed": "Fehlgeschlagen",
   "statusRefunded": "Erstattet",
+  "statusPartiallyRefunded": "Teilweise erstattet",
+  "refundedAmountLabel": "Erstatteter Betrag",
   "statusCancelled": "Storniert",
   "statusUnknown": "Unbekannt",
   "paymentsTitle": "Zahlungen",

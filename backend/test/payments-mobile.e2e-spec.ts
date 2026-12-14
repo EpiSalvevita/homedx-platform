@@ -17,6 +17,7 @@ import { DoctorService } from '../src/services/doctor.service';
 import { AppointmentService } from '../src/services/appointment.service';
 import { CubeService } from '../src/services/cube.service';
 import { MobilePaymentService } from '../src/services/mobile-payment.service';
+import { RefundService } from '../src/services/refund.service';
 import { MobileTestService } from '../src/services/mobile-test.service';
 import { MobileCertificateService } from '../src/services/mobile-certificate.service';
 import { MobileNotificationService } from '../src/services/mobile-notification.service';
@@ -59,6 +60,7 @@ async function buildApp(): Promise<INestApplication> {
       { provide: DoctorService, useValue: {} },
       { provide: AppointmentService, useValue: {} },
       { provide: MobilePaymentService, useValue: mobilePaymentService },
+      { provide: RefundService, useValue: {} },
       { provide: MobileTestService, useValue: {} },
       { provide: MobileCertificateService, useValue: { issueForRapidTest: jest.fn() } },
       { provide: MobileNotificationService, useValue: { notifyUser: jest.fn() } },
@@ -129,6 +131,7 @@ describe('Mobile payment REST (e2e)', () => {
         { provide: DoctorService, useValue: {} },
         { provide: AppointmentService, useValue: {} },
         { provide: MobilePaymentService, useValue: {} },
+        { provide: RefundService, useValue: {} },
         { provide: MobileTestService, useValue: {} },
         { provide: MobileCertificateService, useValue: {} },
         { provide: MobileNotificationService, useValue: {} },

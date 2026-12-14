@@ -392,6 +392,18 @@ abstract class AppLocalizations {
   /// **'Erstattet'**
   String get statusRefunded;
 
+  /// No description provided for @statusPartiallyRefunded.
+  ///
+  /// In de, this message translates to:
+  /// **'Teilweise erstattet'**
+  String get statusPartiallyRefunded;
+
+  /// No description provided for @refundedAmountLabel.
+  ///
+  /// In de, this message translates to:
+  /// **'Erstatteter Betrag'**
+  String get refundedAmountLabel;
+
   /// No description provided for @statusCancelled.
   ///
   /// In de, this message translates to:

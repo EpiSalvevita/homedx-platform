@@ -44,6 +44,7 @@ model User {
   doctorProfile DoctorProfile?
   patientAppointments Appointment[] @relation("PatientAppointments")
   questionnaireSubmissions QuestionnaireSubmission[]
+  refundsRequested Refund[] @relation("RefundRequestedBy")
 }
 
 model TestKit {
@@ -137,8 +138,69 @@ model Payment {
   failureReason         String?
   method                PaymentMethod
   status                PaymentStatus @default(PENDING)
+  /// PayPal capture id, stored at capture time; needed to refund a PayPal payment.
+  paypalCaptureId       String?
+  /// Sum of SUCCEEDED refunds in cents. Derived from Refund rows by the server only.
+  refundedAmountCents   Int           @default(0)
   user                  User          @relation(fields: [userId], references: [id])
   rapidTest             RapidTest?    @relation(fields: [rapidTestId], references: [id])
+  refunds               Refund[]
+
+  @@index([stripePaymentIntentId])
+  @@index([paypalOrderId])
+  @@index([paypalCaptureId])
+}
+
+/// One refund attempt against a captured payment. Created only by the server
+/// (admin `refund-payment` or a verified provider webhook).
+model Refund {
+  id               String         @id @default(cuid())
+  paymentId        String
+  amountCents      Int
+  currency         String
+  status           RefundStatus   @default(PENDING)
+  provider         RefundProvider
+  /// Stripe re_... or PayPal refund id. Unique so webhook replays converge on one row.
+  providerRefundId String?        @unique
+  /// Caller-supplied key (admin) or "stripe:<id>" / "paypal:<id>" (webhook-created).
+  idempotencyKey   String         @unique
+  /// Free text from the admin. Never logged or written to AuditLog.
+  reason           String?
+  failureReason    String?
+  requestedById    String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  payment          Payment        @relation(fields: [paymentId], references: [id])
+  requestedBy      User?          @relation("RefundRequestedBy", fields: [requestedById], references: [id])
+
+  @@index([paymentId])
+}
+
+/// Shop catalogue. Prices are server-authoritative: create-payment derives the
+/// charge from these rows and ignores any client-sent price.
+model Product {
+  id             String          @id @default(cuid())
+  sku            String          @unique
+  name           String
+  description    String?
+  priceCents     Int
+  /// Optional "before discount" price, used for the legacy get-payment-amount response.
+  listPriceCents Int?
+  currency       String          @default("EUR")
+  type           ProductType     @default(PHYSICAL)
+  category       ProductCategory @default(OTHER)
+  active         Boolean         @default(true)
+  /// false = purchasable server-side (e.g. the rapid-test fee) but not shown in get-product-list.
+  listedInShop   Boolean         @default(true)
+  sortOrder      Int             @default(0)
+  /// Optional link to a Cube test type id (display only, no result logic).
+  testTypeId     String?
+  imageUrl       String?
+  metadata       Json?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@index([active, listedInShop, sortOrder])
 }
 
 model Certificate {
@@ -373,6 +435,33 @@ enum PaymentStatus {
   FAILED
   REFUNDED
   CANCELLED
+  PARTIALLY_REFUNDED
+}
+
+enum RefundStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+enum RefundProvider {
+  STRIPE
+  PAYPAL
+}
+
+enum ProductType {
+  PHYSICAL
+  DIGITAL
+  SERVICE
+}
+
+enum ProductCategory {
+  TEST_STRIP
+  TEST_DEVICE
+  ACCESSORY
+  SERVICE
+  OTHER
 }
 
 /// Active issuance uses TEST_RESULT only.

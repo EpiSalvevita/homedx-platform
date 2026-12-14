@@ -14,6 +14,7 @@ import { Public } from '../auth/public.decorator';
 import { StripeService } from '../services/stripe.service';
 import { PayPalService } from '../services/paypal.service';
 import { MobilePaymentService } from '../services/mobile-payment.service';
+import { RefundService } from '../services/refund.service';
 import Stripe from 'stripe';
 
 @SkipThrottle()
@@ -25,6 +26,7 @@ export class WebhooksController {
     private readonly stripeService: StripeService,
     private readonly paypalService: PayPalService,
     private readonly mobilePaymentService: MobilePaymentService,
+    private readonly refundService: RefundService,
   ) {}
 
   @Public()
@@ -51,6 +53,18 @@ export class WebhooksController {
       const intent = event.data.object as Stripe.PaymentIntent;
       await this.mobilePaymentService.markPaymentCompletedFromStripeIntent(intent.id);
       this.logger.log(`Stripe payment_intent.succeeded handled for ${intent.id}`);
+    } else if (
+      event.type === 'refund.created' ||
+      event.type === 'refund.updated' ||
+      event.type === 'refund.failed'
+    ) {
+      const refund = event.data.object as Stripe.Refund;
+      await this.refundService.syncStripeRefund(refund);
+      this.logger.log(`Stripe ${event.type} handled for ${refund.id}`);
+    } else if (event.type === 'charge.refunded') {
+      const charge = event.data.object as Stripe.Charge;
+      await this.refundService.syncStripeChargeRefunded(charge);
+      this.logger.log(`Stripe charge.refunded handled for ${charge.id}`);
     }
 
     return { received: true };
@@ -77,6 +91,9 @@ export class WebhooksController {
     if (eventType === 'CHECKOUT.ORDER.APPROVED' && orderId) {
       await this.mobilePaymentService.markPaymentCompletedFromPayPalOrder(orderId);
       this.logger.log(`PayPal order approved handled for ${orderId}`);
+    } else if (eventType === 'PAYMENT.CAPTURE.REFUNDED' && resource) {
+      await this.refundService.syncPayPalRefund(resource);
+      this.logger.log(`PayPal capture refund handled for ${orderId ?? 'unknown'}`);
     }
 
     return { received: true };

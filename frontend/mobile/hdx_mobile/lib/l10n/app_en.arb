@@ -70,6 +70,8 @@
   "statusPending": "Pending",
   "statusFailed": "Failed",
   "statusRefunded": "Refunded",
+  "statusPartiallyRefunded": "Partially refunded",
+  "refundedAmountLabel": "Refunded amount",
   "statusCancelled": "Cancelled",
   "statusUnknown": "Unknown",
   "paymentsTitle": "Payments",

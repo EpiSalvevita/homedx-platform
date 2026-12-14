@@ -168,6 +168,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get statusRefunded => 'Refunded';
 
   @override
+  String get statusPartiallyRefunded => 'Partially refunded';
+
+  @override
+  String get refundedAmountLabel => 'Refunded amount';
+
+  @override
   String get statusCancelled => 'Cancelled';
 
   @override

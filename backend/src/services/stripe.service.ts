@@ -93,6 +93,40 @@ export class StripeService {
     return await this.stripe.paymentIntents.cancel(paymentIntentId);
   }
 
+  /**
+   * Refund (part of) a PaymentIntent. amountCents is in the smallest currency unit.
+   * The idempotency key is forwarded to Stripe so a retried call cannot refund twice.
+   */
+  async createRefund(params: {
+    paymentIntentId: string;
+    amountCents: number;
+    idempotencyKey: string;
+    metadata?: Record<string, string>;
+  }): Promise<Stripe.Refund> {
+    if (!this.stripe) {
+      throw new Error('Stripe is not configured.');
+    }
+
+    return await this.stripe.refunds.create(
+      {
+        payment_intent: params.paymentIntentId,
+        amount: params.amountCents,
+        metadata: params.metadata ?? {},
+      },
+      { idempotencyKey: params.idempotencyKey },
+    );
+  }
+
+  /** All refunds of a PaymentIntent (used to converge on charge.refunded). */
+  async listRefunds(paymentIntentId: string): Promise<Stripe.Refund[]> {
+    if (!this.stripe) {
+      throw new Error('Stripe is not configured.');
+    }
+
+    const page = await this.stripe.refunds.list({ payment_intent: paymentIntentId, limit: 100 });
+    return page.data;
+  }
+
   constructWebhookEvent(payload: Buffer | string, signature: string): Stripe.Event {
     if (!this.stripe) {
       throw new Error('Stripe is not configured.');

@@ -4,6 +4,7 @@ import '../l10n/l10n_ext.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
 import '../config/app_theme.dart';
+import '../core/api_service.dart';
 import '../models/product.dart';
 import '../providers/cart_provider.dart';
 import '../services/shop_service.dart';
@@ -19,7 +20,7 @@ class ShopScreen extends StatefulWidget {
 }
 
 class _ShopScreenState extends State<ShopScreen> {
-  final ShopService _shopService = ShopService();
+  late final ShopService _shopService;
   List<Product> _products = [];
   bool _isLoading = true;
   String? _error;
@@ -28,6 +29,7 @@ class _ShopScreenState extends State<ShopScreen> {
   @override
   void initState() {
     super.initState();
+    _shopService = ShopService(Provider.of<ApiService>(context, listen: false));
     _loadProducts();
   }
 
@@ -35,8 +37,10 @@ class _ShopScreenState extends State<ShopScreen> {
     setState(() { _isLoading = true; _error = null; });
     try {
       final products = await _shopService.getProducts();
+      if (!mounted) return;
       setState(() { _products = products; _isLoading = false; });
     } catch (e) {
+      if (!mounted) return;
       setState(() { _error = e.toString(); _isLoading = false; });
     }
   }

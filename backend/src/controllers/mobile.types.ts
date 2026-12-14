@@ -76,10 +76,21 @@ export interface PaymentAmountResponse extends MobileResponse {
   reducedAmount?: number;
   discount?: number;
   discountType?: string;
+  currency?: string;
 }
 
 export interface PaymentRecordResponse extends MobileResponse {
   payment?: object;
+}
+
+export interface ProductListResponse extends MobileResponse {
+  products?: object[];
+}
+
+export interface RefundPaymentResponse extends MobileResponse {
+  refund?: object;
+  payment?: object;
+  replayed?: boolean;
 }
 
 export interface StripeIntentResponse extends MobileResponse {

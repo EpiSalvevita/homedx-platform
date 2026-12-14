@@ -9,6 +9,10 @@ import { StripeService } from './stripe.service';
 import { PayPalService } from './paypal.service';
 import { PrismaService } from './prisma.service';
 import { MobileNotificationService } from './mobile-notification.service';
+import { ProductService } from './product.service';
+
+/** Statuses after a successful capture; a late "succeeded" event must not reset these. */
+const SETTLED_STATUSES = ['COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED'];
 
 export interface MobilePaymentLineItem {
   productId: string;
@@ -34,32 +38,43 @@ export interface MobilePaymentRecord {
   updatedAt: string;
   completedAt?: string | null;
   failureReason?: string | null;
+  refundedAmountCents: number;
+  /** Major units, derived from refundedAmountCents (display only). */
+  refundedAmount: number;
 }
 
 @Injectable()
 export class MobilePaymentService {
-  private static readonly DEFAULT_CURRENCY = 'EUR';
-
   constructor(
     private readonly paymentService: PaymentService,
     private readonly stripeService: StripeService,
     private readonly paypalService: PayPalService,
     private readonly prisma: PrismaService,
     private readonly mobileNotificationService: MobileNotificationService,
+    private readonly productService: ProductService,
   ) {}
 
-  getPaymentAmount() {
+  /**
+   * Rapid-test fee from the catalogue (sku rapid-test-fee). Response shape is
+   * unchanged from the former hard-coded values (29.99 / 24.99 / 5.0).
+   * discountType stays 'percentage' for backwards compatibility although the
+   * discount is an absolute amount; no client reads it.
+   */
+  async getPaymentAmount() {
+    const fee = await this.productService.getRapidTestFee();
+    const listCents = fee.listPriceCents ?? fee.priceCents;
     return {
-      amount: 29.99,
-      reducedAmount: 24.99,
-      discount: 5.0,
+      amount: listCents / 100,
+      reducedAmount: fee.priceCents / 100,
+      discount: Math.max(0, listCents - fee.priceCents) / 100,
       discountType: 'percentage',
+      currency: fee.currency,
     };
   }
 
-  private getServerChargeAmount(): number {
-    const pricing = this.getPaymentAmount();
-    return pricing.reducedAmount ?? pricing.amount;
+  private async getServerCharge(): Promise<{ amount: number; currency: string }> {
+    const fee = await this.productService.getRapidTestFee();
+    return { amount: fee.priceCents / 100, currency: fee.currency };
   }
 
   async createPayment(
@@ -67,18 +82,23 @@ export class MobilePaymentService {
     body: {
       paymentMethod?: string;
       rapidTestId?: string;
-      items?: Array<{
-        productId: string;
-        name: string;
-        quantity: number;
-        unitPrice: number;
-      }>;
+      /** Only productId and quantity are used; any client price is ignored. */
+      items?: Array<{ productId: string; quantity: number }>;
     },
   ): Promise<MobilePaymentRecord> {
-    const lineItems = this.normalizeLineItems(body.items);
-    const amount = lineItems.length
-      ? this.amountFromLineItems(lineItems)
-      : this.getServerChargeAmount();
+    // Server-authoritative: only productId and quantity are read from the
+    // client; client-sent name and unitPrice are ignored.
+    let amount: number;
+    let currency: string;
+    let lineItems: Array<Record<string, unknown>> = [];
+    if (body.items?.length) {
+      const pricing = await this.productService.priceLineItems(body.items);
+      amount = pricing.amountCents / 100;
+      currency = pricing.currency;
+      lineItems = pricing.lineItems.map((li) => ({ ...li }));
+    } else {
+      ({ amount, currency } = await this.getServerCharge());
+    }
 
     if (amount <= 0) {
       throw new BadRequestException('Ungültiger Betrag');
@@ -91,11 +111,11 @@ export class MobilePaymentService {
     const payment = await this.paymentService.create({
       userId,
       amount,
-      currency: MobilePaymentService.DEFAULT_CURRENCY,
+      currency,
       paymentMethod: body.paymentMethod ?? 'CREDIT_CARD',
       rapidTestId: body.rapidTestId,
       description,
-      lineItems: lineItems.length ? lineItems : undefined,
+      lineItems: lineItems.length ? (lineItems as unknown as MobilePaymentLineItem[]) : undefined,
     });
     return this.toMobilePayment(payment);
   }
@@ -136,13 +156,14 @@ export class MobilePaymentService {
       cancelUrl?: string;
     },
   ): Promise<{ orderId: string; approvalUrl: string }> {
-    let amount = this.getServerChargeAmount();
-    let currency = MobilePaymentService.DEFAULT_CURRENCY;
-
+    let amount: number;
+    let currency: string;
     if (body.paymentId) {
       const payment = await this.assertPaymentOwner(body.paymentId, userId);
       amount = payment.amount;
       currency = payment.currency;
+    } else {
+      ({ amount, currency } = await this.getServerCharge());
     }
 
     const order = await this.paypalService.createOrder(
@@ -183,7 +204,7 @@ export class MobilePaymentService {
   async confirmStripePayment(userId: string, paymentId: string): Promise<MobilePaymentRecord> {
     const payment = await this.assertPaymentOwner(paymentId, userId);
 
-    if (payment.status === 'COMPLETED') {
+    if (SETTLED_STATUSES.includes(payment.status)) {
       return this.toMobilePayment(payment);
     }
 
@@ -209,7 +230,7 @@ export class MobilePaymentService {
   ): Promise<MobilePaymentRecord> {
     const payment = await this.assertPaymentOwner(paymentId, userId);
 
-    if (payment.status === 'COMPLETED') {
+    if (SETTLED_STATUSES.includes(payment.status)) {
       return this.toMobilePayment(payment);
     }
 
@@ -222,8 +243,10 @@ export class MobilePaymentService {
       throw new BadRequestException('PayPal order does not match this payment');
     }
 
-    await this.paypalService.captureOrder(orderId);
-    await this.markPaymentCompleted(payment.id, payment.userId, orderId);
+    const captured = await this.paypalService.captureOrder(orderId);
+    await this.markPaymentCompleted(payment.id, payment.userId, orderId, {
+      paypalCaptureId: PayPalService.extractCaptureId(captured),
+    });
 
     const updated = await this.prisma.payment.findUnique({ where: { id: paymentId } });
     return this.toMobilePayment(updated!);
@@ -240,7 +263,7 @@ export class MobilePaymentService {
     });
 
     if (payment) {
-      if (payment.status === 'COMPLETED') {
+      if (SETTLED_STATUSES.includes(payment.status)) {
         return;
       }
       await this.markPaymentCompleted(payment.id, payment.userId, paymentIntentId);
@@ -254,7 +277,7 @@ export class MobilePaymentService {
     }
 
     const linked = await this.prisma.payment.findUnique({ where: { id: paymentId } });
-    if (!linked || linked.status === 'COMPLETED') {
+    if (!linked || SETTLED_STATUSES.includes(linked.status)) {
       return;
     }
 
@@ -279,27 +302,32 @@ export class MobilePaymentService {
     const payment = await this.prisma.payment.findFirst({
       where: { paypalOrderId: orderId },
     });
-    if (!payment || payment.status === 'COMPLETED') {
+    if (!payment || SETTLED_STATUSES.includes(payment.status)) {
       return;
     }
 
+    let captureId: string | undefined;
     try {
-      await this.paypalService.captureOrder(orderId);
+      const captured = await this.paypalService.captureOrder(orderId);
+      captureId = PayPalService.extractCaptureId(captured);
     } catch (error) {
       const order = await this.paypalService.getOrder(orderId);
-      const captureStatus = order?.purchase_units?.[0]?.payments?.captures?.[0]?.status;
-      if (captureStatus !== 'COMPLETED') {
+      if (PayPalService.extractCaptureStatus(order) !== 'COMPLETED') {
         throw error;
       }
+      captureId = PayPalService.extractCaptureId(order);
     }
 
-    await this.markPaymentCompleted(payment.id, payment.userId, orderId);
+    await this.markPaymentCompleted(payment.id, payment.userId, orderId, {
+      paypalCaptureId: captureId,
+    });
   }
 
   private async markPaymentCompleted(
     paymentId: string,
     userId: string,
     transactionId: string,
+    extra?: { paypalCaptureId?: string },
   ): Promise<void> {
     const payment = await this.prisma.payment.update({
       where: { id: paymentId },
@@ -307,6 +335,7 @@ export class MobilePaymentService {
         status: 'COMPLETED',
         transactionId,
         completedAt: new Date(),
+        ...(extra?.paypalCaptureId ? { paypalCaptureId: extra.paypalCaptureId } : {}),
       },
     });
 
@@ -345,14 +374,6 @@ export class MobilePaymentService {
       .filter((item) => item.productId && item.name && item.unitPrice >= 0);
   }
 
-  private amountFromLineItems(items: MobilePaymentLineItem[]): number {
-    const total = items.reduce(
-      (sum, item) => sum + item.quantity * item.unitPrice,
-      0,
-    );
-    return Math.round(total * 100) / 100;
-  }
-
   private parseLineItems(raw: unknown): MobilePaymentLineItem[] | null {
     if (!Array.isArray(raw)) return null;
     const items = this.normalizeLineItems(
@@ -383,7 +404,9 @@ export class MobilePaymentService {
     updatedAt: Date;
     completedAt?: Date | null;
     failureReason?: string | null;
+    refundedAmountCents?: number | null;
   }): MobilePaymentRecord {
+    const refundedAmountCents = payment.refundedAmountCents ?? 0;
     return {
       id: payment.id,
       userId: payment.userId,
@@ -401,6 +424,8 @@ export class MobilePaymentService {
       updatedAt: payment.updatedAt.toISOString(),
       completedAt: payment.completedAt?.toISOString() ?? null,
       failureReason: payment.failureReason,
+      refundedAmountCents,
+      refundedAmount: refundedAmountCents / 100,
     };
   }
 }
