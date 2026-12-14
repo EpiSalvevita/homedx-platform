@@ -73,8 +73,11 @@ android {
 val hdxLanCleartextHosts = (System.getenv("HDX_LAN_CLEARTEXT_HOSTS") ?: "")
     .split(",").map { it.trim() }.filter { it.isNotEmpty() }
 if (hdxLanCleartextHosts.isNotEmpty()) {
-    // Private LAN targets only: RFC1918 IPv4 or *.fritz.box. Never a public host.
-    val privateIp = Regex("^(10\\.\\d{1,3}|192\\.168|172\\.(1[6-9]|2\\d|3[01]))(\\.\\d{1,3}){2}$")
+    // Private LAN targets only: RFC1918 IPv4 (octets 0-255), or names under fritz.box.
+    // Note: .box is a public TLD, so a *.fritz.box name is only resolved inside the LAN when
+    // the FritzBox is the DNS resolver; elsewhere it could resolve to a public host. Prefer the IP.
+    val octet = "(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)"
+    val privateIp = Regex("^(10\\.$octet|172\\.(1[6-9]|2\\d|3[01])|192\\.168)\\.$octet\\.$octet$")
     val fritzName = Regex("^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.fritz\\.box$")
     val bad = hdxLanCleartextHosts.filterNot { privateIp.matches(it) || fritzName.matches(it) }
     require(bad.isEmpty()) {
@@ -107,6 +110,16 @@ if (hdxLanCleartextHosts.isNotEmpty()) {
     )
     // Make these builds identifiable (Settings > Apps, crash reports): e.g. 1.1.1-landemo.
     android.defaultConfig.versionNameSuffix = "-landemo"
+    // Never in an app bundle (AAB = Play Store upload): fail the build.
+    val bundleTask = Regex("^(.*:)?bundle(Debug|Profile|Release)?$")
+    require(gradle.startParameter.taskNames.none { bundleTask.matches(it) }) {
+        "HDX_LAN_CLEARTEXT_HOSTS must not be set for app bundle (AAB) builds; unset it."
+    }
+    tasks.matching { Regex("^bundle(Debug|Profile|Release)$").matches(it.name) }.configureEach {
+        doFirst {
+            throw GradleException("HDX_LAN_CLEARTEXT_HOSTS must not be set for app bundle (AAB) builds; unset it.")
+        }
+    }
     // Build-type source sets override src/main resources, so no duplicate-resource clash.
     listOf("debug", "profile", "release").forEach { android.sourceSets.getByName(it).res.srcDir(nscResDir) }
     logger.warn("HDX: WARNING — not a store build (versionName suffix -landemo). Cleartext allowed for LAN hosts: ${hdxLanCleartextHosts.joinToString()}")

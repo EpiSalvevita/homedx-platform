@@ -31,13 +31,42 @@ if [ -f "$NAS_DIR/.env" ]; then
   WEB_PORT="${_wp:-$WEB_PORT}"
 fi
 APK_API_PORT="${HOMEDX_APK_API_PORT:-$WEB_PORT}"
+
+# Input validation: ports are digits only; the NAS IP must be a private (RFC1918) IPv4
+# address, the same rule android/app/build.gradle.kts applies to HDX_LAN_CLEARTEXT_HOSTS.
+is_port() {
+  [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$((10#$1))" -ge 1 ] && [ "$((10#$1))" -le 65535 ]
+}
+is_private_ipv4() {
+  local ip="$1" a b c d
+  local o='(0|[1-9][0-9]{0,2})'
+  [[ "$ip" =~ ^$o\.$o\.$o\.$o$ ]] || return 1
+  a=$((10#${BASH_REMATCH[1]})); b=$((10#${BASH_REMATCH[2]}))
+  c=$((10#${BASH_REMATCH[3]})); d=$((10#${BASH_REMATCH[4]}))
+  [ "$a" -le 255 ] && [ "$b" -le 255 ] && [ "$c" -le 255 ] && [ "$d" -le 255 ] || return 1
+  [ "$a" -eq 10 ] || { [ "$a" -eq 172 ] && [ "$b" -ge 16 ] && [ "$b" -le 31 ]; } || { [ "$a" -eq 192 ] && [ "$b" -eq 168 ]; }
+}
+if ! is_port "$WEB_PORT"; then
+  echo "ERROR: WEB_PORT must be a port number (1-65535), got: $WEB_PORT" >&2
+  exit 1
+fi
+if ! is_port "$APK_API_PORT"; then
+  echo "ERROR: HOMEDX_APK_API_PORT must be a port number (1-65535), got: $APK_API_PORT" >&2
+  exit 1
+fi
+if ! is_private_ipv4 "$NAS_IP"; then
+  echo "ERROR: HOMEDX_NAS_IP must be a private RFC1918 IPv4 address (10/8, 172.16/12, 192.168/16), got: $NAS_IP" >&2
+  exit 1
+fi
 ENV_FILE="$FLUTTER_APP/.env"
 ENV_BACKUP=""
 HAD_ENV=0
 
 restore_env() {
   if [ "$HAD_ENV" -eq 1 ] && [ -n "$ENV_BACKUP" ] && [ -f "$ENV_BACKUP" ]; then
-    mv -f "$ENV_BACKUP" "$ENV_FILE"
+    # Copy the contents back (keeps the original file's mode), then drop the backup.
+    cp "$ENV_BACKUP" "$ENV_FILE"
+    rm -f "$ENV_BACKUP"
     echo "Restored local Flutter .env"
   elif [ "$HAD_ENV" -eq 0 ]; then
     rm -f "$ENV_FILE"
@@ -46,14 +75,19 @@ restore_env() {
 }
 trap restore_env EXIT
 
-echo "Building APK for NAS API at http://${NAS_IP}:${APK_API_PORT} (nginx proxy)"
+if [ "${HOMEDX_SKIP_APK:-0}" != "1" ]; then
+  echo "Building APK for NAS API at http://${NAS_IP}:${APK_API_PORT} (nginx proxy)"
+fi
 
 mkdir -p "$NAS_DIR/web" "$NAS_DIR/downloads"
 
 if [ -f "$ENV_FILE" ]; then
   HAD_ENV=1
-  ENV_BACKUP="$(mktemp "${TMPDIR:-/tmp}/hdx_mobile.env.XXXXXX")"
-  cp -a "$ENV_FILE" "$ENV_BACKUP"
+  # mktemp creates the file with mode 600; copy only the contents (no -a, which would
+  # copy the source mode) and enforce 600, since .env can hold secrets.
+  ENV_BACKUP="$(umask 077 && mktemp "${TMPDIR:-/tmp}/hdx_mobile.env.XXXXXX")"
+  cp "$ENV_FILE" "$ENV_BACKUP"
+  chmod 600 "$ENV_BACKUP"
   echo "Backed up Flutter .env → will restore after build"
 fi
 
@@ -112,13 +146,21 @@ fi
 
 echo ""
 echo "Artifacts ready in deploy/nas/:"
-echo "  web/          → Flutter web (nginx)"
-echo "  downloads/$APK_DEST"
+if [ "${HOMEDX_SKIP_WEB:-0}" != "1" ]; then
+  echo "  web/          → Flutter web (nginx)"
+fi
+if [ "${HOMEDX_SKIP_APK:-0}" != "1" ]; then
+  echo "  downloads/$APK_DEST"
+fi
 echo ""
 echo "Colleagues:"
-echo "  Web:  http://${NAS_IP}:${WEB_PORT:-8080}/"
-echo "  APK:  http://${NAS_IP}:${WEB_PORT:-8080}/downloads/$APK_DEST"
-if [ "$APK_DEST" != "hdx-mobile.apk" ]; then
-  echo "  (DEMO build without incubation: results are not clinically valid; hdx-mobile.apk was removed)"
+if [ "${HOMEDX_SKIP_WEB:-0}" != "1" ]; then
+  echo "  Web:  http://${NAS_IP}:${WEB_PORT}/"
 fi
-echo "On the NAS, also delete downloads/$APK_STALE if it is there, so it cannot be served by mistake."
+if [ "${HOMEDX_SKIP_APK:-0}" != "1" ]; then
+  echo "  APK:  http://${NAS_IP}:${WEB_PORT}/downloads/$APK_DEST"
+  if [ "$APK_DEST" != "hdx-mobile.apk" ]; then
+    echo "  (DEMO build without incubation: results are not clinically valid; hdx-mobile.apk was removed)"
+  fi
+  echo "On the NAS, also delete downloads/$APK_STALE if it is there, so it cannot be served by mistake."
+fi

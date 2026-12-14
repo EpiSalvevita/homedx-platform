@@ -58,8 +58,20 @@ void main() {
   setUp(() {
     harness = CubeChannelHarness();
     api = _FakeApiService();
-    cube = CubeService(api);
+    cube = CubeService(api)
+      // Short waits instead of the production 20 s / 12 s, so fail-closed
+      // paths end quickly; the logic under test is the same.
+      ..newMeasurementTimeout = const Duration(seconds: 5)
+      ..measurementListTimeout = const Duration(seconds: 2)
+      ..resultRowsTimeout = const Duration(seconds: 2);
   });
+
+  /// Device timestamp (Android SDK format) for "now": a record of this run.
+  String freshDeviceTime() {
+    final t = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${t.year}-${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}:${two(t.second)}';
+  }
 
   bool evaluationStarted() => harness.calls.any((c) => c.method == 'startEvaluation');
 
@@ -410,7 +422,7 @@ void main() {
           'index': 0,
           'uid': 'u',
           'deviceSerial': 'SN',
-          'dateTime': '2026-01-01',
+          'dateTime': freshDeviceTime(),
           'temperature': 22.0,
           'cfgName': 'x',
         },
@@ -458,7 +470,7 @@ void main() {
           'index': 0,
           'uid': 'u',
           'deviceSerial': 'SN',
-          'dateTime': '2026-01-01',
+          'dateTime': freshDeviceTime(),
           'temperature': 22.0,
           'cfgName': 'x',
         },
@@ -530,7 +542,7 @@ void main() {
           'index': 7,
           'uid': 'UID-7',
           'deviceSerial': 'SN-007',
-          'dateTime': '2026-05-05T12:00:00Z',
+          'dateTime': freshDeviceTime(),
           'temperature': 22.0,
           'cfgName': 'Rheuma',
         },
@@ -716,17 +728,35 @@ void main() {
       expect(CubeService.isFreshMeasurement(at('garbage'), start, now), isFalse);
     });
 
+    test('early-pick window: no 2 min skew below the evaluation start', () {
+      final start = DateTime(2026, 11, 24, 11, 0, 0);
+      final now = DateTime(2026, 11, 24, 11, 5, 0);
+      CubeMeasurementInfo at(String t) => CubeMeasurementInfo(
+          index: 0, uid: 'U', deviceSerial: 'S', dateTime: t, temperature: 0, cfgName: 'C');
+      const tight = CubeService.earlyPickLowerTolerance;
+      // A previous run's record 30 s before the start: fresh for the full-read
+      // path (2 min skew), not for the early pick.
+      expect(CubeService.isFreshMeasurement(at('2026-11-24 10:59:30'), start, now), isTrue);
+      expect(CubeService.isFreshMeasurement(at('2026-11-24 10:59:30'), start, now, lowerSkew: tight), isFalse);
+      expect(CubeService.isFreshMeasurement(at('2026-11-24 10:59:58'), start, now, lowerSkew: tight), isTrue);
+      expect(CubeService.isFreshMeasurement(at('2026-11-24 11:00:01'), start, now, lowerSkew: tight), isTrue);
+    });
+
     group('identifyNewMeasurement', () {
       final start = DateTime(2026, 11, 24, 11, 0, 0);
       final now = DateTime(2026, 11, 24, 11, 5, 0);
       CubeMeasurementInfo m(String uid, String t) => CubeMeasurementInfo(
           index: 0, uid: uid, deviceSerial: 'S', dateTime: t, temperature: 0, cfgName: 'C');
 
-      test('exactly one UID not seen before: taken if fresh or timestamp unreadable', () {
+      test('exactly one UID not seen before: taken only if its timestamp is readable and fresh', () {
         expect(CubeService.identifyNewMeasurement(
             [m('OLD', '2025-01-01 00:00:00'), m('NEW', '2026-11-24 11:03:00')], {'OLD'}, start, now)?.uid, 'NEW');
+      });
+
+      test('a single new UID with an unparseable timestamp is rejected (fail closed)', () {
         expect(CubeService.identifyNewMeasurement(
-            [m('OLD', '2025-01-01 00:00:00'), m('NEW', 'unparseable')], {'OLD'}, start, now)?.uid, 'NEW');
+            [m('OLD', '2025-01-01 00:00:00'), m('NEW', 'unparseable')], {'OLD'}, start, now), isNull);
+        expect(CubeService.identifyNewMeasurement([m('NEW', '')], {'OLD'}, start, now), isNull);
       });
 
       test('a single new UID with a readable stale timestamp is rejected (DB import)', () {
@@ -860,8 +890,8 @@ void main() {
       expect(result.success, isFalse);
       expect(harness.calls.where((c) => c.method == 'selectMeasurement'), isEmpty);
       expect(api.callCount, 0);
-      // The post-read wait polls for an identifiable record until its 20 s timeout.
-    }, timeout: const Timeout(Duration(seconds: 45)));
+      // The post-read wait polls for an identifiable record until measurementListTimeout.
+    });
 
     test('a previous in-window measurement that was already known is never picked', () async {
       // PREV was recorded seconds ago (e.g. a retry) and is fresh; the new
@@ -904,8 +934,8 @@ void main() {
       expect(result.success, isFalse);
       expect(harness.calls.where((c) => c.method == 'selectMeasurement'), isEmpty);
       expect(api.callCount, 0);
-      // The post-read wait polls for an identifiable record until its 20 s timeout.
-    }, timeout: const Timeout(Duration(seconds: 45)));
+      // The post-read wait polls for an identifiable record until measurementListTimeout.
+    });
 
     test('after the full read, keeps polling past an unidentifiable new UID until the run\'s record appears', () async {
       // The read imports a stale record first (new UID, readable old
@@ -929,6 +959,104 @@ void main() {
       final select = harness.calls.singleWhere((c) => c.method == 'selectMeasurement');
       expect((select.arguments as Map)['uid'], 'NEW');
       expect(api.callCount, 1);
+    });
+
+    test('unknown previous-run record arriving first in the read is never picked early', () async {
+      // PREV: the previous attempt's record, stored on the Cube 30 s before
+      // this evaluation started but never seen by the phone (not in the
+      // snapshot). It arrives first in the partial read and is the only new
+      // UID for many polls; its rows link to it. The run's own record shows
+      // up later.
+      final prev = measurement(1, 'PREV', deviceNow(const Duration(seconds: -30)));
+      final old = measurement(0, 'OLD-1', '2025-01-10 09:00:00');
+      final shownAt = DateTime.now().add(const Duration(milliseconds: 1500));
+      harness.whenMethod('getMeasurements', (_) async {
+        if (!evaluationStarted()) return [old];
+        return DateTime.now().isBefore(shownAt) ? [old, prev] : [old, prev, measurement(2, 'NEW', deviceNow())];
+      });
+      harness.answerMethod('selectMeasurement', true);
+      harness.whenMethod('getResults', (_) async {
+        final uid = (harness.calls.lastWhere((c) => c.method == 'selectMeasurement').arguments as Map)['uid'] as String;
+        return [row(uid, cls: uid == 'PREV' ? 'POSITIVE' : 'NEGATIVE')];
+      });
+
+      final result = await run();
+
+      final selects = harness.calls.where((c) => c.method == 'selectMeasurement').toList();
+      expect(selects.map((c) => (c.arguments as Map)['uid']), isNot(contains('PREV')));
+      expect(result.success, isTrue, reason: result.error);
+      expect((selects.single.arguments as Map)['uid'], 'NEW');
+      expect(api.lastBody!['result'], 'NEGATIVE');
+    });
+
+    test('unknown previous-run record and the new one both listed after the full read: fails closed', () async {
+      // The run's record never becomes visible during the read, only PREV
+      // does; after the read both are new and fresh (2 min skew): ambiguous.
+      final prev = measurement(1, 'PREV', deviceNow(const Duration(seconds: -30)));
+      var readDone = false;
+      harness.whenMethod('getMeasurements', (_) async {
+        if (!evaluationStarted()) return <Map<String, Object?>>[];
+        return readDone ? [prev, measurement(2, 'NEW', deviceNow())] : [prev];
+      });
+      harness.answerMethod('selectMeasurement', true);
+      harness.answerMethod('getResults', [row('PREV', cls: 'POSITIVE')]);
+      harness.answerMethod('startEvaluation', true);
+      harness.answerMethod('readDeviceDatabase', true);
+      cube.startListening();
+
+      final future = cube.runTestAndSubmit(testTypeId: 'crp');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await pushInfo(8, data: 0);
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      expect(harness.calls.where((c) => c.method == 'selectMeasurement'), isEmpty);
+      readDone = true;
+      await pushInfo(9);
+      final result = await future;
+
+      expect(result.success, isFalse);
+      expect(harness.calls.where((c) => c.method == 'selectMeasurement'), isEmpty);
+      expect(api.callCount, 0);
+    });
+
+    test('Cube clock more than 2 min off phone time: every Android run fails closed', () async {
+      // Phone clock 3 min ahead of the Cube: the run's record looks stale.
+      cube.clock = () => DateTime.now().add(const Duration(minutes: 3));
+      measurementsBeforeAfter([], [measurement(0, 'NEW', deviceNow())]);
+      harness.answerMethod('selectMeasurement', true);
+      harness.answerMethod('getResults', [row('NEW')]);
+
+      final result = await run(sendMeasureCountAfter: const Duration(milliseconds: 900));
+
+      expect(result.success, isFalse);
+      expect(harness.calls.where((c) => c.method == 'selectMeasurement'), isEmpty);
+      expect(api.callCount, 0);
+    });
+
+    test('iOS: after the full read waits until the bridge-reported index is listed', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final old = measurement(0, 'OLD-1', '2025-01-10 09:00:00');
+      final pinnedAt = DateTime.now().add(const Duration(milliseconds: 1200));
+      harness.whenMethod('getMeasurements', (_) async =>
+          DateTime.now().isBefore(pinnedAt) ? [old] : [old, measurement(1, 'PINNED', deviceNow())]);
+      harness.answerMethod('selectMeasurement', true);
+      harness.answerMethod('getResults', [
+        {'class': 'NEGATIVE', 'name': 'CRP', 'value': '<0,5', 'unit': 'mg/L', 'validity': 0},
+      ]);
+      harness.answerMethod('startEvaluation', true);
+      harness.answerMethod('readDeviceDatabase', true);
+      cube.startListening();
+
+      final future = cube.runTestAndSubmit(testTypeId: 'crp');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await pushInfo(8, data: 1); // bridge reports the pinned row's index
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await pushInfo(9);
+      final result = await future;
+
+      expect(result.success, isTrue, reason: result.error);
+      final select = harness.calls.singleWhere((c) => c.method == 'selectMeasurement');
+      expect((select.arguments as Map)['index'], 1);
     });
 
     test('iOS keeps the bridge-pinned index selection and never picks early', () async {
@@ -971,7 +1099,7 @@ void main() {
 
       expect(result.success, isFalse);
       expect(api.callCount, 0);
-    }, timeout: const Timeout(Duration(seconds: 30)));
+    });
   });
 
   group('cubeTraceEnabled (HDX_CUBE trace gate)', () {
