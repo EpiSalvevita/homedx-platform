@@ -33,7 +33,7 @@ This repository hosts the full homeDX stack:
 ## Prerequisites
 
 - WSL2 + Docker Desktop (backend DB)
-- Node.js 20 LTS (backend)
+- Node.js 22 LTS (backend; `engines` >=22, Docker image `node:22.24.0-alpine`)
 - Flutter SDK (`frontend/mobile/hdx_mobile/`)
 - Windows PowerShell (Admin) for WSL2 port forwarding
 
