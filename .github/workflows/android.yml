@@ -47,8 +47,11 @@ jobs:
         working-directory: frontend/mobile/hdx_mobile
         run: flutter build apk --debug
 
-      # Release is signed with the debug key (build.gradle.kts), so no secrets needed.
+      # No signing secrets in CI: HDX_CI_DEBUG_SIGN=1 makes build.gradle.kts sign with the
+      # debug key (compile evidence only, never distributed). Without it the release build fails.
       # Exercises R8 minification with android.enableR8.fullMode=false.
       - name: Build release APK
         working-directory: frontend/mobile/hdx_mobile
+        env:
+          HDX_CI_DEBUG_SIGN: '1'
         run: flutter build apk --release

@@ -55,6 +55,52 @@ bundle id or signing team.
 3. After the first install: Settings > General > VPN & Device Management > trust your developer profile.
 4. `flutter run --release` from `frontend/mobile/hdx_mobile`.
 
+## Store distribution (paid account)
+
+For TestFlight and App Store builds you need a paid Apple Developer Program membership.
+
+1. Create `frontend/mobile/hdx_mobile/ios/Flutter/Signing.xcconfig` (untracked, gitignored). It is
+   included optionally by `Debug.xcconfig` and `Release.xcconfig`, so no team id is committed:
+
+   ```
+   DEVELOPMENT_TEAM = ABCDE12345
+   HDX_BUNDLE_ID = com.homedx.app
+   ```
+
+   `HDX_BUNDLE_ID` defaults to `com.homedx.app`; override it only for local testing. The Cube
+   license is bound to the bundle id (see below).
+2. Register the App ID in the Developer portal; create the app in App Store Connect with the same
+   bundle id. There is no Bluetooth capability to enable: the Bluetooth background mode
+   (`bluetooth-central`) and usage string are configured in `Info.plist`.
+3. Increase the build number in `pubspec.yaml` (`version: x.y.z+N`), then
+   `flutter build ipa --release` (or Product > Archive in Xcode on `Runner.xcworkspace`).
+4. Upload via Xcode Organizer or Transporter. Check the archive's privacy report
+   (Xcode Organizer > Generate Privacy Report): it merges `ios/Runner/PrivacyInfo.xcprivacy` with the
+   plugin manifests. Pre-submission: also check that the Cube SDK (`CubeReader.xcframework`) ships its own
+   `PrivacyInfo.xcprivacy` and required-reason API declarations (ask BIOSYNEX if not); the app manifest
+   does not cover third-party binaries, and Apple rejects uploads with missing SDK manifests.
+5. App Store Connect: App Privacy answers must match `PrivacyInfo.xcprivacy`: health, email, name,
+   phone number, physical address (address, postal code, city, country), user id, other data
+   (date of birth, gender), device id (push token), purchase history, payment info, audio (video
+   consult), photos/videos (test media, ID document photos); all linked to the user, not used for tracking. Do not
+   claim CE status or classification in the listing before the PRRC has decided.
+
+Audit notes (verified against `backend/prisma/schema.prisma` User and `lib/services/user_service.dart`):
+the User model holds name, email, phone, address, postalCode, city, country, gender, dateOfBirth and
+pushToken. Video consult audio is processed by Daily.co in the WebView; the app stores none (declared
+anyway, as Apple counts data sent to the third party). `PaymentInfo` is declared for Stripe PaymentSheet
+card entry (the app never sees or stores card numbers): the `stripe_ios` plugin ships no privacy manifest
+and the native Stripe pod's own manifest could not be verified on this machine, so it is declared here
+rather than relied on; remove only after checking the archive's privacy report. IP address: `AuditLog.ipAddress`
+exists in the schema but no backend code writes it; server/proxy access logs still see IPs. Not declared;
+open question for the DPO (retention of access logs). Coarse location: not collected.
+
+The privacy manifest declares only what the app itself uses (UserDefaults, reason `CA92.1`:
+`shared_preferences` and the Cube adapter). Plugins (Firebase, Stripe, file_picker, ...) ship their
+own manifests; re-check them when upgrading plugins. The Info.plist usage strings (Bluetooth, camera,
+microphone for the Daily.co video consult, photo library for test media and ID photos upload) are German only; localized
+`InfoPlist.strings` (English) are a follow-up.
+
 ## Limits and troubleshooting
 
 - Free provisioning **expires after 7 days**; rebuild and reinstall.
