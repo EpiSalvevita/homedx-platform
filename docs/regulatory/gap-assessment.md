@@ -59,10 +59,13 @@ plus follow-up engineering closures.
 | #52 | Paginated test history; upload UX and reconciliation | Human/PRRC. Two open regulatory risks: (a) a manual re-check can mark an upload failed although the server may still store it late; (b) the attach endpoints do not refuse uploads after finalize |
 | #53 | Reliable, PHI-free push notifications | PRRC/DPO |
 
-CI on 2026-12-14: green on #44, #45, #47, #51, #52, #54. #46: iOS job
-cancelled after about 30 minutes, other jobs green (needs a re-run). #49:
-android and ios pending. #53: all but secrets pending. #56 targets the #45
-branch, so the `main` CI has not run on it yet.
+CI at end of day 2026-12-14: all checks green on #44, #45, #46, #47, #49,
+#51, #52, #53, #54. #56 targets the #45 branch, so the `main` CI has not run
+on it yet; it runs after #45 merges and #56 is retargeted to `main`.
+
+Review state: every PR above has passed its code and security review rounds.
+#52 additionally has two **blocking** findings from the regulatory review
+(listed in the table above) that are not fixed yet.
 
 ### Escalated
 
@@ -95,6 +98,40 @@ close them; each needs a decision by the PRRC or DPO.
    showed synthetic results, including a POSITIVE CRP, to real users whose
    history was empty or failed to load. PRRC: check whether any real user
    reached that screen and treat it as a possible vigilance item.
+
+### Final security review of `main` (2026-12-14)
+
+Static, read-only review of `origin/main` at c74196e3 (no tests run;
+`gitleaks` not installed, pattern greps found no secrets). No critical
+findings. `npm audit --omit=dev`: 0 critical, 0 high, 8 moderate (`uuid` via
+the `firebase-admin` chain). Findings still open on `main`:
+
+| Severity | Finding | Covered by |
+|---|---|---|
+| High | **Anyone can self-register as a listed, bookable doctor.** `register-account` accepts `role: DOCTOR`; the doctor profile is active immediately (`isActive @default(true)`), appears in `get-doctors`, receives bookings with patient name, gender and notes, and owns the video room. No vetting or approval. | **Not covered.** Needs a human/PRRC decision on doctor onboarding (simplest safe step: no DOCTOR role in public signup; doctors activated by an admin) |
+| High | Payment amount taken from client-sent `unitPrice` | #47 |
+| High | Payment completion not bound to the provider object or amount (Stripe intent reuse, PayPal order id from the body) | #47 |
+| Medium | Result integrity on `submit-cube-data`: result class comes from the client, and a resubmission overwrites a COMPLETED result while the already-issued PDF keeps the old one (wrong-certificate hazard) | **Not covered.** PRRC decision on immutability after completion and device attestation |
+| Medium | Android backup not disabled (`allowBackup`, no data-extraction rules); app data incl. the Cube SDK's local measurement database is eligible for cloud backup | **Not covered** |
+| Medium | Backend logs `userId`, device serial and result in clear (`cube.service.ts`, `mobile-certificate.service.ts`) | **Not covered** (#44 is mobile-only) |
+| Medium | No email-verification gate; 24 h JWT without revocation, no MFA; rate limits keyed on the proxy IP; Cube results in release logcat; PHI in push; no TLS in the only deploy on `main` | #45, #56, #45/#56/#49, #44, #53, #49 |
+| Low | `JWT_SECRET` strength not validated; email enumeration on signup; certificate PDF written to a fixed `/tmp` path; admin questionnaire export not audit-logged; booking accepts any time; uploads buffered before the ownership check; ID photos without retention/encryption at rest (deletion in #46); NAS backend container runs as root; CI audit gate `critical` only and `pubspec.lock` not committed; "DAILY_API_KEY fehlt" in an error message; reset/verification links logged outside production | **Not covered** (PayPal return URLs, targetSdk and web security headers are covered by #47, #54, #49) |
+
+No evidence of exploitation was found in the repository, but that cannot be
+ruled out from code alone. If production data exists, review doctor accounts
+and completed payments.
+
+### Next steps (engineering, from 2026-12-15)
+
+1. Fix the doctor self-registration finding once the onboarding decision is made.
+2. Fix the two #52 blockers: never show a final "failed" while a sent upload
+   may still be stored, and refuse `attach*` after `finalize-test-submission`.
+3. Open small PRs for the other uncovered findings (Android backup, backend
+   result logging, `JWT_SECRET` validation, reset-link logging, `/tmp` PDF path).
+4. Production end-to-end smoke test once #49 is merged.
+5. Flutter tests are run under a memory cap on the dev machine
+   (`systemd-run --user --scope -p MemoryMax=3G flutter test`) after an
+   unbounded test exhausted memory on 2026-12-14.
 
 ---
 

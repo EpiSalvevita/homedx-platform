@@ -18,14 +18,16 @@ Status key: **shipped on main** (merged), **in review** (open PR, engineering-co
 | Shop catalogue from backend, server-side cart pricing, admin refunds | In review (#47) | Product/finance; PRRC/legal |
 | Production infrastructure, health probes, PHI-scrubbed error tracking, encrypted backups | In review (#49) | DPO, PRRC; hosting is a manual step |
 | Regulated result UX (positive colour, pre-consent badge, neutral certificate and specialty wording) | In review (#51) | PRRC |
-| Paginated test history API; media upload UX and upload reconciliation | In review (#52) | Human/PRRC; two open regulatory risks (see Rapid test section) |
+| Paginated test history API; media upload UX and upload reconciliation | In review (#52) | Two **blocking** regulatory findings still to fix (see Rapid test section); then human/PRRC |
 | Reliable, PHI-free push notifications | In review (#53) | PRRC/DPO |
 | Android targetSdk 36 with Cube SDK receiver workaround | In review (#54) | Cube hardware test; PRRC |
 | Tablet layout and portrait lock; Cube measurement pick fixes | Escalated (#40) | PRRC decision on the fix spec for two wrong-measurement paths; tablet use environment |
 | Profile image upload, questionnaire review comments/CSV UI/FHIR, kit management, offline upload queue, biometric login, QR scanner, licence/coupon product | Gap | — |
 | Questionnaire content (RheumaCheck V04) | Gap (not engineering) | Medical approval |
 
-CI on 2026-12-14: all checks green on #40, #44, #45, #47, #51, #52, #54. #46: the iOS job was cancelled after about 30 minutes (other jobs green), so it needs a re-run. #49: android and ios still pending. #53: checks still pending. #56 targets the #45 branch, so the main CI has not run on it; it runs after #45 merges and #56 is retargeted to `main`.
+CI at end of day 2026-12-14: all checks green on #40, #44, #45, #46, #47, #49, #51, #52, #53, #54. #56 targets the #45 branch, so the main CI has not run on it; it runs after #45 merges and #56 is retargeted to `main`.
+
+**Open security gaps on main not covered by any PR** (final review 2026-12-14, details in [`regulatory/gap-assessment.md`](regulatory/gap-assessment.md#final-security-review-of-main-2026-12-14)): anyone can self-register as a listed, bookable doctor (high; needs an onboarding decision); result class taken from the client and a completed result can be overwritten while the issued PDF keeps the old one (PRRC decision); Android backup not disabled; backend logs user id and result in clear; several low items.
 
 **API:** REST `POST` under `/gg-homedx-json/gg-api/v1`. Controllers live in `backend/src/controllers/mobile-*.controller.ts`. See `APPOINTMENTS_VIDEO.md` for appointments and `frontend/mobile/hdx_mobile/PAYMENT_INTEGRATION.md` for payments.
 
