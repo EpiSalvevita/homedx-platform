@@ -1,8 +1,22 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Release signing (see docs/RELEASE_SIGNING.md).
+// android/key.properties (gitignored) supplies storeFile, storePassword, keyAlias, keyPassword.
+// Without it a release build FAILS, unless HDX_CI_DEBUG_SIGN=1 is set (CI / LAN preview only,
+// debug-signed, NOT store-distributable).
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+}
+val hasReleaseKeystore = keystorePropertiesFile.exists()
+val allowDebugSign = System.getenv("HDX_CI_DEBUG_SIGN") == "1"
 
 dependencies {
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
@@ -56,9 +70,35 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                val required = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+                val missing = required.filter { keystoreProperties.getProperty(it).isNullOrBlank() }
+                if (missing.isNotEmpty()) {
+                    throw GradleException("android/key.properties is missing: ${missing.joinToString()}")
+                }
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = when {
+                hasReleaseKeystore -> signingConfigs.getByName("release")
+                allowDebugSign -> {
+                    logger.warn(
+                        "\n!!! WARNING: HDX_CI_DEBUG_SIGN=1 and no android/key.properties: " +
+                            "release is signed with the DEBUG key. NOT for Play Store or production. !!!\n",
+                    )
+                    signingConfigs.getByName("debug")
+                }
+                else -> null
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -69,4 +109,20 @@ android {
 
 flutter {
     source = "../.."
+}
+
+// Fail closed: never produce an unsigned or silently debug-signed release artifact.
+gradle.taskGraph.whenReady {
+    val releaseBuild = allTasks.any {
+        it.project == project &&
+            (it.name.startsWith("assemble") || it.name.startsWith("bundle") || it.name.startsWith("package")) &&
+            it.name.endsWith("Release")
+    }
+    if (releaseBuild && !hasReleaseKeystore && !allowDebugSign) {
+        throw GradleException(
+            "Release signing is not configured: android/key.properties not found. " +
+                "Create an upload keystore and key.properties (see docs/RELEASE_SIGNING.md). " +
+                "For non-store CI/preview builds only, set HDX_CI_DEBUG_SIGN=1 to sign with the debug key.",
+        )
+    }
 }

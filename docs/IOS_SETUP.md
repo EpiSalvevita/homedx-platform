@@ -55,6 +55,37 @@ bundle id or signing team.
 3. After the first install: Settings > General > VPN & Device Management > trust your developer profile.
 4. `flutter run --release` from `frontend/mobile/hdx_mobile`.
 
+## Store distribution (paid account)
+
+For TestFlight and App Store builds you need a paid Apple Developer Program membership.
+
+1. Create `frontend/mobile/hdx_mobile/ios/Flutter/Signing.xcconfig` (untracked, gitignored). It is
+   included optionally by `Debug.xcconfig` and `Release.xcconfig`, so no team id is committed:
+
+   ```
+   DEVELOPMENT_TEAM = ABCDE12345
+   HDX_BUNDLE_ID = com.homedx.app
+   ```
+
+   `HDX_BUNDLE_ID` defaults to `com.homedx.app`; override it only for local testing. The Cube
+   license is bound to the bundle id (see below).
+2. Register the App ID in the Developer portal with the Bluetooth capability; create the app in
+   App Store Connect with the same bundle id.
+3. Increase the build number in `pubspec.yaml` (`version: x.y.z+N`), then
+   `flutter build ipa --release` (or Product > Archive in Xcode on `Runner.xcworkspace`).
+4. Upload via Xcode Organizer or Transporter. Check the archive's privacy report
+   (Xcode Organizer > Generate Privacy Report): it merges `ios/Runner/PrivacyInfo.xcprivacy` with the
+   plugin manifests.
+5. App Store Connect: App Privacy answers must match `PrivacyInfo.xcprivacy` (health, email, name,
+   device id, purchase history, photos/videos; linked to the user, not used for tracking). Do not
+   claim CE status or classification in the listing before the PRRC has decided.
+
+The privacy manifest declares only what the app itself uses (UserDefaults, reason `CA92.1`:
+`shared_preferences` and the Cube adapter). Plugins (Firebase, Stripe, file_picker, ...) ship their
+own manifests; re-check them when upgrading plugins. The Info.plist usage strings (Bluetooth, camera,
+microphone for the Daily.co video consult, photo library for media upload) are German only; localized
+`InfoPlist.strings` (English) are a follow-up.
+
 ## Limits and troubleshooting
 
 - Free provisioning **expires after 7 days**; rebuild and reinstall.

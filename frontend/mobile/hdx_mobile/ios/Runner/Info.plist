@@ -47,6 +47,12 @@
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>homeDX verbindet sich per Bluetooth mit dem Cube-Lesegerät, um das vom Gerät ermittelte Testergebnis zu empfangen.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>homeDX benötigt die Kamera für die Videosprechstunde mit der Fachärztin bzw. dem Facharzt und zum Aufnehmen von Fotos zum Testergebnis.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>homeDX benötigt das Mikrofon für die Videosprechstunde mit der Fachärztin bzw. dem Facharzt.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>homeDX greift auf deine Fotos und Videos zu, damit du ein Bild oder Video deines Tests auswählen und hochladen kannst.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>
