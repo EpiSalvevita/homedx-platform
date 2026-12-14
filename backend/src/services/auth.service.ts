@@ -5,13 +5,11 @@ import {
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from './prisma.service';
 import * as bcrypt from 'bcrypt';
 import { createHash, randomBytes } from 'crypto';
 import {
   getEmailVerificationRequiredFrom,
-  getJwtSecret,
   isProductionEnv,
   LegalVersions,
 } from '../config/env.config';
@@ -29,6 +27,9 @@ import { findUserByEmailInsensitive, normalizeEmail } from '../utils/email-norma
 import { Prisma } from '@prisma/client';
 import { AuditLogService } from './audit-log.service';
 import { EmailService } from './email.service';
+import { SessionService, SessionUser } from './session.service';
+import { MfaService } from './mfa.service';
+import { MFA_ENROLMENT_REQUIRED, MFA_REQUIRED, MfaError, MFA_INVALID_CODE } from '../utils/session-codes';
 import {
   emailVerificationInvalidMessage,
   emailVerificationSentMessage,
@@ -53,24 +54,11 @@ export class AuthService {
 
   constructor(
     private prisma: PrismaService,
-    private jwtService: JwtService,
     private auditLogService: AuditLogService,
     private emailService: EmailService,
+    private sessionService: SessionService,
+    private mfaService: MfaService,
   ) {}
-
-  private signAccessToken(user: {
-    id: string;
-    email: string;
-    role: string;
-    tokenVersion: number;
-  }): string {
-    return this.jwtService.sign({
-      email: user.email,
-      sub: user.id,
-      role: user.role,
-      tv: user.tokenVersion,
-    });
-  }
 
   private hashSecretToken(rawToken: string): string {
     return createHash('sha256').update(rawToken).digest('hex');
@@ -201,34 +189,94 @@ export class AuthService {
         });
       } catch (error) {
         this.logger.warn(
-          `Audit log write failed for refused login userId=${user.id}: ${error?.message ?? error}`,
+          `Audit log write failed for refused login userId=${user.id}: (${(error as Error)?.name ?? 'unknown'})`,
         );
       }
       throw new ForbiddenException(EMAIL_NOT_VERIFIED);
     }
 
+    // Second factor. Runs only after the password (and email gate) passed.
+    // Accounts with MFA enabled must verify a code; roles in
+    // MFA_REQUIRED_ROLES without MFA must enrol before they get a session.
+    if (user.mfaEnabled) {
+      return {
+        status: 'mfa' as const,
+        code: MFA_REQUIRED,
+        mfaToken: this.mfaService.signChallenge(user, 'verify'),
+      };
+    }
+    if (this.mfaService.isRequired(user.role)) {
+      // Enrolment mails (and later recovery notices) must reach the owner.
+      if (!user.emailVerified) {
+        throw new ForbiddenException(EMAIL_NOT_VERIFIED);
+      }
+      return {
+        status: 'mfa' as const,
+        code: MFA_ENROLMENT_REQUIRED,
+        mfaToken: this.mfaService.signChallenge(user, 'enrol'),
+      };
+    }
+
+    await this.recordLogin(user.id);
+    return { status: 'ok' as const, user: this.toSessionUser(user) };
+  }
+
+  private toSessionUser(user: SessionUser): SessionUser {
+    return { id: user.id, email: user.email, role: user.role, tokenVersion: user.tokenVersion };
+  }
+
+  private async recordLogin(userId: string): Promise<void> {
     try {
       await this.auditLogService.create({
-        userId: user.id,
+        userId,
         action: 'LOGIN',
         entityType: 'USER',
-        entityId: user.id,
+        entityId: userId,
       });
     } catch (error) {
       // Audit logging must never block a successful login.
-      this.logger.warn(`Audit log write failed for login userId=${user.id}: ${error?.message ?? error}`);
+      this.logger.warn(`Audit log write failed for login userId=${userId}: (${(error as Error)?.name ?? 'unknown'})`);
     }
+  }
 
-    const { password: _, ...result } = user;
-    return {
-      access_token: this.signAccessToken({
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        tokenVersion: user.tokenVersion,
-      }),
-      user: result,
-    };
+  /** Second login step: challenge from login plus a TOTP or recovery code. */
+  async verifyMfaLogin(
+    mfaToken: string,
+    input: { code?: string; recoveryCode?: string },
+    lang?: string,
+  ): Promise<SessionUser> {
+    if (!input.code && !input.recoveryCode) throw new MfaError(MFA_INVALID_CODE);
+    const user = await this.mfaService.resolveChallenge(mfaToken, 'verify');
+    await this.mfaService.verifySecondFactor(user.id, input, lang);
+    // The returned tokenVersion is the one the challenge was bound to;
+    // createSession refuses if it moved on before the session is created.
+    await this.recordLogin(user.id);
+    return this.toSessionUser(user);
+  }
+
+  /** Enrolment forced at login (role in MFA_REQUIRED_ROLES, no MFA yet). */
+  async startMfaEnrolmentAtLogin(mfaToken: string) {
+    const user = await this.mfaService.resolveChallenge(mfaToken, 'enrol');
+    // The challenge was issued after the password check.
+    return this.mfaService.startEnrolment(user.id, { requirePassword: false });
+  }
+
+  async confirmMfaEnrolmentAtLogin(
+    mfaToken: string,
+    code: string,
+    lang?: string,
+  ): Promise<{ user: SessionUser; recoveryCodes: string[] }> {
+    const user = await this.mfaService.resolveChallenge(mfaToken, 'enrol');
+    // No session exists yet, so every family is revoked and tokenVersion
+    // bumped; the session is then created against the new tokenVersion.
+    // Known edge case: if the credentials change again before the session is
+    // created (password reset or admin reset in that instant), createSession
+    // refuses and the recovery codes in this response are never shown. MFA is
+    // enabled by then; the user signs in with the authenticator and
+    // regenerates the codes from the profile.
+    const { recoveryCodes, tokenVersion } = await this.mfaService.confirmEnrolment(user.id, code, null, lang);
+    await this.recordLogin(user.id);
+    return { user: { ...this.toSessionUser(user), tokenVersion }, recoveryCodes };
   }
 
   async requestPasswordReset(email: string, lang?: string): Promise<{ message: string }> {
@@ -275,25 +323,40 @@ export class AuthService {
 
     const tokenHash = this.hashSecretToken(token);
     const hashedPassword = await bcrypt.hash(newPassword, 12);
-    // Consume the token in one conditional statement: with concurrent
-    // requests only one can match the hash, so a link works exactly once.
-    const consumed = await this.prisma.user.updateMany({
-      where: {
-        passwordResetTokenHash: tokenHash,
-        passwordResetExpiresAt: { gt: new Date() },
-      },
-      data: {
-        password: hashedPassword,
-        passwordResetTokenHash: null,
-        passwordResetExpiresAt: null,
-        tokenVersion: { increment: 1 },
-        // The reset link arrived in this mailbox, so ownership is proven.
-        emailVerified: true,
-        emailVerificationTokenHash: null,
-        emailVerificationExpiresAt: null,
-      },
+    // One transaction: consume the token, bump tokenVersion (ends access
+    // tokens) and revoke every refresh token family under the user lock, so
+    // no refresh in flight can outlive the reset.
+    const consumed = await this.prisma.$transaction(async (tx) => {
+      const target = await tx.user.findFirst({
+        where: { passwordResetTokenHash: tokenHash, passwordResetExpiresAt: { gt: new Date() } },
+        select: { id: true },
+      });
+      if (!target) return false;
+      await this.sessionService.lockUser(tx, target.id);
+      // Conditional consumption: with concurrent requests only one can match
+      // the hash, so a link works exactly once.
+      const updated = await tx.user.updateMany({
+        where: {
+          id: target.id,
+          passwordResetTokenHash: tokenHash,
+          passwordResetExpiresAt: { gt: new Date() },
+        },
+        data: {
+          password: hashedPassword,
+          passwordResetTokenHash: null,
+          passwordResetExpiresAt: null,
+          tokenVersion: { increment: 1 },
+          // The reset link arrived in this mailbox, so ownership is proven.
+          emailVerified: true,
+          emailVerificationTokenHash: null,
+          emailVerificationExpiresAt: null,
+        },
+      });
+      if (updated.count !== 1) return false;
+      await this.sessionService.revokeAllForUser(target.id, 'CREDENTIALS', tx);
+      return true;
     });
-    if (consumed.count !== 1) {
+    if (!consumed) {
       throw new BadRequestException(passwordResetInvalidMessage(lang));
     }
 
@@ -374,16 +437,8 @@ export class AuthService {
     );
 
     const { password: _, ...result } = user;
-
-    return {
-      access_token: this.signAccessToken({
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        tokenVersion: user.tokenVersion,
-      }),
-      user: result,
-    };
+    // No token: the app signs in through login (email verification, MFA).
+    return { user: result };
   }
 
   async verifyEmail(token: string, lang?: string): Promise<{ message: string }> {
@@ -443,14 +498,4 @@ export class AuthService {
     return { message };
   }
 
-  async validateToken(token: string): Promise<any> {
-    try {
-      const payload = this.jwtService.verify(token, {
-        secret: getJwtSecret(),
-      });
-      return payload;
-    } catch {
-      return null;
-    }
-  }
 }

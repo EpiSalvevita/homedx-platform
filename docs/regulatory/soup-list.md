@@ -1,7 +1,7 @@
 # SOUP List (Software of Unknown Provenance)
 
 **Date generated:** 2026-07-02  
-**Updated:** 2026-10-07 (`proxy-addr` 2.0.8 override); 2026-11-17 (iOS CubeReader SDK); 2026-11-19 (Nest 11.2.11, `@nestjs/jwt` 11.0.2, resolved transitive runtime upgrades incl. express, multer, jsonwebtoken/jws/jwa); 2026-12-14 (nodemailer 10.6.7, `npm audit fix` transitive runtime upgrades)  
+**Updated:** 2026-10-07 (`proxy-addr` 2.0.8 override); 2026-11-17 (iOS CubeReader SDK); 2026-11-19 (Nest 11.2.11, `@nestjs/jwt` 11.0.2, resolved transitive runtime upgrades incl. express, multer, jsonwebtoken/jws/jwa); 2026-12-14 (nodemailer 10.6.7, `npm audit fix` transitive runtime upgrades); 2026-12-14 (sessions + TOTP MFA: no new SOUP, see note below)  
 **Scope:** direct dependencies of `backend/` and `frontend/mobile/hdx_mobile/`.
 
 > Per IEC 62304, SOUP items are third-party components not developed for
@@ -56,7 +56,7 @@
 | `provider` | ^6.1.2 | State management |
 | `go_router` | ^14.2.7 | Navigation |
 | `http` | ^1.2.2 | REST client to backend |
-| `flutter_secure_storage` | ^9.2.4 | Encrypted JWT/PII storage |
+| `flutter_secure_storage` | ^9.2.4 | Encrypted storage of the refresh token (since the refresh/MFA change the access token stays in memory) and cached user id/email/role. Already a dependency; no version change |
 | `flutter_dotenv` | ^6.0.1 | Runtime config (`.env`) |
 | `shared_preferences` | ^2.2.3 | Non-sensitive local prefs (locale) |
 | `flutter_blue_plus` | ^1.32.7 | Bluetooth (generic; Cube pairing itself uses the native SDK bridge below) |
@@ -83,6 +83,16 @@ Cube device integration agreement, not inferred from this repo.
 |---|---|---|---|---|---|
 | Cube analysis SDK (`cubelib`, AAR) | Android | TBD | TBD (Cube manufacturer) | `android/app/libs/cubelib-release.aar` (committed) | Bridge: `CubeAnalysisMethodChannel.kt` |
 | `CubeReader.xcframework` | iOS (min. iOS 17) | 1.3.0 | BIOSYNEX Technologies GmbH | Vendor zip `iOS-CubeReader-1.3.0.xcframework.zip` delivered 2026-11-12, SHA-256 `55f780b2d9dfd003d88afcd07451bd7334ec7825cbe2c8f5f0bc240e81fafec5`. **Not in git** (proprietary, "All Rights Reserved"); placed locally in `ios/CubeSDK/` and linked through the local `CubeReader` pod (`ios/CubeSDK/CubeReader.podspec`). CI builds without it. | Purpose: on-device test evaluation by the Cube, BLE communication, license handling, local measurement store (SwiftData). Bridge: `ios/Runner/Cube/` (`CubeReaderAdapter.swift`). Validation status: TBD. Known anomalies: TBD. Update process: TBD with BIOSYNEX. No CE status is claimed here. |
+
+## Auth change 2026-12-14: rotating refresh tokens and TOTP MFA
+
+No new third-party package was added, on either side.
+
+- **TOTP (RFC 6238 / RFC 4226) and base32** are implemented in-house in `backend/src/auth/totp.ts` on Node's built-in `crypto` (HMAC-SHA1), instead of adding `otplib`. Verified against the RFC 4226 Appendix D and RFC 6238 Appendix B test vectors (SHA-1/256/512) in `backend/test/totp.e2e-spec.ts`.
+- **Secret encryption** (AES-256-GCM, key id for rotation) uses Node's built-in `crypto` (`backend/src/auth/secret-box.ts`).
+- **In-house software items (not SOUP, listed here for the risk file):** (a) TOTP/HOTP and base32 (`backend/src/auth/totp.ts`); (b) the AES-256-GCM secret box (`backend/src/auth/secret-box.ts`, Node `crypto`, 16-byte tag, user id as AAD); (c) the refresh-token family logic with grace window and row locks (`backend/src/services/session.service.ts`); (d) the web cross-tab refresh lock (`lib/core/session_refresh_coordinator_web.dart`, browser Web Locks API through `dart:js_interop`, no package). They are verified by the e2e and unit tests named in the CHANGELOG, not by third-party qualification.
+- **Refresh tokens** use `crypto.randomBytes`; the JWT access tokens and MFA challenges use the existing `@nestjs/jwt` / `jsonwebtoken` (HS256 pinned).
+- **Mobile:** `flutter_secure_storage` (existing) holds the refresh token; `url_launcher` (existing) opens the `otpauth://` link in an authenticator app. No QR package is used (the enrolment shows the secret and link as text); adding one later needs an entry here.
 
 ## Known gaps in this process (not just this list)
 

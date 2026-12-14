@@ -24,6 +24,20 @@ export class AuditLogService {
         return AuditAction.VIEW;
       case 'EXPORT':
         return AuditAction.EXPORT;
+      case 'MFA_ENROLLED':
+        return AuditAction.MFA_ENROLLED;
+      case 'MFA_LOCKED':
+        return AuditAction.MFA_LOCKED;
+      case 'SESSION_REUSE_DETECTED':
+        return AuditAction.SESSION_REUSE_DETECTED;
+      case 'MFA_RESET':
+        return AuditAction.MFA_RESET;
+      case 'MFA_RECOVERY_CODE_USED':
+        return AuditAction.MFA_RECOVERY_CODE_USED;
+      case 'MFA_RECOVERY_CODES_REGENERATED':
+        return AuditAction.MFA_RECOVERY_CODES_REGENERATED;
+      case 'SESSION_REFRESH_GRACE':
+        return AuditAction.SESSION_REFRESH_GRACE;
       default:
         return AuditAction.VIEW;
     }

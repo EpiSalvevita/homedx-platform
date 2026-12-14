@@ -876,5 +876,66 @@
         "type": "String"
       }
     }
-  }
+  },
+  "mfaVerifyTitle": "Bestätigungscode eingeben",
+  "mfaVerifyBody": "Öffnen Sie Ihre Authenticator-App und geben Sie den 6-stelligen Code für homeDX ein.",
+  "mfaCodeLabel": "6-stelliger Code",
+  "mfaCodeRequired": "Bitte geben Sie den 6-stelligen Code ein.",
+  "mfaRecoveryCodeLabel": "Wiederherstellungscode",
+  "mfaRecoveryCodeRequired": "Bitte geben Sie einen Wiederherstellungscode ein.",
+  "mfaUseRecoveryCode": "Stattdessen Wiederherstellungscode verwenden",
+  "mfaUseAuthenticatorCode": "Stattdessen Code aus der App verwenden",
+  "mfaVerifyButton": "Bestätigen",
+  "mfaBackToLogin": "Zurück zur Anmeldung",
+  "mfaEnrolTitle": "Zwei-Faktor-Anmeldung einrichten",
+  "mfaEnrolRequiredBody": "Für Ihr Konto ist eine Zwei-Faktor-Anmeldung vorgeschrieben. Richten Sie sie jetzt ein, um fortzufahren.",
+  "mfaEnrolIntro": "Bei der Anmeldung geben Sie zusätzlich zum Passwort einen Code aus einer Authenticator-App ein.",
+  "mfaEnrolLoading": "Einrichtung wird vorbereitet …",
+  "mfaEnrolStep1": "1. Fügen Sie homeDX in Ihrer Authenticator-App hinzu: Link öffnen oder den Schlüssel manuell eingeben.",
+  "mfaEnrolSecretLabel": "Schlüssel",
+  "mfaEnrolUriLabel": "Einrichtungslink",
+  "mfaEnrolOpenApp": "In Authenticator-App öffnen",
+  "mfaEnrolStep2": "2. Geben Sie den Code ein, den die App anzeigt.",
+  "mfaEnrolConfirmButton": "Einrichtung abschließen",
+  "mfaRestart": "Einrichtung neu starten",
+  "mfaCopy": "Kopieren",
+  "mfaCopied": "Kopiert. Die Zwischenablage wird nach 60 Sekunden geleert.",
+  "mfaRecoveryTitle": "Ihre Wiederherstellungscodes",
+  "mfaRecoveryBody": "Jeder Code funktioniert genau einmal, falls Sie keinen Zugriff auf Ihre Authenticator-App haben. Die Codes werden nur jetzt angezeigt. Bewahren Sie sie sicher auf.",
+  "mfaRecoveryCopyAll": "Alle Codes kopieren",
+  "mfaRecoveryAcknowledge": "Ich habe die Codes sicher gespeichert.",
+  "mfaRecoveryContinue": "Weiter",
+  "mfaStatusEnabledTitle": "Zwei-Faktor-Anmeldung ist aktiv",
+  "mfaProfileEntry": "Zwei-Faktor-Anmeldung",
+  "mfaProfileEntryOn": "Aktiv",
+  "mfaProfileEntryOff": "Nicht eingerichtet",
+  "mfaGraceBannerTitle": "Zwei-Faktor-Anmeldung einrichten",
+  "mfaGraceBannerBody": "Schützen Sie Ihr Konto mit einem zweiten Faktor. Für ärztliche Konten wird die Zwei-Faktor-Anmeldung künftig verpflichtend.",
+  "mfaGraceBannerAction": "Jetzt einrichten",
+  "mfaGraceBannerDismiss": "Hinweis schließen",
+  "mfaErrorInvalidCode": "Der Code stimmt nicht. Bitte prüfen Sie die Eingabe oder warten Sie auf den nächsten Code in Ihrer Authenticator-App.",
+  "mfaErrorLocked": "Zu viele falsche Codes. Die Zwei-Faktor-Anmeldung ist für 15 Minuten gesperrt.",
+  "mfaErrorChallengeExpired": "Die Anmeldung ist abgelaufen. Bitte melden Sie sich erneut an.",
+  "mfaErrorEnrolmentExpired": "Die Einrichtung ist abgelaufen. Bitte starten Sie sie erneut.",
+  "mfaErrorAlreadyEnabled": "Die Zwei-Faktor-Anmeldung ist bereits aktiv.",
+  "mfaErrorNotEligible": "Für dieses Konto ist keine Zwei-Faktor-Anmeldung vorgesehen.",
+  "mfaErrorRateLimited": "Zu viele Versuche. Bitte warten Sie eine Minute.",
+  "mfaErrorGeneric": "Die Bestätigung ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
+  "mfaStatusRemaining": "Verbleibende Wiederherstellungscodes: {count}",
+  "@mfaStatusRemaining": {
+    "description": "Number of unused MFA recovery codes",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mfaPasswordPrompt": "Bitte geben Sie zur Bestätigung Ihr Passwort ein, bevor Sie die Zwei-Faktor-Anmeldung einrichten.",
+  "mfaPasswordContinue": "Weiter",
+  "mfaErrorPasswordInvalid": "Das Passwort ist nicht korrekt.",
+  "mfaErrorEmailUnverified": "Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse.",
+  "mfaRegenerateTitle": "Neue Wiederherstellungscodes",
+  "mfaRegenerateBody": "Ersetzt alle Wiederherstellungscodes, die bisherigen Codes funktionieren danach nicht mehr. Geben Sie Ihr Passwort und einen aktuellen Code aus Ihrer Authenticator-App ein.",
+  "mfaRegenerateButton": "Neue Codes erzeugen",
+  "mfaErrorUnavailable": "Die Zwei-Faktor-Anmeldung ist gerade nicht verfügbar. Bitte wenden Sie sich an den Support."
 }

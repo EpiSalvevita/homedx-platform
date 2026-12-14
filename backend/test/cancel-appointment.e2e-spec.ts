@@ -1,11 +1,11 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/services/prisma.service';
 import { bootstrapTestApp } from './test-app';
+import { sessionTokenFor } from './session-token';
 
 const TEST_JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-for-e2e';
 const API = '/gg-homedx-json/gg-api/v1';
@@ -77,9 +77,10 @@ describe('Cancel appointment (e2e)', () => {
       },
     });
 
-    const jwt = moduleFixture.get(JwtService);
-    patientToken = jwt.sign({ sub: patientId, email: patientEmail });
-    doctorToken = jwt.sign({ sub: doctorUserId, email: doctorEmail });
+    // Real session tokens (typ "access"): legacy typ-less tokens stop working after LEGACY_SESSIONS_UNTIL.
+    patientToken = await sessionTokenFor(moduleFixture, patientId);
+    // DOCTOR needs a real session token (legacy typ-less tokens are refused for this role).
+    doctorToken = await sessionTokenFor(moduleFixture, doctorUserId);
   });
 
   afterAll(async () => {

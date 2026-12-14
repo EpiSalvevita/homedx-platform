@@ -9,6 +9,7 @@ import '../config/auth_routes.dart';
 import '../providers/auth_provider.dart';
 import '../utils/app_assets.dart';
 import '../utils/login_errors.dart';
+import '../utils/mfa_codes.dart';
 import '../widgets/auth_ui.dart';
 import '../widgets/figma_ui.dart';
 
@@ -70,6 +71,12 @@ class _LoginScreenState extends State<LoginScreen> {
       // Offer the browser or password manager to save the credentials.
       TextInput.finishAutofillContext();
       context.go(homeRouteForRole(authProvider.userRole));
+    } else if (mounted &&
+        (authProvider.errorCode == kMfaRequiredCode || authProvider.errorCode == kMfaEnrolmentRequiredCode) &&
+        authProvider.hasPendingMfa) {
+      // Password accepted; the second factor (or its forced set-up) follows.
+      final path = authProvider.errorCode == kMfaRequiredCode ? '/login/mfa' : '/login/mfa/enrol';
+      context.go(widget.isDoctor ? '$path?role=doctor' : path);
     } else if (mounted && authProvider.errorCode == kEmailNotVerifiedCode) {
       // Password was correct, but this account must confirm its email first.
       // Reuse the confirmation screen, which can resend the verification email.

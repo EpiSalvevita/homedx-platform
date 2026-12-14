@@ -1929,4 +1929,187 @@ class AppLocalizationsDe extends AppLocalizations {
   String authConsentVersion(String version) {
     return 'Version $version';
   }
+
+  @override
+  String get mfaVerifyTitle => 'Bestätigungscode eingeben';
+
+  @override
+  String get mfaVerifyBody =>
+      'Öffnen Sie Ihre Authenticator-App und geben Sie den 6-stelligen Code für homeDX ein.';
+
+  @override
+  String get mfaCodeLabel => '6-stelliger Code';
+
+  @override
+  String get mfaCodeRequired => 'Bitte geben Sie den 6-stelligen Code ein.';
+
+  @override
+  String get mfaRecoveryCodeLabel => 'Wiederherstellungscode';
+
+  @override
+  String get mfaRecoveryCodeRequired =>
+      'Bitte geben Sie einen Wiederherstellungscode ein.';
+
+  @override
+  String get mfaUseRecoveryCode =>
+      'Stattdessen Wiederherstellungscode verwenden';
+
+  @override
+  String get mfaUseAuthenticatorCode =>
+      'Stattdessen Code aus der App verwenden';
+
+  @override
+  String get mfaVerifyButton => 'Bestätigen';
+
+  @override
+  String get mfaBackToLogin => 'Zurück zur Anmeldung';
+
+  @override
+  String get mfaEnrolTitle => 'Zwei-Faktor-Anmeldung einrichten';
+
+  @override
+  String get mfaEnrolRequiredBody =>
+      'Für Ihr Konto ist eine Zwei-Faktor-Anmeldung vorgeschrieben. Richten Sie sie jetzt ein, um fortzufahren.';
+
+  @override
+  String get mfaEnrolIntro =>
+      'Bei der Anmeldung geben Sie zusätzlich zum Passwort einen Code aus einer Authenticator-App ein.';
+
+  @override
+  String get mfaEnrolLoading => 'Einrichtung wird vorbereitet …';
+
+  @override
+  String get mfaEnrolStep1 =>
+      '1. Fügen Sie homeDX in Ihrer Authenticator-App hinzu: Link öffnen oder den Schlüssel manuell eingeben.';
+
+  @override
+  String get mfaEnrolSecretLabel => 'Schlüssel';
+
+  @override
+  String get mfaEnrolUriLabel => 'Einrichtungslink';
+
+  @override
+  String get mfaEnrolOpenApp => 'In Authenticator-App öffnen';
+
+  @override
+  String get mfaEnrolStep2 => '2. Geben Sie den Code ein, den die App anzeigt.';
+
+  @override
+  String get mfaEnrolConfirmButton => 'Einrichtung abschließen';
+
+  @override
+  String get mfaRestart => 'Einrichtung neu starten';
+
+  @override
+  String get mfaCopy => 'Kopieren';
+
+  @override
+  String get mfaCopied =>
+      'Kopiert. Die Zwischenablage wird nach 60 Sekunden geleert.';
+
+  @override
+  String get mfaRecoveryTitle => 'Ihre Wiederherstellungscodes';
+
+  @override
+  String get mfaRecoveryBody =>
+      'Jeder Code funktioniert genau einmal, falls Sie keinen Zugriff auf Ihre Authenticator-App haben. Die Codes werden nur jetzt angezeigt. Bewahren Sie sie sicher auf.';
+
+  @override
+  String get mfaRecoveryCopyAll => 'Alle Codes kopieren';
+
+  @override
+  String get mfaRecoveryAcknowledge => 'Ich habe die Codes sicher gespeichert.';
+
+  @override
+  String get mfaRecoveryContinue => 'Weiter';
+
+  @override
+  String get mfaStatusEnabledTitle => 'Zwei-Faktor-Anmeldung ist aktiv';
+
+  @override
+  String get mfaProfileEntry => 'Zwei-Faktor-Anmeldung';
+
+  @override
+  String get mfaProfileEntryOn => 'Aktiv';
+
+  @override
+  String get mfaProfileEntryOff => 'Nicht eingerichtet';
+
+  @override
+  String get mfaGraceBannerTitle => 'Zwei-Faktor-Anmeldung einrichten';
+
+  @override
+  String get mfaGraceBannerBody =>
+      'Schützen Sie Ihr Konto mit einem zweiten Faktor. Für ärztliche Konten wird die Zwei-Faktor-Anmeldung künftig verpflichtend.';
+
+  @override
+  String get mfaGraceBannerAction => 'Jetzt einrichten';
+
+  @override
+  String get mfaGraceBannerDismiss => 'Hinweis schließen';
+
+  @override
+  String get mfaErrorInvalidCode =>
+      'Der Code stimmt nicht. Bitte prüfen Sie die Eingabe oder warten Sie auf den nächsten Code in Ihrer Authenticator-App.';
+
+  @override
+  String get mfaErrorLocked =>
+      'Zu viele falsche Codes. Die Zwei-Faktor-Anmeldung ist für 15 Minuten gesperrt.';
+
+  @override
+  String get mfaErrorChallengeExpired =>
+      'Die Anmeldung ist abgelaufen. Bitte melden Sie sich erneut an.';
+
+  @override
+  String get mfaErrorEnrolmentExpired =>
+      'Die Einrichtung ist abgelaufen. Bitte starten Sie sie erneut.';
+
+  @override
+  String get mfaErrorAlreadyEnabled =>
+      'Die Zwei-Faktor-Anmeldung ist bereits aktiv.';
+
+  @override
+  String get mfaErrorNotEligible =>
+      'Für dieses Konto ist keine Zwei-Faktor-Anmeldung vorgesehen.';
+
+  @override
+  String get mfaErrorRateLimited =>
+      'Zu viele Versuche. Bitte warten Sie eine Minute.';
+
+  @override
+  String get mfaErrorGeneric =>
+      'Die Bestätigung ist fehlgeschlagen. Bitte versuchen Sie es erneut.';
+
+  @override
+  String mfaStatusRemaining(int count) {
+    return 'Verbleibende Wiederherstellungscodes: $count';
+  }
+
+  @override
+  String get mfaPasswordPrompt =>
+      'Bitte geben Sie zur Bestätigung Ihr Passwort ein, bevor Sie die Zwei-Faktor-Anmeldung einrichten.';
+
+  @override
+  String get mfaPasswordContinue => 'Weiter';
+
+  @override
+  String get mfaErrorPasswordInvalid => 'Das Passwort ist nicht korrekt.';
+
+  @override
+  String get mfaErrorEmailUnverified =>
+      'Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse.';
+
+  @override
+  String get mfaRegenerateTitle => 'Neue Wiederherstellungscodes';
+
+  @override
+  String get mfaRegenerateBody =>
+      'Ersetzt alle Wiederherstellungscodes, die bisherigen Codes funktionieren danach nicht mehr. Geben Sie Ihr Passwort und einen aktuellen Code aus Ihrer Authenticator-App ein.';
+
+  @override
+  String get mfaRegenerateButton => 'Neue Codes erzeugen';
+
+  @override
+  String get mfaErrorUnavailable =>
+      'Die Zwei-Faktor-Anmeldung ist gerade nicht verfügbar. Bitte wenden Sie sich an den Support.';
 }

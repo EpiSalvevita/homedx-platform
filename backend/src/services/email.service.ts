@@ -16,6 +16,12 @@ import {
   verificationEmailSubject,
   verificationEmailText,
 } from '../utils/email-messages';
+import {
+  SecurityNoticeKind,
+  securityNoticeHtml,
+  securityNoticeSubject,
+  securityNoticeText,
+} from '../utils/security-email-messages';
 
 @Injectable()
 export class EmailService implements OnModuleInit {
@@ -114,6 +120,23 @@ export class EmailService implements OnModuleInit {
       }),
       devLogLabel: 'Password reset link',
       devLogUrl: resetUrl,
+    });
+  }
+
+  /** Account security notice (MFA enrolled, recovery code used, lock, reset). No secrets. */
+  async sendSecurityNotice(params: {
+    to: string;
+    firstName: string;
+    kind: SecurityNoticeKind;
+    lang?: string;
+  }): Promise<boolean> {
+    return this.dispatch({
+      to: params.to,
+      subject: securityNoticeSubject(params.kind, params.lang),
+      text: securityNoticeText(params.kind, params.firstName, params.lang),
+      html: securityNoticeHtml(params.kind, params.firstName, params.lang),
+      devLogLabel: `Security notice ${params.kind}`,
+      devLogUrl: '-',
     });
   }
 

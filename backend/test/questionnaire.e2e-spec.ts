@@ -1,6 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import * as request from 'supertest';
 import { readFileSync } from 'fs';
@@ -8,6 +7,7 @@ import { join } from 'path';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/services/prisma.service';
 import { bootstrapTestApp } from './test-app';
+import { sessionTokenFor } from './session-token';
 import { buildForms, V04Form } from '../src/utils/questionnaire-forms';
 import {
   evaluateVisibility,
@@ -150,10 +150,11 @@ describe('Questionnaires V04 (e2e)', () => {
     });
     process.env.QUESTIONNAIRE_REVIEWER_USER_IDS = reviewerId;
 
-    const jwt = moduleFixture.get(JwtService);
-    reviewerToken = jwt.sign({ sub: reviewerId, email: reviewerEmail });
-    patientToken = jwt.sign({ sub: patientId, email: patientEmail });
-    doctorToken = jwt.sign({ sub: doctorUserId, email: doctorEmail });
+    // Real session tokens (typ "access"): legacy typ-less tokens stop working after LEGACY_SESSIONS_UNTIL.
+    reviewerToken = await sessionTokenFor(moduleFixture, reviewerId);
+    patientToken = await sessionTokenFor(moduleFixture, patientId);
+    // DOCTOR needs a real session token (legacy typ-less tokens are refused for this role).
+    doctorToken = await sessionTokenFor(moduleFixture, doctorUserId);
   });
 
   afterAll(async () => {

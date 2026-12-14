@@ -1908,4 +1908,181 @@ class AppLocalizationsEn extends AppLocalizations {
   String authConsentVersion(String version) {
     return 'Version $version';
   }
+
+  @override
+  String get mfaVerifyTitle => 'Enter verification code';
+
+  @override
+  String get mfaVerifyBody =>
+      'Open your authenticator app and enter the 6-digit code for homeDX.';
+
+  @override
+  String get mfaCodeLabel => '6-digit code';
+
+  @override
+  String get mfaCodeRequired => 'Please enter the 6-digit code.';
+
+  @override
+  String get mfaRecoveryCodeLabel => 'Recovery code';
+
+  @override
+  String get mfaRecoveryCodeRequired => 'Please enter a recovery code.';
+
+  @override
+  String get mfaUseRecoveryCode => 'Use a recovery code instead';
+
+  @override
+  String get mfaUseAuthenticatorCode => 'Use a code from the app instead';
+
+  @override
+  String get mfaVerifyButton => 'Confirm';
+
+  @override
+  String get mfaBackToLogin => 'Back to sign in';
+
+  @override
+  String get mfaEnrolTitle => 'Set up two-factor sign-in';
+
+  @override
+  String get mfaEnrolRequiredBody =>
+      'Your account requires two-factor sign-in. Set it up now to continue.';
+
+  @override
+  String get mfaEnrolIntro =>
+      'When you sign in, you enter a code from an authenticator app in addition to your password.';
+
+  @override
+  String get mfaEnrolLoading => 'Preparing setup …';
+
+  @override
+  String get mfaEnrolStep1 =>
+      '1. Add homeDX to your authenticator app: open the link or enter the key manually.';
+
+  @override
+  String get mfaEnrolSecretLabel => 'Key';
+
+  @override
+  String get mfaEnrolUriLabel => 'Setup link';
+
+  @override
+  String get mfaEnrolOpenApp => 'Open in authenticator app';
+
+  @override
+  String get mfaEnrolStep2 => '2. Enter the code shown in the app.';
+
+  @override
+  String get mfaEnrolConfirmButton => 'Finish setup';
+
+  @override
+  String get mfaRestart => 'Restart setup';
+
+  @override
+  String get mfaCopy => 'Copy';
+
+  @override
+  String get mfaCopied =>
+      'Copied. The clipboard will be cleared after 60 seconds.';
+
+  @override
+  String get mfaRecoveryTitle => 'Your recovery codes';
+
+  @override
+  String get mfaRecoveryBody =>
+      'Each code works exactly once if you cannot use your authenticator app. The codes are shown only now. Keep them somewhere safe.';
+
+  @override
+  String get mfaRecoveryCopyAll => 'Copy all codes';
+
+  @override
+  String get mfaRecoveryAcknowledge => 'I have stored the codes safely.';
+
+  @override
+  String get mfaRecoveryContinue => 'Continue';
+
+  @override
+  String get mfaStatusEnabledTitle => 'Two-factor sign-in is active';
+
+  @override
+  String get mfaProfileEntry => 'Two-factor sign-in';
+
+  @override
+  String get mfaProfileEntryOn => 'Active';
+
+  @override
+  String get mfaProfileEntryOff => 'Not set up';
+
+  @override
+  String get mfaGraceBannerTitle => 'Set up two-factor sign-in';
+
+  @override
+  String get mfaGraceBannerBody =>
+      'Protect your account with a second factor. Two-factor sign-in will become mandatory for doctor accounts.';
+
+  @override
+  String get mfaGraceBannerAction => 'Set up now';
+
+  @override
+  String get mfaGraceBannerDismiss => 'Dismiss';
+
+  @override
+  String get mfaErrorInvalidCode =>
+      'The code does not match. Please check what you typed or wait for the next code in your authenticator app.';
+
+  @override
+  String get mfaErrorLocked =>
+      'Too many wrong codes. Two-factor sign-in is locked for 15 minutes.';
+
+  @override
+  String get mfaErrorChallengeExpired =>
+      'The sign-in has expired. Please sign in again.';
+
+  @override
+  String get mfaErrorEnrolmentExpired =>
+      'The setup has expired. Please start it again.';
+
+  @override
+  String get mfaErrorAlreadyEnabled => 'Two-factor sign-in is already active.';
+
+  @override
+  String get mfaErrorNotEligible =>
+      'Two-factor sign-in is not available for this account.';
+
+  @override
+  String get mfaErrorRateLimited => 'Too many attempts. Please wait a minute.';
+
+  @override
+  String get mfaErrorGeneric => 'Confirmation failed. Please try again.';
+
+  @override
+  String mfaStatusRemaining(int count) {
+    return 'Recovery codes left: $count';
+  }
+
+  @override
+  String get mfaPasswordPrompt =>
+      'Please enter your password to confirm before setting up two-factor sign-in.';
+
+  @override
+  String get mfaPasswordContinue => 'Continue';
+
+  @override
+  String get mfaErrorPasswordInvalid => 'The password is not correct.';
+
+  @override
+  String get mfaErrorEmailUnverified =>
+      'Please confirm your email address first.';
+
+  @override
+  String get mfaRegenerateTitle => 'New recovery codes';
+
+  @override
+  String get mfaRegenerateBody =>
+      'Replaces all recovery codes; the previous codes stop working. Enter your password and a current code from your authenticator app.';
+
+  @override
+  String get mfaRegenerateButton => 'Create new codes';
+
+  @override
+  String get mfaErrorUnavailable =>
+      'Two-factor sign-in is not available right now. Please contact support.';
 }

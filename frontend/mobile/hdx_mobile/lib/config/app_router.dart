@@ -4,6 +4,8 @@ import '../l10n/l10n_ext.dart';
 import '../screens/landing_screen.dart';
 import '../screens/home_screen.dart';
 import '../screens/login_screen.dart';
+import '../screens/mfa_enrol_screen.dart';
+import '../screens/mfa_verify_screen.dart';
 import '../screens/signup_screen.dart';
 import '../screens/registration_confirmation_screen.dart';
 import '../screens/forgot_password_screen.dart';
@@ -66,6 +68,8 @@ class AppRouter {
         final isLoggedIn = authProvider.isAuthenticated;
         final isGoingToAuth = state.matchedLocation == '/login' ||
             state.matchedLocation == '/login/doctor' ||
+            state.matchedLocation == '/login/mfa' ||
+            state.matchedLocation == '/login/mfa/enrol' ||
             state.matchedLocation == '/signup' ||
             state.matchedLocation == '/signup/doctor' ||
             state.matchedLocation == '/forgot-password' ||
@@ -136,6 +140,23 @@ class AppRouter {
           path: '/login/doctor',
           name: 'login-doctor',
           builder: (context, state) => const LoginScreen(isDoctor: true),
+        ),
+        // Second factor after the password step. The challenge stays in
+        // AuthProvider memory; ?role=doctor only picks the doctor login link.
+        GoRoute(
+          path: '/login/mfa',
+          name: 'login-mfa',
+          builder: (context, state) => MfaVerifyScreen(
+            isDoctor: state.uri.queryParameters['role'] == 'doctor',
+          ),
+        ),
+        GoRoute(
+          path: '/login/mfa/enrol',
+          name: 'login-mfa-enrol',
+          builder: (context, state) => MfaEnrolScreen(
+            atLogin: true,
+            isDoctor: state.uri.queryParameters['role'] == 'doctor',
+          ),
         ),
         GoRoute(
           path: '/signup',
@@ -455,6 +476,11 @@ class AppRouter {
           path: '/profile',
           name: 'profile',
           builder: (context, state) => const ProfileScreen(),
+        ),
+        GoRoute(
+          path: '/security/mfa',
+          name: 'security-mfa',
+          builder: (context, state) => const MfaEnrolScreen(atLogin: false),
         ),
         GoRoute(
           path: '/results',

@@ -25,7 +25,7 @@ Web and mobile are **separate artifacts** from the same Flutter project; the NAS
 git clone https://github.com/EpiSalvevita/homedx-platform.git
 cd homedx-platform/deploy/nas
 cp .env.example .env
-# Edit .env: POSTGRES_PASSWORD, JWT_SECRET, CORS_ORIGINS, APP_URL=http://YOUR_NAS_IP:4000
+# Edit .env: POSTGRES_PASSWORD, JWT_SECRET, MFA_ENCRYPTION_KEY (openssl rand -base64 32), CORS_ORIGINS, APP_URL=http://YOUR_NAS_IP:4000
 # For signup/reset emails: SMTP_HOST, SMTP_USER, SMTP_PASS, SMTP_FROM, WEB_APP_URL
 ```
 
@@ -132,7 +132,7 @@ docker compose up -d --build
 
 ## Client IPs behind nginx (TRUST_PROXY)
 
-nginx forwards the client address in `X-Forwarded-For` (`nginx.conf`, `nginx-tls.conf.example`). The backend ignores that header unless `TRUST_PROXY` is set, so without it the rate limits on login, registration and mail endpoints count every web user as the single nginx IP.
+nginx forwards the client address in `X-Forwarded-For` (`nginx.conf`, `nginx-tls.conf.example`). The backend ignores that header unless `TRUST_PROXY` is set, so without it the rate limits on login, registration and mail endpoints count every web user as the single nginx IP. The same applies to `verify-mfa` (5 per minute): without `TRUST_PROXY` one person mistyping codes can make other web users wait a minute. The per-account MFA lock (5 wrong codes) does not depend on the IP.
 
 **Do not set `TRUST_PROXY` while the backend port (`BACKEND_PORT`, default 4000) is reachable from the LAN.** The compose file publishes it (the APK may call it directly). Depending on Docker's userland proxy, direct connections to port 4000 can arrive with the Docker bridge gateway address, which lies inside the compose subnet; a client could then send its own `X-Forwarded-For` and appear as any IP. In that setup leave `TRUST_PROXY` unset (throttling then works per nginx/direct peer only).
 

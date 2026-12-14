@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/constants.dart';
 import '../utils/registration_errors.dart';
 import '../utils/login_errors.dart';
+import '../utils/mfa_codes.dart';
 import '../core/api_service.dart';
 
 class AuthService {
@@ -19,7 +20,17 @@ class AuthService {
   String? _webUserEmail;
   String? _webUserRole;
 
-  AuthService(this._apiService);
+  AuthService(this._apiService) {
+    // Persist every rotated refresh token (mobile); web keeps it in a cookie.
+    _apiService.onTokensRefreshed = (accessToken, refreshToken) async {
+      if (kIsWeb || refreshToken == null) return;
+      await _secureStorage.write(key: AppConstants.keyRefreshToken, value: refreshToken);
+    };
+  }
+
+  /// Session type sent to login / verify-mfa: web gets HttpOnly cookies,
+  /// mobile gets the refresh token in the body.
+  static String get sessionClient => kIsWeb ? 'web' : 'mobile';
 
   /// Removes any legacy web auth data previously written to localStorage.
   Future<void> clearLegacyWebAuthStorage() async {
@@ -87,17 +98,25 @@ class AuthService {
     return _prefs?.getString(AppConstants.keyUserRole);
   }
 
-  Future<void> _storeToken(String token) async {
+  Future<void> _storeToken(String token, {String? refreshToken}) async {
     _apiService.setAuthToken(token);
 
     if (kIsWeb) {
-      // Web: httpOnly cookie persists the session; JWT stays in memory only (not localStorage).
+      // Web: httpOnly cookies persist the session; JWT stays in memory only (not localStorage).
       return;
     }
 
-    await _secureStorage.write(key: AppConstants.keyAuthToken, value: token);
     await _initPrefs();
     await _prefs?.remove(AppConstants.keyAuthToken);
+    if (refreshToken != null && refreshToken.isNotEmpty) {
+      // Access token in memory only; the refresh token goes to secure storage.
+      _apiService.setRefreshToken(refreshToken);
+      await _secureStorage.write(key: AppConstants.keyRefreshToken, value: refreshToken);
+      await _secureStorage.delete(key: AppConstants.keyAuthToken);
+      return;
+    }
+    // Legacy server without refresh tokens: keep the old behaviour.
+    await _secureStorage.write(key: AppConstants.keyAuthToken, value: token);
   }
 
   Future<void> _storeUserData(
@@ -136,7 +155,9 @@ class AuthService {
       return;
     }
 
+    _apiService.setRefreshToken(null);
     await _secureStorage.delete(key: AppConstants.keyAuthToken);
+    await _secureStorage.delete(key: AppConstants.keyRefreshToken);
     await _secureStorage.delete(key: AppConstants.keyUserId);
     await _secureStorage.delete(key: AppConstants.keyUserEmail);
     await _secureStorage.delete(key: AppConstants.keyUserRole);
@@ -156,43 +177,23 @@ class AuthService {
           'user': email,
           'pw': password,
           'lang': 'de',
+          'client': sessionClient,
         },
         includeAuth: false,
       );
 
       if (response['success'] == true && response['token'] != null) {
-        final token = response['token'] as String;
-        await _storeToken(token);
-
-        _apiService.setSuppressUnauthorizedCallback(true);
-        try {
-          try {
-            final userDataResponse = await _apiService.post('/get-user-data');
-            if (userDataResponse['success'] == true && userDataResponse['userdata'] != null) {
-              final userData = userDataResponse['userdata'] as Map<String, dynamic>;
-              await _storeUserData(
-                userData['id']?.toString() ?? '',
-                userData['email']?.toString() ?? email,
-                role: userData['role']?.toString(),
-              );
-            }
-          } catch (_) {
-            // Keep the session even if profile fetch fails (e.g. inactive account).
-            await _storeToken(token);
-            await _storeUserData('', email);
-          }
-        } finally {
-          _apiService.setSuppressUnauthorizedCallback(false);
-        }
-
-        return LoginResult.success(token);
-      } else {
-        final raw = response['error']?.toString() ?? 'Anmeldung fehlgeschlagen';
-        return LoginResult.failure(
-          localizeLoginError(raw),
-          code: raw == kEmailNotVerifiedCode ? raw : null,
-        );
+        return _completeLogin(response, fallbackEmail: email);
       }
+      final raw = response['error']?.toString() ?? 'Anmeldung fehlgeschlagen';
+      if (isMfaLoginCode(raw) && response['mfaToken'] is String) {
+        // Password accepted, second factor still needed: no session yet.
+        return LoginResult.failure(null, code: raw, mfaToken: response['mfaToken'] as String);
+      }
+      return LoginResult.failure(
+        localizeLoginError(raw),
+        code: raw == kEmailNotVerifiedCode ? raw : null,
+      );
     } on UnauthorizedException catch (e) {
       return LoginResult.failure(localizeLoginError(e.message));
     } on ApiException catch (e) {
@@ -200,6 +201,160 @@ class AuthService {
     } catch (e) {
       return LoginResult.failure('Unexpected error: $e');
     }
+  }
+
+  /// Stores the tokens of a successful login / MFA step and loads the profile.
+  Future<LoginResult> _completeLogin(Map<String, dynamic> response, {String fallbackEmail = ''}) async {
+    final token = response['token'] as String;
+    final refreshToken = response['refreshToken'] as String?;
+    await _storeToken(token, refreshToken: refreshToken);
+
+    _apiService.setSuppressUnauthorizedCallback(true);
+    try {
+      try {
+        final userDataResponse = await _apiService.post('/get-user-data');
+        if (userDataResponse['success'] == true && userDataResponse['userdata'] != null) {
+          final userData = userDataResponse['userdata'] as Map<String, dynamic>;
+          await _storeUserData(
+            userData['id']?.toString() ?? '',
+            userData['email']?.toString() ?? fallbackEmail,
+            role: userData['role']?.toString(),
+          );
+        }
+      } catch (_) {
+        // Keep the session even if profile fetch fails (e.g. inactive account).
+        await _storeToken(token, refreshToken: refreshToken);
+        await _storeUserData('', fallbackEmail);
+      }
+    } finally {
+      _apiService.setSuppressUnauthorizedCallback(false);
+    }
+
+    return LoginResult.success(token);
+  }
+
+  /// Second login step: challenge plus a TOTP code or a recovery code.
+  Future<LoginResult> verifyMfa({
+    required String mfaToken,
+    String? code,
+    String? recoveryCode,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/verify-mfa',
+        body: {
+          'mfaToken': mfaToken,
+          'code': ?code,
+          'recoveryCode': ?recoveryCode,
+          'client': sessionClient,
+          'lang': 'de',
+        },
+        includeAuth: false,
+      );
+      if (response['success'] == true && response['token'] != null) {
+        return _completeLogin(response);
+      }
+      final raw = response['error']?.toString() ?? kMfaInvalidCode;
+      return LoginResult.failure(raw, code: raw);
+    } on ApiException catch (e) {
+      return LoginResult.failure(e.message, code: e.statusCode == 429 ? kMfaRateLimitedCode : null);
+    } catch (e) {
+      return LoginResult.failure('Unexpected error: $e');
+    }
+  }
+
+  /// Enrolment start, either forced at login ([mfaToken]) or from a session.
+  /// Starts enrolment. At login the challenge [mfaToken] proves the password;
+  /// from a signed-in session the [password] must be entered again.
+  Future<MfaEnrolmentStart> startMfaEnrolment({String? mfaToken, String? password}) async {
+    try {
+      final response = mfaToken != null
+          ? await _apiService.post('/mfa-login-enrol-start', body: {'mfaToken': mfaToken}, includeAuth: false)
+          : await _apiService.post('/mfa-enrol-start', body: {'password': password ?? ''});
+      if (response['success'] == true && response['secret'] is String) {
+        return MfaEnrolmentStart.success(
+          response['secret'] as String,
+          response['otpauthUri']?.toString() ?? '',
+        );
+      }
+      return MfaEnrolmentStart.failure(response['error']?.toString() ?? kMfaChallengeInvalidCode);
+    } on ApiException catch (e) {
+      return MfaEnrolmentStart.failure(e.message);
+    } catch (e) {
+      return MfaEnrolmentStart.failure('Unexpected error: $e');
+    }
+  }
+
+  /// Enrolment confirm. At login the response also carries the session,
+  /// which is applied only after the user acknowledged the recovery codes
+  /// ([applyPendingSession]).
+  Future<MfaEnrolmentConfirm> confirmMfaEnrolment({required String code, String? mfaToken}) async {
+    try {
+      final response = mfaToken != null
+          ? await _apiService.post(
+              '/mfa-login-enrol-confirm',
+              body: {'mfaToken': mfaToken, 'code': code, 'client': sessionClient},
+              includeAuth: false,
+            )
+          : await _apiService.post('/mfa-enrol-confirm', body: {'code': code});
+      final codes = response['recoveryCodes'];
+      if (response['success'] == true && codes is List) {
+        final token = response['token'];
+        if (mfaToken == null && token is String && token.isNotEmpty) {
+          // Session enrolment: the server signed out every other session and
+          // bumped the token version; this session continues with this token.
+          _apiService.setAuthToken(token);
+        }
+        return MfaEnrolmentConfirm.success(
+          codes.map((c) => c.toString()).toList(),
+          pendingSession: mfaToken != null && token != null ? response : null,
+        );
+      }
+      final raw = response['error']?.toString() ?? kMfaInvalidCode;
+      return MfaEnrolmentConfirm.failure(raw);
+    } on ApiException catch (e) {
+      return MfaEnrolmentConfirm.failure(e.statusCode == 429 ? kMfaRateLimitedCode : e.message);
+    } catch (e) {
+      return MfaEnrolmentConfirm.failure('Unexpected error: $e');
+    }
+  }
+
+  /// Replaces the recovery codes; needs the password and a current code.
+  Future<MfaEnrolmentConfirm> regenerateRecoveryCodes({required String password, required String code}) async {
+    try {
+      final response = await _apiService.post(
+        '/mfa-recovery-codes-regenerate',
+        body: {'password': password, 'code': code},
+      );
+      final codes = response['recoveryCodes'];
+      if (response['success'] == true && codes is List) {
+        return MfaEnrolmentConfirm.success(codes.map((c) => c.toString()).toList());
+      }
+      return MfaEnrolmentConfirm.failure(response['error']?.toString() ?? kMfaInvalidCode);
+    } on ApiException catch (e) {
+      return MfaEnrolmentConfirm.failure(e.statusCode == 429 ? kMfaRateLimitedCode : e.message);
+    } catch (e) {
+      return MfaEnrolmentConfirm.failure('Unexpected error: $e');
+    }
+  }
+
+  Future<LoginResult> applyPendingSession(Map<String, dynamic> session) => _completeLogin(session);
+
+  /// MFA state of the signed-in account, null when unavailable.
+  Future<MfaStatus?> getMfaStatus() async {
+    try {
+      final response = await _apiService.post('/get-mfa-status');
+      final mfa = response['mfa'];
+      if (response['success'] == true && mfa is Map) {
+        return MfaStatus(
+          enabled: mfa['enabled'] == true,
+          eligible: mfa['eligible'] == true,
+          required: mfa['required'] == true,
+          recoveryCodesRemaining: (mfa['recoveryCodesRemaining'] as num?)?.toInt() ?? 0,
+        );
+      }
+    } catch (_) {}
+    return null;
   }
 
   Future<RegisterResult> register({
@@ -292,7 +447,16 @@ class AuthService {
     _apiService.setSuppressUnauthorizedCallback(true);
     try {
       try {
-        await _apiService.post('/unset-authentication');
+        if (kIsWeb) {
+          // Revokes the session family and clears both HttpOnly cookies.
+          await _apiService.post('/unset-authentication');
+        } else {
+          // Revokes the refresh token family (works with an expired access token).
+          await _apiService.post(
+            '/logout',
+            body: {'refreshToken': ?_apiService.refreshToken},
+          );
+        }
       } catch (_) {
         // Clear local state even if the server call fails.
       }
@@ -312,6 +476,11 @@ class AuthService {
       }
     }
 
+    final refreshToken = await _secureStorage.read(key: AppConstants.keyRefreshToken);
+    if (refreshToken != null && refreshToken.isNotEmpty) {
+      _apiService.setRefreshToken(refreshToken);
+      return true;
+    }
     final token = await getStoredToken();
     if (token != null) {
       _apiService.setAuthToken(token);
@@ -331,6 +500,12 @@ class AuthService {
       return;
     }
 
+    final refreshToken = await _secureStorage.read(key: AppConstants.keyRefreshToken);
+    if (refreshToken != null && refreshToken.isNotEmpty) {
+      // The access token is fetched lazily by ApiService on the first request.
+      _apiService.setRefreshToken(refreshToken);
+      return;
+    }
     final token = await getStoredToken();
     if (token != null) {
       _apiService.setAuthToken(token);
@@ -472,14 +647,66 @@ class LoginResult {
   /// Machine-readable server code when the UI must react (e.g. [kEmailNotVerifiedCode]).
   final String? code;
 
+  /// Challenge for the second factor (with [kMfaRequiredCode] / [kMfaEnrolmentRequiredCode]).
+  final String? mfaToken;
+
   LoginResult.success(this.token)
       : success = true,
         error = null,
-        code = null;
+        code = null,
+        mfaToken = null;
 
-  LoginResult.failure(this.error, {this.code})
+  LoginResult.failure(this.error, {this.code, this.mfaToken})
       : success = false,
         token = null;
+}
+
+class MfaEnrolmentStart {
+  final bool success;
+  final String? secret;
+  final String? otpauthUri;
+  final String? error;
+
+  MfaEnrolmentStart.success(this.secret, this.otpauthUri)
+      : success = true,
+        error = null;
+
+  MfaEnrolmentStart.failure(this.error)
+      : success = false,
+        secret = null,
+        otpauthUri = null;
+}
+
+class MfaEnrolmentConfirm {
+  final bool success;
+  final List<String> recoveryCodes;
+  final String? error;
+
+  /// Login-time enrolment: the session, applied after the codes are acknowledged.
+  final Map<String, dynamic>? pendingSession;
+
+  MfaEnrolmentConfirm.success(this.recoveryCodes, {this.pendingSession})
+      : success = true,
+        error = null;
+
+  MfaEnrolmentConfirm.failure(this.error)
+      : success = false,
+        recoveryCodes = const [],
+        pendingSession = null;
+}
+
+class MfaStatus {
+  final bool enabled;
+  final bool eligible;
+  final bool required;
+  final int recoveryCodesRemaining;
+
+  const MfaStatus({
+    required this.enabled,
+    required this.eligible,
+    required this.required,
+    required this.recoveryCodesRemaining,
+  });
 }
 
 class RegisterResult {
