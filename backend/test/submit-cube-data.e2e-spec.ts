@@ -36,7 +36,7 @@ function createPrismaMock() {
   const testKits: any[] = [];
   const rapidTests: any[] = [];
 
-  return {
+  const mock = {
     testKit: {
       findFirst: jest.fn(async () =>
         testKits.find((k) => k.status === 'AVAILABLE') ?? null,
@@ -68,6 +68,11 @@ function createPrismaMock() {
     _testKits: testKits,
     _rapidTests: rapidTests,
   };
+  // submitCubeData writes under the user's lock (withActiveUsers).
+  return Object.assign(mock, {
+    $queryRaw: jest.fn(async () => [{ deletedAt: null, status: 'ACTIVE' }]),
+    $transaction: jest.fn(async (fn: (tx: unknown) => unknown) => fn(mock)),
+  });
 }
 
 type PrismaMock = ReturnType<typeof createPrismaMock>;

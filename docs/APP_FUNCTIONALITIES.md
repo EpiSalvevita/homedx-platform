@@ -8,10 +8,19 @@ Snapshot of what exists today in the backend vs the Flutter app, plus a short ba
 
 ### Authentication & user management
 
-- **Backend:** `login`, `register-account`, `verify-email`, `resend-verification-email`, `request-password-reset`, `reset-password`, `get-user-data`, `update-user-data`, `init-authentication` (web session probe), `unset-authentication` (clear auth cookie)
-- **App:** login/signup (patient + doctor) with confirmation + resend; `/verify-email` from the mail link; forgot/reset password; profile view/edit; global 401 → logout; web uses cookie + `init-authentication`
+- **Backend:** `login`, `register-account`, `verify-email`, `resend-verification-email`, `request-password-reset`, `reset-password`, `get-user-data`, `update-user-data`, `init-authentication` (web session probe), `unset-authentication` (clear auth cookie), `delete-account` (current password required, throttled 5/min; anonymises the account, see below)
+- **App:** login/signup (patient + doctor) with confirmation + resend; `/verify-email` from the mail link; forgot/reset password; profile view/edit; "Konto löschen" in the profile → `/profile/delete-account` (explains deleted vs retained data, password + confirmation, then logout → `/login`); global 401 → logout; web uses cookie + `init-authentication`
 - **Mail:** SMTP (`SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM`); links use `WEB_APP_URL` / `FRONTEND_URL`. Signup and password-reset send mail when SMTP is configured. Tokens are stored hashed.
-- **Gap:** account deletion, profile image upload; login is not gated on `emailVerified` (existing accounts are mostly unverified)
+- **Account deletion (anonymise):** one transaction claims the row (`User.deletedAt`, status `INACTIVE`, `tokenVersion` bump) and overwrites profile PII. The email becomes `deleted-<userId>-<random>@deleted.invalid` (that domain is rejected at registration) and the password an unusable hash. It also:
+  - clears the push token and reset/verification tokens;
+  - deletes the user's notifications and all questionnaire submissions;
+  - scrubs other users' notifications about the user's appointments;
+  - clears appointment notes and video room fields and cancels upcoming/running patient appointments (the doctor is notified without patient data);
+  - cancels PENDING payments (late webhooks cannot complete them);
+  - nulls free-form audit fields and writes a metadata-only `AuditLog` entry.
+
+  ID photos, test videos and certificate PDFs are queued in `PendingFileDeletion` inside the transaction and unlinked after commit, with exponential backoff and parking after 10 attempts (multi-instance setup: `docs/ENV_SETUP.md`). Kept, linked to the anonymised user: RapidTest (incl. Cube data, device photo), Certificate rows (status unchanged), Payment, past Appointment rows and AuditLog, for `ACCOUNT_RETENTION_YEARS` (TBD by legal/PRRC; nothing purges automatically yet). Doctors with upcoming or running appointments are refused ("contact support"); doctor deletion and booking lock the same rows. Re-auth: 10 failed attempts in 24 h lock deletion for 24 h (atomic count, fail closed, cleared by a password reset). Login, password reset, email verification, guards and in-flight writers (media attach, certificate issuance, questionnaires, payment creation, Cube submit, appointment cancellation, profile update, push token) reject deleted users; writers take the user row lock that the deletion conflicts with.
+- **Gap:** profile image upload; automatic purge after the retention period; login is not gated on `emailVerified` (existing accounts are mostly unverified)
 
 ### Rapid test & Cube flow
 

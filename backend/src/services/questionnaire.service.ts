@@ -11,9 +11,11 @@ import { join } from 'path';
 import {
   QuestionnaireConsentStatus,
   QuestionnaireSubmissionStatus,
+  Prisma,
 } from '@prisma/client';
 import { PrismaService } from './prisma.service';
 import { AuditLogService } from './audit-log.service';
+import { withActiveUsers } from '../utils/user-lock';
 import { buildForms, V04ApiModuleId, V04Form, V04Role } from '../utils/questionnaire-forms';
 import {
   V04Package,
@@ -260,7 +262,22 @@ export class QuestionnaireService {
     };
   }
 
+  /** Draft save under the user's lock (refused for a deleted account). */
   async saveDraft(params: {
+    userId: string;
+    role: string;
+    moduleId: string;
+    answers: Record<string, unknown>;
+    submissionId?: string;
+    linkedRapidTestId?: string;
+    consentStatus?: string;
+    expectedUpdatedAt?: string;
+  }) {
+    return withActiveUsers(this.prisma, params.userId, (tx) => this.saveDraftUnlocked(tx, params));
+  }
+
+  /** All queries use tx (the user-lock transaction), never this.prisma. */
+  private async saveDraftUnlocked(tx: Prisma.TransactionClient, params: {
     userId: string;
     role: string;
     moduleId: string;
@@ -280,13 +297,13 @@ export class QuestionnaireService {
     const answers = result.cleanAnswers;
 
     if (params.linkedRapidTestId) {
-      const test = await this.prisma.rapidTest.findUnique({
+      const test = await tx.rapidTest.findUnique({
         where: { id: params.linkedRapidTestId },
       });
       if (!test || test.userId !== params.userId) {
         throw new ForbiddenException('Linked rapid test not found');
       }
-      const existingSubmitted = await this.prisma.questionnaireSubmission.findFirst({
+      const existingSubmitted = await tx.questionnaireSubmission.findFirst({
         where: {
           userId: params.userId,
           moduleId: params.moduleId,
@@ -305,7 +322,7 @@ export class QuestionnaireService {
     const moduleVersion = this.currentVersion;
 
     if (params.submissionId) {
-      const existing = await this.prisma.questionnaireSubmission.findUnique({
+      const existing = await tx.questionnaireSubmission.findUnique({
         where: { id: params.submissionId },
       });
       if (!existing || existing.userId !== params.userId || existing.moduleVersion !== moduleVersion) {
@@ -314,7 +331,7 @@ export class QuestionnaireService {
       if (existing.status !== QuestionnaireSubmissionStatus.DRAFT) {
         throw new BadRequestException('Submission is already finalized');
       }
-      const updated = await this.updateDraftAtRevision(params.submissionId, params.expectedUpdatedAt, {
+      const updated = await this.updateDraftAtRevision(tx, params.submissionId, params.expectedUpdatedAt, {
         answers: answers as object,
         consentStatus: consent,
         linkedRapidTestId: params.linkedRapidTestId ?? existing.linkedRapidTestId,
@@ -324,7 +341,7 @@ export class QuestionnaireService {
       return this.toItem(updated);
     }
 
-    const existingDraft = await this.prisma.questionnaireSubmission.findFirst({
+    const existingDraft = await tx.questionnaireSubmission.findFirst({
       where: {
         userId: params.userId,
         moduleId: params.moduleId,
@@ -334,7 +351,7 @@ export class QuestionnaireService {
       },
     });
     if (existingDraft) {
-      const updated = await this.updateDraftAtRevision(existingDraft.id, params.expectedUpdatedAt, {
+      const updated = await this.updateDraftAtRevision(tx, existingDraft.id, params.expectedUpdatedAt, {
         answers: answers as object,
         consentStatus: consent,
         respondentType,
@@ -342,7 +359,7 @@ export class QuestionnaireService {
       return this.toItem(updated);
     }
 
-    const created = await this.prisma.questionnaireSubmission.create({
+    const created = await tx.questionnaireSubmission.create({
       data: {
         userId: params.userId,
         moduleId: params.moduleId,
@@ -364,6 +381,7 @@ export class QuestionnaireService {
    * A missing token is refused for existing rows: an unknown base must not overwrite.
    */
   private async updateDraftAtRevision(
+    tx: Prisma.TransactionClient,
     id: string,
     expectedUpdatedAt: string | undefined,
     data: Record<string, unknown>,
@@ -371,7 +389,7 @@ export class QuestionnaireService {
     if (!expectedUpdatedAt) {
       throw new ConflictException('REVISION_CONFLICT');
     }
-    const result = await this.prisma.questionnaireSubmission.updateMany({
+    const result = await tx.questionnaireSubmission.updateMany({
       where: {
         id,
         status: QuestionnaireSubmissionStatus.DRAFT,
@@ -382,10 +400,47 @@ export class QuestionnaireService {
     if (result.count === 0) {
       throw new ConflictException('REVISION_CONFLICT');
     }
-    return this.prisma.questionnaireSubmission.findUniqueOrThrow({ where: { id } });
+    return tx.questionnaireSubmission.findUniqueOrThrow({ where: { id } });
   }
 
   async submit(params: {
+    userId: string;
+    role: string;
+    moduleId: string;
+    answers: Record<string, unknown>;
+    submissionId?: string;
+    linkedRapidTestId?: string;
+    consentStatus?: string;
+    expectedUpdatedAt?: string;
+  }) {
+    // Under the user's lock (the lock account deletion conflicts with), so a
+    // submit in flight cannot write onto a deleted account. Every query inside
+    // uses the transaction client; the audit entry is written after commit.
+    const { item, audited } = await withActiveUsers(this.prisma, params.userId, (tx) =>
+      this.submitUnlocked(tx, params),
+    );
+    if (audited) {
+      try {
+        await this.auditLogService.create({
+          userId: params.userId,
+          action: 'CREATE',
+          entityType: 'QUESTIONNAIRE_SUBMISSION',
+          entityId: audited.id,
+          description: `Questionnaire ${audited.moduleId} ${audited.moduleVersion} submitted`,
+          newValues: JSON.stringify({
+            moduleId: audited.moduleId,
+            moduleVersion: audited.moduleVersion,
+            status: audited.status,
+          }),
+        });
+      } catch (err) {
+        this.logger.warn(`Audit log failed for questionnaire ${audited.id}: ${err}`);
+      }
+    }
+    return item;
+  }
+
+  private async submitUnlocked(tx: Prisma.TransactionClient, params: {
     userId: string;
     role: string;
     moduleId: string;
@@ -400,7 +455,7 @@ export class QuestionnaireService {
 
     // Idempotent retry: an already submitted row is returned unchanged.
     if (params.submissionId) {
-      const row = await this.prisma.questionnaireSubmission.findUnique({
+      const row = await tx.questionnaireSubmission.findUnique({
         where: { id: params.submissionId },
       });
       if (
@@ -410,7 +465,7 @@ export class QuestionnaireService {
         row.moduleVersion === this.currentVersion &&
         row.status === QuestionnaireSubmissionStatus.SUBMITTED
       ) {
-        return this.toItem(row);
+        return { item: this.toItem(row), audited: null };
       }
     }
 
@@ -425,30 +480,13 @@ export class QuestionnaireService {
 
     // Finalize only at the revision this save produced. A save in between would
     // change the answers after validation, so it is refused as a conflict.
-    const draft = await this.saveDraft(params);
-    const updated = await this.updateDraftAtRevision(draft.id, draft.revision, {
+    const draft = await this.saveDraftUnlocked(tx, params);
+    const updated = await this.updateDraftAtRevision(tx, draft.id, draft.revision, {
       status: QuestionnaireSubmissionStatus.SUBMITTED,
       submittedAt: new Date(),
     });
 
-    try {
-      await this.auditLogService.create({
-        userId: params.userId,
-        action: 'CREATE',
-        entityType: 'QUESTIONNAIRE_SUBMISSION',
-        entityId: updated.id,
-        description: `Questionnaire ${updated.moduleId} ${updated.moduleVersion} submitted`,
-        newValues: JSON.stringify({
-          moduleId: updated.moduleId,
-          moduleVersion: updated.moduleVersion,
-          status: updated.status,
-        }),
-      });
-    } catch (err) {
-      this.logger.warn(`Audit log failed for questionnaire ${updated.id}: ${err}`);
-    }
-
-    return this.toItem(updated);
+    return { item: this.toItem(updated), audited: updated };
   }
 
   async getSubmission(params: {

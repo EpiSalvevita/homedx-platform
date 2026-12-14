@@ -30,6 +30,9 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-homedx}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-homedx}?schema=public
       PORT: "4000"
       HOMEDX_SEED_DOCTORS: ${HOMEDX_SEED_DOCTORS:-false}
+      # One shared uploads volume (below): any instance may finish a queued
+      # file deletion, and ENOENT counts as deleted (docs/ENV_SETUP.md).
+      UPLOADS_SHARED: "true"
     volumes:
       # Uploaded test media / ID photos (PHI) and certificates live under
       # <WORKDIR>/uploads; keep them out of the container's writable layer.

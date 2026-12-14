@@ -113,7 +113,7 @@ plus follow-up engineering closures.
 ## 6. Data protection and cybersecurity
 
 - Health data in plaintext DB columns (infra encryption outside repo visibility).
-- No GDPR erasure API — deferred pending legal retention decision.
+- In-app account deletion (anonymise) exists since 2026-12 (`delete-account`); retained records are pseudonymised. Retention period (`ACCOUNT_RETENTION_YEARS`) and automatic purge still pending the legal retention decision.
 - `CUBE_VERBOSE` off by default in release — closed 2026-07-02.
 - Backend logs mostly metadata-level — reasonable.
 - CI gitleaks / patient-upload guards — positive control.
@@ -154,7 +154,7 @@ plus follow-up engineering closures.
 2. **Technical file population** — SRS, ISO 14971, IEC 62366, traceability, PMS.
 3. **Claims language** — certificate “Valid until”; telemedicine specialty “Empfohlen”.
 4. **Usability** — positive/error color; pre-consent badge.
-5. **GDPR erasure** — after retention policy.
+5. **GDPR erasure** — anonymising deletion implemented; retention period and purge job after the retention policy.
 6. **Synthetic TestKit** creation on Cube submit — traceability design.
 
 ---

@@ -13,6 +13,7 @@ import {
 import { registrationEmailExistsMessage } from '../utils/registration-messages';
 import { isStrongPassword } from '../auth/password-policy';
 import { AuditLogService } from './audit-log.service';
+import { isDeletedEmailDomain, REAUTH_RESET_MARKER } from './account-deletion.service';
 import { EmailService } from './email.service';
 import {
   emailVerificationInvalidMessage,
@@ -60,7 +61,7 @@ export class AuthService {
 
   async validateUser(email: string, password: string): Promise<any> {
     const user = await this.prisma.user.findUnique({ where: { email } });
-    if (user && await bcrypt.compare(password, user.password)) {
+    if (user && !user.deletedAt && await bcrypt.compare(password, user.password)) {
       const { password, ...result } = user;
       return result;
     }
@@ -75,7 +76,8 @@ export class AuthService {
     const hashToCompare = user?.password ?? AuthService.DUMMY_PASSWORD_HASH;
     const passwordMatches = await bcrypt.compare(password, hashToCompare);
 
-    if (!user || !passwordMatches) {
+    // Deleted (anonymised) accounts can never sign in again.
+    if (!user || user.deletedAt || !passwordMatches) {
       throw new UnauthorizedException(loginInvalidCredentialsMessage(lang));
     }
 
@@ -107,20 +109,24 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({ where: { email } });
     const message = passwordResetSentMessage(lang);
 
-    if (!user) {
+    if (!user || user.deletedAt) {
       return { message };
     }
 
     const { rawToken, tokenHash } = this.createSecretToken();
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
 
-    await this.prisma.user.update({
-      where: { id: user.id },
+    // Conditional: never write a token onto an account deleted meanwhile.
+    const stored = await this.prisma.user.updateMany({
+      where: { id: user.id, deletedAt: null },
       data: {
         passwordResetTokenHash: tokenHash,
         passwordResetExpiresAt: expiresAt,
       },
     });
+    if (stored.count !== 1) {
+      return { message };
+    }
 
     const sent = await this.emailService.sendPasswordResetEmail({
       to: user.email,
@@ -149,6 +155,7 @@ export class AuthService {
       where: {
         passwordResetTokenHash: tokenHash,
         passwordResetExpiresAt: { gt: new Date() },
+        deletedAt: null,
       },
     });
 
@@ -157,15 +164,35 @@ export class AuthService {
     }
 
     const hashedPassword = await bcrypt.hash(newPassword, 12);
-    await this.prisma.user.update({
-      where: { id: user.id },
+    // Conditional on the same token and a non-deleted account.
+    const reset = await this.prisma.user.updateMany({
+      where: { id: user.id, deletedAt: null, passwordResetTokenHash: tokenHash },
       data: {
         password: hashedPassword,
         passwordResetTokenHash: null,
         passwordResetExpiresAt: null,
-        tokenVersion: user.tokenVersion + 1,
+        tokenVersion: { increment: 1 },
       },
     });
+    if (reset.count !== 1) {
+      throw new BadRequestException(passwordResetInvalidMessage(lang));
+    }
+
+    // A successful reset ends the delete-account re-auth lockout: failures
+    // before this marker are no longer counted.
+    try {
+      await this.prisma.auditLog.create({
+        data: {
+          userId: user.id,
+          action: 'UPDATE',
+          entityType: 'USER',
+          entityId: user.id,
+          description: REAUTH_RESET_MARKER,
+        },
+      });
+    } catch {
+      this.logger.warn(`Password reset marker not written userId=${user.id}`);
+    }
 
     return { message: passwordResetSuccessMessage(lang) };
   }
@@ -182,6 +209,10 @@ export class AuthService {
       lang?: string;
     },
   ) {
+    if (isDeletedEmailDomain(email)) {
+      // Reserved for tombstones of deleted accounts.
+      throw new BadRequestException('email domain is not allowed');
+    }
     const existingUser = await this.prisma.user.findUnique({ where: { email } });
     if (existingUser) {
       throw new BadRequestException(registrationEmailExistsMessage(options?.lang));
@@ -255,6 +286,7 @@ export class AuthService {
       where: {
         emailVerificationTokenHash: tokenHash,
         emailVerificationExpiresAt: { gt: new Date() },
+        deletedAt: null,
       },
     });
 
@@ -262,14 +294,17 @@ export class AuthService {
       throw new BadRequestException(emailVerificationInvalidMessage(lang));
     }
 
-    await this.prisma.user.update({
-      where: { id: user.id },
+    const verified = await this.prisma.user.updateMany({
+      where: { id: user.id, deletedAt: null },
       data: {
         emailVerified: true,
         emailVerificationTokenHash: null,
         emailVerificationExpiresAt: null,
       },
     });
+    if (verified.count !== 1) {
+      throw new BadRequestException(emailVerificationInvalidMessage(lang));
+    }
 
     return { message: emailVerificationSuccessMessage(lang) };
   }
@@ -278,20 +313,23 @@ export class AuthService {
     const message = emailVerificationSentMessage(lang);
     const user = await this.prisma.user.findUnique({ where: { email } });
 
-    if (!user || user.emailVerified) {
+    if (!user || user.deletedAt || user.emailVerified) {
       return { message };
     }
 
     const { rawToken, tokenHash } = this.createSecretToken();
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
-    await this.prisma.user.update({
-      where: { id: user.id },
+    const storedToken = await this.prisma.user.updateMany({
+      where: { id: user.id, deletedAt: null },
       data: {
         emailVerificationTokenHash: tokenHash,
         emailVerificationExpiresAt: expiresAt,
       },
     });
+    if (storedToken.count !== 1) {
+      return { message };
+    }
 
     const sent = await this.emailService.sendVerificationEmail({
       to: user.email,
@@ -304,16 +342,5 @@ export class AuthService {
     }
 
     return { message };
-  }
-
-  async validateToken(token: string): Promise<any> {
-    try {
-      const payload = this.jwtService.verify(token, {
-        secret: getJwtSecret(),
-      });
-      return payload;
-    } catch {
-      return null;
-    }
   }
 }

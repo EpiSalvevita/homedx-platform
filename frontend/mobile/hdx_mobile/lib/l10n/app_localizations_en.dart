@@ -1854,4 +1854,65 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get questResumeBack => 'Back to the list';
+
+  @override
+  String get profileDeleteAccount => 'Delete account';
+
+  @override
+  String get deleteAccountTitle => 'Delete account';
+
+  @override
+  String get deleteAccountIntro =>
+      'If you delete your account, you can no longer sign in afterwards. This step cannot be undone.';
+
+  @override
+  String get deleteAccountDeletedHeading => 'What is deleted';
+
+  @override
+  String get deleteAccountDeletedBody =>
+      'Your profile data (name, email address, phone number, address, date of birth, gender), your notifications and questionnaires, uploaded ID photos and test videos, and stored certificate PDFs. Upcoming appointments are cancelled.';
+
+  @override
+  String get deleteAccountRetainedHeading => 'What is retained';
+
+  @override
+  String get deleteAccountRetainedBody =>
+      'Test results (including the Cube measurement data and photos of the test device), certificate records, payments, past appointments (date, doctor, status) and log entries stay stored without your name and contact details (pseudonymised) for as long as retention obligations require.';
+
+  @override
+  String get deleteAccountDownloadHint =>
+      'If you want to keep your certificates, download the PDFs before deleting your account. They cannot be retrieved afterwards.';
+
+  @override
+  String get deleteAccountAppointmentsWarning =>
+      'All upcoming appointments are cancelled, including an appointment for medical follow-up after a positive result.';
+
+  @override
+  String get deleteAccountPasswordLabel => 'Current password';
+
+  @override
+  String get deleteAccountPasswordRequired => 'Please enter your password';
+
+  @override
+  String get deleteAccountConfirmCheckbox =>
+      'I understand that my account will be deleted permanently.';
+
+  @override
+  String get deleteAccountConfirmRequired => 'Please confirm the deletion.';
+
+  @override
+  String get deleteAccountSubmit => 'Delete account permanently';
+
+  @override
+  String get deleteAccountDeleting => 'Deleting…';
+
+  @override
+  String get deleteAccountCancel => 'Cancel';
+
+  @override
+  String get deleteAccountSuccess => 'Your account has been deleted.';
+
+  @override
+  String get deleteAccountFailed =>
+      'The account could not be deleted. Please try again.';
 }

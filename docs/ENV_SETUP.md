@@ -56,6 +56,10 @@ APP_URL=http://localhost:4000
 
 # Optional: push notifications (FCM)
 # FIREBASE_SERVICE_ACCOUNT_JSON={"type":"service_account",...}
+
+# Account deletion: retention period in years for pseudonymised records of deleted
+# accounts (tests, certificates, payments, audit logs). To be confirmed by legal/PRRC.
+# ACCOUNT_RETENTION_YEARS=
 ```
 
 `JWT_SECRET` is **required** — the server refuses to start without it.
@@ -63,6 +67,20 @@ APP_URL=http://localhost:4000
 Without `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS`, the backend still starts but **does not send** signup or password-reset mail (it logs that SMTP is missing). After changing SMTP vars in Docker, recreate the container so `env_file` reloads (`docker compose up -d --force-recreate backend`).
 
 Push delivery is optional: without `FIREBASE_SERVICE_ACCOUNT_JSON`, the backend stores in-app notifications and logs push skips.
+
+`ACCOUNT_RETENTION_YEARS` is a placeholder until legal/PRRC confirm the retention period for records of deleted accounts. It is only recorded in the deletion audit entry; nothing is purged automatically yet.
+
+`HOMEDX_FILE_DELETION_SWEEP` (optional, `true`/`false`) controls the retry sweep for queued file deletions (`PendingFileDeletion`, startup and every 15 minutes). Default: on, except under tests.
+
+File deletion with more than one backend instance. Each queued deletion records the instance that queued it (`HOMEDX_INSTANCE_ID`, default: the host name). A missing file (ENOENT) counts as deleted only on that instance, because another instance with its own local `uploads/` cannot tell "already deleted" from "not on my disk".
+
+- One shared uploads volume (recommended): mount the same volume at `/app/uploads` on every instance and set `UPLOADS_SHARED=true`. Any instance may then process any row.
+  `deploy/nas/docker-compose.yml` sets it. **The production compose from PR #49 must set `UPLOADS_SHARED=true` as well** (it mounts one uploads volume).
+- Separate local volumes: leave `UPLOADS_SHARED` unset and give every instance a **stable** `HOMEDX_INSTANCE_ID` (container host names change on redeploy). Only the queuing instance processes its rows.
+
+Failed deletions back off exponentially (1 minute doubling, at most 24 h). After 10 attempts, or for an invalid path, a row becomes `PARKED`, an `ALERT` error is logged, and it is never retried automatically. Check with `SELECT "id","objectPath","lastError" FROM "PendingFileDeletion" WHERE "status"='PARKED';`, delete the file by hand, then delete the row.
+
+Rows of another instance that are older than 24 h (for example after a host name change) raise one `ALERT ... of other instances` log per sweep with a count. The sweep still tries them: a file present locally is deleted, a missing one stays PENDING because this instance cannot tell "deleted" from "not on my disk".
 
 ## Flutter App Environment Variables
 

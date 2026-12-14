@@ -13,6 +13,7 @@ import { RapidTestService } from '../src/services/rapid-test.service';
 import { FileUploadService } from '../src/services/file-upload.service';
 import { CubeService } from '../src/services/cube.service';
 import { MobileTestService } from '../src/services/mobile-test.service';
+import { PendingFileDeletionService } from '../src/services/pending-file-deletion.service';
 import { getVideoTempDir } from '../src/config/media-upload.config';
 import { bootstrapTestApp } from './test-app';
 
@@ -48,6 +49,16 @@ describe('Media upload endpoints (e2e)', () => {
     attachIdentificationPhoto: jest.fn(async (..._a: unknown[]) => undefined),
   };
 
+  // Durable deletion is covered against a real database in
+  // delete-account.e2e-spec.ts; here it only removes the file.
+  const pendingFileDeletion = {
+    process: jest.fn(async (..._a: unknown[]) => ({})),
+    enqueueAndProcess: jest.fn(async (paths: string[]) => {
+      for (const p of paths) fs.rmSync(path.join(process.cwd(), 'uploads', p), { force: true });
+      return {};
+    }),
+  };
+
   beforeAll(async () => {
     // FileUploadService writes to <cwd>/uploads. Point cwd at a temp dir so
     // backend/uploads/ is never touched.
@@ -63,6 +74,7 @@ describe('Media upload endpoints (e2e)', () => {
         { provide: RapidTestService, useValue: {} },
         { provide: CubeService, useValue: {} },
         { provide: MobileTestService, useValue: mobileTestService },
+        { provide: PendingFileDeletionService, useValue: pendingFileDeletion },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -277,6 +289,21 @@ describe('Media upload endpoints (e2e)', () => {
       .attach('media', PNG, { filename: 'p.png', contentType: 'image/png' });
     expect(res.body.success).toBe(false);
     expect(stored('photos').length).toBe(before);
+  });
+
+  it('processes the queued deletion of the replaced file when an ID photo is uploaded again', async () => {
+    (mobileTestService.attachIdentificationPhoto as jest.Mock).mockResolvedValueOnce({
+      previous: 'identification/identification_00000000-0000-4000-8000-000000000000.png',
+      pendingDeletionIds: ['pfd-1'],
+    });
+    const res = await request(app.getHttpServer())
+      .post(`${API}/add-identification-photo`)
+      .field('type', 'front')
+      .field('rapidTestId', 'rt-1')
+      .attach('media', PNG, { filename: 'i.png', contentType: 'image/png' });
+    expect(res.body.success).toBe(true);
+    expect(stored('identification')).toContain(res.body.objectName);
+    expect(pendingFileDeletion.process).toHaveBeenCalledWith(['pfd-1']);
   });
 
   it('removes the partial temp file when the client aborts mid-upload', async () => {

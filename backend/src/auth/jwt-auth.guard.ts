@@ -43,10 +43,17 @@ export class JwtAuthGuard implements CanActivate {
 
       const user = await this.prisma.user.findUnique({
         where: { id: payload.sub as string },
-        select: { id: true, status: true, role: true, email: true, tokenVersion: true },
+        select: {
+          id: true,
+          status: true,
+          role: true,
+          email: true,
+          tokenVersion: true,
+          deletedAt: true,
+        },
       });
 
-      if (!user || user.status !== 'ACTIVE') {
+      if (!user || user.deletedAt || user.status !== 'ACTIVE') {
         throw new UnauthorizedException('User account is not active');
       }
 

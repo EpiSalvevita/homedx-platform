@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { withActiveUsers } from '../utils/user-lock';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from './prisma.service';
 import { MobileCertificateService } from './mobile-certificate.service';
@@ -183,17 +184,21 @@ export class CubeService {
       resultData: body.resultData ?? [],
     });
 
+    // Under the user's lock: no result is written onto an account that is
+    // being or has been deleted (the request may have passed the guard before).
+    const testKit = body.rapidTestId ? null : await this.resolveAvailableTestKit();
     let rapidTest;
-
+    try {
+      rapidTest = await withActiveUsers(this.prisma, userId, async (tx) => {
     if (body.rapidTestId) {
-      const existing = await this.prisma.rapidTest.findUnique({
+      const existing = await tx.rapidTest.findUnique({
         where: { id: body.rapidTestId },
       });
       if (!existing || existing.userId !== userId) {
-        return { success: false, error: 'Rapid test not found' };
+        return null;
       }
 
-      rapidTest = await this.prisma.rapidTest.update({
+      return tx.rapidTest.update({
         where: { id: body.rapidTestId },
         data: {
           testDate,
@@ -209,11 +214,10 @@ export class CubeService {
         },
       });
     } else {
-      const testKit = await this.resolveAvailableTestKit();
-      rapidTest = await this.prisma.rapidTest.create({
+      return tx.rapidTest.create({
         data: {
           userId,
-          testKitId: testKit.id,
+          testKitId: testKit!.id,
           testDate,
           completedAt: new Date(),
           status: 'COMPLETED',
@@ -226,6 +230,17 @@ export class CubeService {
           notes: notesPayload,
         },
       });
+    }
+      });
+    } catch (error) {
+      if (error instanceof ForbiddenException) {
+        this.logger.warn(`submit-cube-data rejected: account not active userId=${userId}`);
+        return { success: false, error: 'Invalid token' };
+      }
+      throw error;
+    }
+    if (!rapidTest) {
+      return { success: false, error: 'Rapid test not found' };
     }
 
     this.logger.log(

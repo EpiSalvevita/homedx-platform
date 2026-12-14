@@ -27,7 +27,7 @@ export class RolesGuard implements CanActivate {
     }
 
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user || !requiredRoles.includes(user.role)) {
+    if (!user || user.deletedAt || !requiredRoles.includes(user.role)) {
       throw new ForbiddenException('Insufficient permissions');
     }
 

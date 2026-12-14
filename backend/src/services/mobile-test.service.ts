@@ -1,5 +1,7 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from './prisma.service';
+import { PendingFileDeletionService } from './pending-file-deletion.service';
+import { withActiveUsers } from '../utils/user-lock';
 
 export interface MobileRapidTestSummary {
   id: string;
@@ -16,7 +18,10 @@ export interface MobileRapidTestSummary {
 
 @Injectable()
 export class MobileTestService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly pendingFileDeletion: PendingFileDeletionService,
+  ) {}
 
   async resolveAvailableTestKit() {
     let testKit = await this.prisma.testKit.findFirst({
@@ -40,7 +45,8 @@ export class MobileTestService {
 
   async createPendingTest(userId: string, testTypeId: string): Promise<string> {
     const testKit = await this.resolveAvailableTestKit();
-    const rapidTest = await this.prisma.rapidTest.create({
+    // Under the user lock: no new test row for an account being deleted.
+    const rapidTest = await withActiveUsers(this.prisma, userId, (tx) => tx.rapidTest.create({
       data: {
         userId,
         testKitId: testKit.id,
@@ -50,7 +56,7 @@ export class MobileTestService {
         source: 'mobile',
         agreementGiven: false,
       },
-    });
+    }));
     return rapidTest.id;
   }
 
@@ -68,20 +74,74 @@ export class MobileTestService {
     return `${subdirectory}/${objectName}`;
   }
 
-  async attachPhoto(userId: string, rapidTestId: string, objectName: string) {
-    await this.assertTestOwner(rapidTestId, userId);
-    return this.prisma.rapidTest.update({
-      where: { id: rapidTestId },
-      data: { photoUrl: this.mediaPath('photos', objectName) },
+  /**
+   * Stores a media reference on the caller's own test. When an existing file is
+   * replaced, its path is queued in PendingFileDeletion in the same
+   * transaction; the caller processes the returned id after commit.
+   *
+   * - Runs under the caller's User row lock (withActiveUsers, FOR SHARE), the
+   *   lock account deletion conflicts with: an attach either commits before the
+   *   deletion collects media paths (and is then deleted with the account) or
+   *   waits and is refused because the account is deleted.
+   * - Replacing an existing file is refused once the test is COMPLETED or has a
+   *   certificate; this is also part of the UPDATE condition.
+   * - The replace is atomic: the update applies only if the column still holds
+   *   the value read before.
+   * A refused attach throws; the controller then deletes the new file.
+   */
+  private async attachMedia(
+    userId: string,
+    rapidTestId: string,
+    column: 'photoUrl' | 'videoUrl' | 'identityCard1Url' | 'identityCard2Url',
+    newPath: string,
+  ): Promise<{ previous: string | null; pendingDeletionIds: string[] }> {
+    return withActiveUsers(this.prisma, userId, async (tx) => {
+      const test = await tx.rapidTest.findUnique({
+        where: { id: rapidTestId },
+        select: {
+          userId: true,
+          status: true,
+          photoUrl: true,
+          videoUrl: true,
+          identityCard1Url: true,
+          identityCard2Url: true,
+          _count: { select: { certificates: true } },
+        },
+      });
+      if (!test || test.userId !== userId) {
+        throw new ForbiddenException('Rapid test not found');
+      }
+      const previous = test[column];
+      if (previous && (test.status === 'COMPLETED' || test._count.certificates > 0)) {
+        throw new ForbiddenException('Rapid test media cannot be replaced');
+      }
+      const updated = await tx.rapidTest.updateMany({
+        where: {
+          id: rapidTestId,
+          userId,
+          user: { is: { deletedAt: null } },
+          [column]: previous,
+          ...(previous ? { status: { not: 'COMPLETED' as const }, certificates: { none: {} } } : {}),
+        },
+        data: { [column]: newPath },
+      });
+      if (updated.count !== 1) {
+        throw new ForbiddenException('Rapid test not found');
+      }
+      const pendingDeletionIds =
+        previous && previous !== newPath
+          ? await this.pendingFileDeletion.enqueue(tx, [previous], 'MEDIA_REPLACED')
+          : [];
+      return { previous, pendingDeletionIds };
     });
   }
 
+  async attachPhoto(userId: string, rapidTestId: string, objectName: string) {
+    return this.attachMedia(userId, rapidTestId, 'photoUrl', this.mediaPath('photos', objectName));
+  }
+
   async attachVideo(userId: string, rapidTestId: string, objectName: string) {
-    await this.assertTestOwner(rapidTestId, userId);
-    return this.prisma.rapidTest.update({
-      where: { id: rapidTestId },
-      data: { videoUrl: this.mediaPath('videos', objectName) },
-    });
+    return this.attachMedia(userId, rapidTestId, 'videoUrl', this.mediaPath('videos', objectName));
   }
 
   async attachIdentificationPhoto(
@@ -90,16 +150,13 @@ export class MobileTestService {
     objectName: string,
     type: string,
   ) {
-    await this.assertTestOwner(rapidTestId, userId);
-    const path = this.mediaPath('identification', objectName);
-    const data =
-      type === 'back' || type === 'identityCard2'
-        ? { identityCard2Url: path }
-        : { identityCard1Url: path };
-    return this.prisma.rapidTest.update({
-      where: { id: rapidTestId },
-      data,
-    });
+    const isBack = type === 'back' || type === 'identityCard2';
+    return this.attachMedia(
+      userId,
+      rapidTestId,
+      isBack ? 'identityCard2Url' : 'identityCard1Url',
+      this.mediaPath('identification', objectName),
+    );
   }
 
   async finalizeSubmission(
@@ -112,13 +169,28 @@ export class MobileTestService {
       throw new ForbiddenException('Agreement must be accepted');
     }
 
-    const updated = await this.prisma.rapidTest.update({
-      where: { id: rapidTestId },
-      data: {
-        agreementGiven: true,
-        status: test.status === 'PENDING' ? 'COMPLETED' : test.status,
-        completedAt: test.completedAt ?? new Date(),
-      },
+    // Under the user's lock, conditional on owner and a non-deleted account.
+    // The status transition itself is unchanged (PENDING -> COMPLETED).
+    const updated = await withActiveUsers(this.prisma, userId, async (tx) => {
+      const current = await tx.rapidTest.findUnique({
+        where: { id: rapidTestId },
+        select: { userId: true, status: true, completedAt: true },
+      });
+      if (!current || current.userId !== userId) {
+        throw new ForbiddenException('Rapid test not found');
+      }
+      const result = await tx.rapidTest.updateMany({
+        where: { id: rapidTestId, userId, user: { is: { deletedAt: null, status: 'ACTIVE' } } },
+        data: {
+          agreementGiven: true,
+          status: current.status === 'PENDING' ? 'COMPLETED' : current.status,
+          completedAt: current.completedAt ?? test.completedAt ?? new Date(),
+        },
+      });
+      if (result.count !== 1) {
+        throw new ForbiddenException('Rapid test not found');
+      }
+      return tx.rapidTest.findUniqueOrThrow({ where: { id: rapidTestId } });
     });
 
     return this.toSummary(updated);

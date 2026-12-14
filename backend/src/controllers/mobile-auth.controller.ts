@@ -3,6 +3,7 @@ import type { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from '../services/auth.service';
 import { UserService } from '../services/user.service';
+import { AccountDeletionService } from '../services/account-deletion.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Public } from '../auth/public.decorator';
 import {
@@ -11,6 +12,7 @@ import {
   getAuthCookieOptions,
 } from '../config/auth-cookie.config';
 import {
+  DeleteAccountDto,
   LoginDto,
   RegisterDto,
   RequestPasswordResetDto,
@@ -36,6 +38,7 @@ export class MobileAuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly userService: UserService,
+    private readonly accountDeletionService: AccountDeletionService,
   ) {}
 
   @Public()
@@ -200,6 +203,33 @@ export class MobileAuthController {
       return { success: false, error: 'Invalid token' };
     }
     return { success: true };
+  }
+
+  /**
+   * In-app account deletion (GDPR Art. 17, store requirement). Requires the
+   * current password. Anonymises the account; retained records stay linked
+   * pseudonymously (see AccountDeletionService). Throttled like login.
+   */
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @Post('delete-account')
+  @UseGuards(JwtAuthGuard)
+  async deleteAccount(
+    @Request() req: { user: { sub: string } },
+    @Body() body: DeleteAccountDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<MobileResponse> {
+    try {
+      await this.accountDeletionService.deleteAccount(req.user.sub, body.password, body.lang);
+      res.clearCookie(AUTH_COOKIE_NAME, getAuthCookieClearOptions());
+      return { success: true };
+    } catch (error) {
+      return sanitizeMobileError(
+        error,
+        body.lang?.toLowerCase().startsWith('en')
+          ? 'The account could not be deleted'
+          : 'Konto konnte nicht gelöscht werden',
+      );
+    }
   }
 
   /** Clears the auth cookie on logout (Flutter also clears local token storage). */

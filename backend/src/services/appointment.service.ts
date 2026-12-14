@@ -49,18 +49,28 @@ export class AppointmentService {
       where: { id: params.doctorId },
       include: { user: true },
     });
-    if (!doctor || !doctor.isActive) {
+    if (!doctor || !doctor.isActive || doctor.user.deletedAt) {
       throw new NotFoundException('Doctor not found');
     }
-
-    const conflict = await this.prisma.appointment.findFirst({
+    // Pre-check before any external side effect (Daily room): a taken slot or
+    // an inactive patient must not create an orphan room. Re-checked under
+    // locks in the transaction below.
+    const patientPre = await this.prisma.user.findUnique({
+      where: { id: params.patientId },
+      select: { deletedAt: true, status: true },
+    });
+    if (!patientPre || patientPre.deletedAt || patientPre.status !== 'ACTIVE') {
+      throw new ForbiddenException('User account is not active');
+    }
+    const preConflict = await this.prisma.appointment.findFirst({
       where: {
         doctorId: params.doctorId,
         scheduledAt: params.appointmentTime,
         status: { in: ['PENDING', 'CONFIRMED'] },
       },
+      select: { id: true },
     });
-    if (conflict) {
+    if (preConflict) {
       throw new BadRequestException('Selected slot is no longer available');
     }
 
@@ -77,7 +87,41 @@ export class AppointmentService {
       }
     }
 
-    const appointment = await this.prisma.appointment.create({
+    // Re-check inside a transaction that takes the same row locks as account
+    // deletion (patient User row, then DoctorProfile row), so a booking cannot
+    // slip in while the doctor or the patient is being deleted.
+    const appointment = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${params.patientId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT "id" FROM "DoctorProfile" WHERE "id" = ${params.doctorId} FOR UPDATE`;
+      const [patient, lockedDoctor] = await Promise.all([
+        tx.user.findUnique({ where: { id: params.patientId }, select: { deletedAt: true, status: true } }),
+        tx.doctorProfile.findUnique({
+          where: { id: params.doctorId },
+          select: { isActive: true, user: { select: { deletedAt: true, status: true } } },
+        }),
+      ]);
+      if (!patient || patient.deletedAt || patient.status !== 'ACTIVE') {
+        throw new ForbiddenException('User account is not active');
+      }
+      if (
+        !lockedDoctor ||
+        !lockedDoctor.isActive ||
+        lockedDoctor.user.deletedAt ||
+        lockedDoctor.user.status !== 'ACTIVE'
+      ) {
+        throw new NotFoundException('Doctor not found');
+      }
+      const conflict = await tx.appointment.findFirst({
+        where: {
+          doctorId: params.doctorId,
+          scheduledAt: params.appointmentTime,
+          status: { in: ['PENDING', 'CONFIRMED'] },
+        },
+      });
+      if (conflict) {
+        throw new BadRequestException('Selected slot is no longer available');
+      }
+      const created = await tx.appointment.create({
       data: {
         patientId: params.patientId,
         doctorId: params.doctorId,
@@ -95,22 +139,25 @@ export class AppointmentService {
         patient: true,
       },
     });
-
-    await this.notificationService.create({
+      // Notifications in the same transaction (under the locks), so a
+      // concurrent account deletion sees and handles them.
+      await tx.notification.create({ data: {
       userId: params.patientId,
       type: 'APPOINTMENT_CONFIRMED',
       title: 'Termin bestätigt',
       message: `Ihr Online-Termin mit Dr. ${doctor.user.firstName} ${doctor.user.lastName} wurde bestätigt.`,
-      data: JSON.stringify({ appointmentId: appointment.id }),
-    });
+      data: JSON.stringify({ appointmentId: created.id }),
+    } });
 
-    await this.notificationService.create({
+      await tx.notification.create({ data: {
       userId: doctor.userId,
       type: 'APPOINTMENT_CONFIRMED',
       title: 'Neuer Termin',
       message: `Neuer Online-Termin am ${params.appointmentTime.toLocaleString('de-DE')}.`,
-      data: JSON.stringify({ appointmentId: appointment.id }),
-    });
+      data: JSON.stringify({ appointmentId: created.id }),
+    } });
+      return created;
+    }, { timeout: 20_000, maxWait: 10_000 });
 
     return appointment;
   }
@@ -177,45 +224,67 @@ export class AppointmentService {
 
     this.assertCanAccess(appointment, userId, role);
 
-    if (appointment.status === 'CANCELLED' || appointment.status === 'COMPLETED') {
-      throw new BadRequestException('Appointment cannot be cancelled');
-    }
-
-    const updated = await this.prisma.appointment.update({
-      where: { id: appointmentId },
-      data: { status: 'CANCELLED' },
-      include: {
-        doctor: { include: { user: true } },
-        patient: true,
-      },
-    });
-
+    // Under both users' locks (deterministic order): re-check the appointment
+    // and the accounts, so a cancellation in flight cannot write a name or free
+    // text into the inbox of an account that is being deleted, and a deleted
+    // canceller cannot write at all.
     const isPatient = appointment.patientId === userId;
     const recipientUserId = isPatient ? appointment.doctor.userId : appointment.patientId;
-    const cancellerName = isPatient
-      ? `${appointment.patient.firstName} ${appointment.patient.lastName}`
-      : `Dr. ${appointment.doctor.user.firstName} ${appointment.doctor.user.lastName}`;
-    const scheduledLabel = appointment.scheduledAt.toLocaleString('de-DE');
-    const trimmedMessage = message?.trim();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const ids = [appointment.patientId, appointment.doctor.userId].sort();
+      const state = new Map<string, Date | null>();
+      for (const id of ids) {
+        const rows = await tx.$queryRaw<Array<{ deletedAt: Date | null }>>`
+          SELECT "deletedAt" FROM "User" WHERE "id" = ${id} FOR SHARE`;
+        // A missing user row counts as deleted.
+        state.set(id, rows.length === 1 ? rows[0].deletedAt : new Date(0));
+      }
+      if (state.get(userId)) {
+        throw new ForbiddenException('User account is not active');
+      }
+      const current = await tx.appointment.findUnique({ where: { id: appointmentId }, select: { status: true } });
+      if (!current || current.status === 'CANCELLED' || current.status === 'COMPLETED') {
+        throw new BadRequestException('Appointment cannot be cancelled');
+      }
 
-    let notificationMessage = isPatient
-      ? `${cancellerName} hat den Termin am ${scheduledLabel} storniert.`
-      : `${cancellerName} hat Ihren Termin am ${scheduledLabel} storniert.`;
+      const result = await tx.appointment.update({
+        where: { id: appointmentId },
+        data: { status: 'CANCELLED' },
+        include: {
+          doctor: { include: { user: true } },
+          patient: true,
+        },
+      });
 
-    if (trimmedMessage) {
-      notificationMessage += ` Nachricht: ${trimmedMessage}`;
-    }
+      // A deleted recipient gets no notification.
+      if (!state.get(recipientUserId)) {
+        const cancellerName = isPatient
+          ? `${appointment.patient.firstName} ${appointment.patient.lastName}`
+          : `Dr. ${appointment.doctor.user.firstName} ${appointment.doctor.user.lastName}`;
+        const scheduledLabel = appointment.scheduledAt.toLocaleString('de-DE');
+        const trimmedMessage = message?.trim();
 
-    await this.notificationService.create({
-      userId: recipientUserId,
-      type: 'APPOINTMENT_CANCELLED',
-      title: 'Termin storniert',
-      message: notificationMessage,
-      data: JSON.stringify({
-        appointmentId,
-        cancellationMessage: trimmedMessage ?? null,
-      }),
-    });
+        let notificationMessage = isPatient
+          ? `${cancellerName} hat den Termin am ${scheduledLabel} storniert.`
+          : `${cancellerName} hat Ihren Termin am ${scheduledLabel} storniert.`;
+        if (trimmedMessage) {
+          notificationMessage += ` Nachricht: ${trimmedMessage}`;
+        }
+
+        await tx.notification.create({
+          data: {
+            userId: recipientUserId,
+            type: 'APPOINTMENT_CANCELLED',
+            title: 'Termin storniert',
+            message: notificationMessage,
+            // The free-text message is only shown in the notification text; it
+            // is not duplicated into the data payload.
+            data: JSON.stringify({ appointmentId }),
+          },
+        });
+      }
+      return result;
+    }, { timeout: 20_000, maxWait: 10_000 });
 
     return this.toListItem(updated);
   }
@@ -242,6 +311,12 @@ export class AppointmentService {
       throw new BadRequestException('Appointment was cancelled');
     }
 
+    // Never (re)create or re-write video room references for an appointment
+    // of a deleted account.
+    if (appointment.patient.deletedAt || appointment.doctor.user.deletedAt) {
+      throw new BadRequestException('Appointment is no longer available');
+    }
+
     if (!this.canJoinNow(appointment.scheduledAt, appointment.durationMin)) {
       throw new BadRequestException('Video call is not available yet');
     }
@@ -260,8 +335,14 @@ export class AppointmentService {
       appointment.videoRoomName !== room.roomName ||
       appointment.videoRoomUrl !== room.roomUrl
     ) {
-      await this.prisma.appointment.update({
-        where: { id: appointmentId },
+      // Conditional: skipped if either account was deleted meanwhile.
+      await this.prisma.appointment.updateMany({
+        where: {
+          id: appointmentId,
+          status: { not: 'CANCELLED' },
+          patient: { is: { deletedAt: null } },
+          doctor: { is: { user: { is: { deletedAt: null } } } },
+        },
         data: {
           videoRoomName: room.roomName,
           videoRoomUrl: room.roomUrl,

@@ -7,6 +7,7 @@ import {
   UploadedFile,
   UseGuards,
   UseInterceptors,
+  Optional,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { IMAGE_UPLOAD_OPTIONS, VIDEO_UPLOAD_OPTIONS } from '../config/media-upload.config';
@@ -15,6 +16,7 @@ import { RapidTestService } from '../services/rapid-test.service';
 import { FileUploadService, MediaKind } from '../services/file-upload.service';
 import { CubeService } from '../services/cube.service';
 import { MobileTestService } from '../services/mobile-test.service';
+import { PendingFileDeletionService } from '../services/pending-file-deletion.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Public } from '../auth/public.decorator';
 import {
@@ -44,6 +46,7 @@ export class MobileTestController {
     private readonly fileUploadService: FileUploadService,
     private readonly cubeService: CubeService,
     private readonly mobileTestService: MobileTestService,
+    @Optional() private readonly pendingFileDeletion?: PendingFileDeletionService,
   ) {}
 
   @Public()
@@ -221,11 +224,31 @@ export class MobileTestController {
           error: uploadResult.validation || 'Failed to upload file',
         };
       }
+      let attached: unknown;
       try {
-        await attach(userId, body.rapidTestId, uploadResult.objectName);
+        attached = await attach(userId, body.rapidTestId, uploadResult.objectName);
       } catch (attachError) {
-        await this.fileUploadService.deleteStored(folder, uploadResult.objectName);
+        // Refused (not owner, account deleted, finished test): remove the new
+        // file durably so no unreferenced personal media is left behind.
+        const newPath = `${folder}/${uploadResult.objectName}`;
+        if (this.pendingFileDeletion) {
+          await this.pendingFileDeletion
+            .enqueueAndProcess([newPath], 'UPLOAD_REJECTED')
+            .catch(() => this.fileUploadService.deleteStored(folder, uploadResult.objectName));
+        } else {
+          await this.fileUploadService.deleteStored(folder, uploadResult.objectName);
+        }
         throw attachError;
+      }
+      // A replaced file was queued in PendingFileDeletion with the update;
+      // delete it now (failures stay queued and are retried).
+      const pendingIds = (attached as { pendingDeletionIds?: unknown } | null)?.pendingDeletionIds;
+      if (Array.isArray(pendingIds) && pendingIds.length > 0 && this.pendingFileDeletion) {
+        try {
+          await this.pendingFileDeletion.process(pendingIds as string[]);
+        } catch {
+          this.logger.warn('Replaced media file deletion deferred to the retry sweep');
+        }
       }
       return { success: true, objectName: uploadResult.objectName };
     } catch (error) {

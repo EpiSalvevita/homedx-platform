@@ -27,6 +27,7 @@ import '../screens/cart_screen.dart';
 import '../screens/checkout_screen.dart';
 import '../screens/product_details_screen.dart';
 import '../screens/profile_screen.dart';
+import '../screens/delete_account_screen.dart';
 import '../screens/test_results_screen.dart';
 import '../screens/test_submission_screen.dart';
 import '../screens/payments_history_screen.dart';
@@ -437,6 +438,13 @@ class AppRouter {
           path: '/profile',
           name: 'profile',
           builder: (context, state) => const ProfileScreen(),
+          routes: [
+            GoRoute(
+              path: 'delete-account',
+              name: 'delete-account',
+              builder: (context, state) => const DeleteAccountScreen(),
+            ),
+          ],
         ),
         GoRoute(
           path: '/results',

@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { NotificationService } from './notification.service';
 import { PrismaService } from './prisma.service';
 import { PushService } from './push.service';
@@ -17,6 +17,8 @@ export interface MobileNotificationRecord {
 
 @Injectable()
 export class MobileNotificationService {
+  private readonly logger = new Logger(MobileNotificationService.name);
+
   constructor(
     private readonly notificationService: NotificationService,
     private readonly prisma: PrismaService,
@@ -49,10 +51,14 @@ export class MobileNotificationService {
   }
 
   async registerPushToken(userId: string, pushToken: string): Promise<void> {
-    await this.prisma.user.update({
-      where: { id: userId },
+    // Conditional: never store a push token on a deleted (anonymised) account.
+    const updated = await this.prisma.user.updateMany({
+      where: { id: userId, deletedAt: null },
       data: { pushToken },
     });
+    if (updated.count !== 1) {
+      throw new ForbiddenException('User account is not active');
+    }
   }
 
   async notifyUser(
@@ -64,18 +70,31 @@ export class MobileNotificationService {
       data?: Record<string, unknown>;
     },
   ): Promise<void> {
-    await this.notificationService.create({
-      userId,
-      type: payload.type,
-      status: 'UNREAD',
-      priority: 'MEDIUM',
-      title: payload.title,
-      message: payload.message,
-      data: payload.data ? JSON.stringify(payload.data) : null,
+    // Insert under the recipient's row lock (FOR SHARE, the lock account
+    // deletion conflicts with): a deleted or missing user gets nothing, and a
+    // deletion in progress waits and then removes the new row with the rest.
+    const user = await this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ deletedAt: Date | null; pushToken: string | null }>>`
+        SELECT "deletedAt", "pushToken" FROM "User" WHERE "id" = ${userId} FOR SHARE`;
+      if (rows.length !== 1 || rows[0].deletedAt) return null;
+      await tx.notification.create({
+        data: {
+          userId,
+          type: payload.type as never,
+          status: 'UNREAD',
+          priority: 'MEDIUM',
+          title: payload.title,
+          message: payload.message,
+          data: payload.data ? JSON.stringify(payload.data) : null,
+        },
+      });
+      return rows[0];
     });
-
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (user?.pushToken) {
+    if (!user) {
+      this.logger.warn(`Notification skipped: recipient account not active userId=${userId}`);
+      return;
+    }
+    if (user.pushToken) {
       await this.pushService.sendToToken(user.pushToken, {
         title: payload.title,
         body: payload.message,

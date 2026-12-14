@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { PaymentService } from './payment.service';
@@ -9,6 +10,7 @@ import { StripeService } from './stripe.service';
 import { PayPalService } from './paypal.service';
 import { PrismaService } from './prisma.service';
 import { MobileNotificationService } from './mobile-notification.service';
+import { withActiveUsers } from '../utils/user-lock';
 
 export interface MobilePaymentLineItem {
   productId: string;
@@ -39,6 +41,7 @@ export interface MobilePaymentRecord {
 @Injectable()
 export class MobilePaymentService {
   private static readonly DEFAULT_CURRENCY = 'EUR';
+  private readonly logger = new Logger(MobilePaymentService.name);
 
   constructor(
     private readonly paymentService: PaymentService,
@@ -88,7 +91,8 @@ export class MobilePaymentService {
       ? lineItems.map((i) => `${i.quantity}× ${i.name}`).join(', ')
       : undefined;
 
-    const payment = await this.paymentService.create({
+    // Under the user's lock: no new payment for an account being deleted.
+    const payment = await withActiveUsers(this.prisma, userId, (tx) => this.paymentService.create({
       userId,
       amount,
       currency: MobilePaymentService.DEFAULT_CURRENCY,
@@ -96,7 +100,7 @@ export class MobilePaymentService {
       rapidTestId: body.rapidTestId,
       description,
       lineItems: lineItems.length ? lineItems : undefined,
-    });
+    }, tx));
     return this.toMobilePayment(payment);
   }
 
@@ -109,11 +113,48 @@ export class MobilePaymentService {
     return this.toMobilePayment(payment);
   }
 
+  /**
+   * Before any provider call: the payment belongs to the caller, the owner's
+   * account is not deleted and the payment is not CANCELLED (account deletion
+   * cancels PENDING payments).
+   */
+  private async assertPayable(paymentId: string, userId: string) {
+    const payment = await this.assertPaymentOwner(paymentId, userId);
+    const owner = await this.prisma.user.findUnique({
+      where: { id: payment.userId },
+      select: { deletedAt: true, status: true },
+    });
+    if (!owner || owner.deletedAt || owner.status !== 'ACTIVE') {
+      throw new ForbiddenException('User account is not active');
+    }
+    if (payment.status === 'CANCELLED') {
+      throw new BadRequestException('Payment was cancelled');
+    }
+    return payment;
+  }
+
+  /** Stores a provider reference only while the payment is PENDING and the owner not deleted. */
+  private async setProviderReference(
+    paymentId: string,
+    data: { stripePaymentIntentId?: string; paypalOrderId?: string },
+  ): Promise<void> {
+    const result = await this.prisma.payment.updateMany({
+      where: { id: paymentId, status: 'PENDING', user: { is: { deletedAt: null } } },
+      data,
+    });
+    if (result.count !== 1) {
+      this.logger.error(
+        `Provider reference not stored, payment no longer PENDING paymentId=${paymentId}; cancel the provider object if it was created`,
+      );
+      throw new BadRequestException('Payment is no longer payable');
+    }
+  }
+
   async createStripePaymentIntent(
     userId: string,
     body: { paymentId: string },
   ): Promise<{ clientSecret: string; paymentIntentId: string }> {
-    const payment = await this.assertPaymentOwner(body.paymentId, userId);
+    const payment = await this.assertPayable(body.paymentId, userId);
 
     const { clientSecret, paymentIntentId } = await this.stripeService.createPaymentIntent(
       payment.amount,
@@ -121,9 +162,7 @@ export class MobilePaymentService {
       { paymentId: body.paymentId },
     );
 
-    await this.paymentService.update(body.paymentId, {
-      paymentIntentId: paymentIntentId,
-    });
+    await this.setProviderReference(body.paymentId, { stripePaymentIntentId: paymentIntentId });
 
     return { clientSecret, paymentIntentId };
   }
@@ -140,7 +179,7 @@ export class MobilePaymentService {
     let currency = MobilePaymentService.DEFAULT_CURRENCY;
 
     if (body.paymentId) {
-      const payment = await this.assertPaymentOwner(body.paymentId, userId);
+      const payment = await this.assertPayable(body.paymentId, userId);
       amount = payment.amount;
       currency = payment.currency;
     }
@@ -154,9 +193,7 @@ export class MobilePaymentService {
     );
 
     if (body.paymentId) {
-      await this.paymentService.update(body.paymentId, {
-        paypalOrderId: order.orderId,
-      });
+      await this.setProviderReference(body.paymentId, { paypalOrderId: order.orderId });
     }
 
     return order;
@@ -170,12 +207,15 @@ export class MobilePaymentService {
       paypalOrderId?: string;
     },
   ): Promise<MobilePaymentRecord> {
-    await this.assertPaymentOwner(body.paymentId, userId);
+    await this.assertPayable(body.paymentId, userId);
 
-    const payment = await this.paymentService.update(body.paymentId, {
-      paymentIntentId: body.paymentIntentId,
-      paypalOrderId: body.paypalOrderId,
-    });
+    const refs: { stripePaymentIntentId?: string; paypalOrderId?: string } = {};
+    if (body.paymentIntentId !== undefined) refs.stripePaymentIntentId = body.paymentIntentId;
+    if (body.paypalOrderId !== undefined) refs.paypalOrderId = body.paypalOrderId;
+    if (Object.keys(refs).length > 0) {
+      await this.setProviderReference(body.paymentId, refs);
+    }
+    const payment = await this.paymentService.findOne(body.paymentId);
 
     return this.toMobilePayment(payment);
   }
@@ -207,7 +247,7 @@ export class MobilePaymentService {
     paymentId: string,
     paypalOrderId?: string,
   ): Promise<MobilePaymentRecord> {
-    const payment = await this.assertPaymentOwner(paymentId, userId);
+    const payment = await this.assertPayable(paymentId, userId);
 
     if (payment.status === 'COMPLETED') {
       return this.toMobilePayment(payment);
@@ -243,6 +283,7 @@ export class MobilePaymentService {
       if (payment.status === 'COMPLETED') {
         return;
       }
+      if (this.refuseCancelled(payment, paymentIntentId)) return;
       await this.markPaymentCompleted(payment.id, payment.userId, paymentIntentId);
       return;
     }
@@ -257,21 +298,11 @@ export class MobilePaymentService {
     if (!linked || linked.status === 'COMPLETED') {
       return;
     }
+    if (this.refuseCancelled(linked, paymentIntentId)) return;
 
-    await this.prisma.payment.update({
-      where: { id: paymentId },
-      data: {
-        status: 'COMPLETED',
-        transactionId: paymentIntentId,
-        stripePaymentIntentId: paymentIntentId,
-        completedAt: new Date(),
-      },
-    });
-    await this.mobileNotificationService.notifyUser(linked.userId, {
-      type: 'PAYMENT_SUCCESS',
-      title: 'Zahlung erfolgreich',
-      message: 'Ihre Zahlung wurde bestätigt.',
-      data: { paymentId: linked.id },
+    // Same conditional completion as every other path (never flips CANCELLED).
+    await this.markPaymentCompleted(linked.id, linked.userId, paymentIntentId, {
+      stripePaymentIntentId: paymentIntentId,
     });
   }
 
@@ -282,6 +313,8 @@ export class MobilePaymentService {
     if (!payment || payment.status === 'COMPLETED') {
       return;
     }
+    // Do not capture money for a payment cancelled by an account deletion.
+    if (this.refuseCancelled(payment, orderId)) return;
 
     try {
       await this.paypalService.captureOrder(orderId);
@@ -300,15 +333,26 @@ export class MobilePaymentService {
     paymentId: string,
     userId: string,
     transactionId: string,
+    extra: { stripePaymentIntentId?: string } = {},
   ): Promise<void> {
-    const payment = await this.prisma.payment.update({
-      where: { id: paymentId },
+    // Conditional: a payment cancelled in the meantime (account deletion) is
+    // never flipped to COMPLETED.
+    const updated = await this.prisma.payment.updateMany({
+      where: { id: paymentId, status: { not: 'CANCELLED' } },
       data: {
         status: 'COMPLETED',
         transactionId,
         completedAt: new Date(),
+        ...extra,
       },
     });
+    if (updated.count !== 1) {
+      this.logger.error(
+        `Completion refused for CANCELLED payment paymentId=${paymentId} ref=${transactionId}; check provider and refund manually if captured`,
+      );
+      return;
+    }
+    const payment = await this.prisma.payment.findUniqueOrThrow({ where: { id: paymentId } });
 
     await this.mobileNotificationService.notifyUser(userId, {
       type: 'PAYMENT_SUCCESS',
@@ -316,6 +360,22 @@ export class MobilePaymentService {
       message: `Ihre Zahlung über ${payment.amount} ${payment.currency} wurde bestätigt.`,
       data: { paymentId: payment.id },
     });
+  }
+
+  /**
+   * A CANCELLED payment (e.g. cancelled by an account deletion) is never
+   * completed by a late webhook. If the provider already took the money this
+   * needs a manual refund, so it is logged as an error (ids only).
+   */
+  private refuseCancelled(
+    payment: { id: string; status: string; failureReason: string | null },
+    providerRef: string,
+  ): boolean {
+    if (payment.status !== 'CANCELLED') return false;
+    this.logger.error(
+      `Late provider confirmation for CANCELLED payment ignored paymentId=${payment.id} reason=${payment.failureReason ?? 'n/a'} ref=${providerRef}; check provider and refund manually if captured`,
+    );
+    return true;
   }
 
   private async assertPaymentOwner(paymentId: string, userId: string) {

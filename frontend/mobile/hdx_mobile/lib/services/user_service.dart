@@ -149,6 +149,21 @@ class UserService {
     }
   }
 
+  /// Deletes (anonymises) the signed-in account after re-authentication.
+  /// Returns null on success, otherwise the server's (localized) error text.
+  /// Network and HTTP errors are thrown as [ApiException].
+  Future<String?> deleteAccount({required String password, String? lang}) async {
+    final response = await _apiService.post(
+      '/delete-account',
+      body: {
+        'password': password,
+        'lang': ?lang,
+      },
+    );
+    if (response['success'] == true) return null;
+    return response['error']?.toString() ?? '';
+  }
+
   String _formatMobileError(Map<String, dynamic> response, String fallback) {
     final error = response['error']?.toString() ?? fallback;
     final validation = response['validation'];

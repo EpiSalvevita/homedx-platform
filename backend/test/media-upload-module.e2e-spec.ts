@@ -29,10 +29,16 @@ describe('Media upload via the real TestsModule (e2e)', () => {
   const prisma = {
     rapidTest: {
       findUnique: jest.fn(async ({ where }: { where: { id: string } }) =>
-        where.id === 'rt-own' ? { id: 'rt-own', userId: 'u1', status: 'PENDING' } : null,
+        where.id === 'rt-own'
+          ? { id: 'rt-own', userId: 'u1', status: 'PENDING', photoUrl: null, _count: { certificates: 0 } }
+          : null,
       ),
       update: jest.fn(async () => ({})),
+      updateMany: jest.fn(async () => ({ count: 1 })),
     },
+    // attachMedia runs under the user's lock (withActiveUsers).
+    $queryRaw: jest.fn(async () => [{ deletedAt: null, status: 'ACTIVE' }]),
+    $transaction: jest.fn(async (fn: (tx: unknown) => unknown): Promise<unknown> => fn(prisma)),
   };
 
   beforeAll(async () => {
@@ -75,7 +81,12 @@ describe('Media upload via the real TestsModule (e2e)', () => {
       .attach('media', PNG, { filename: 'p.png', contentType: 'image/png' });
     expect(res.body.success).toBe(true);
     expect(stored()).toContain(res.body.objectName);
-    expect(prisma.rapidTest.update).toHaveBeenCalled();
+    // Conditional write: owner, not-deleted account, unchanged previous value.
+    expect(prisma.rapidTest.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: 'rt-own', userId: 'u1', user: { is: { deletedAt: null } }, photoUrl: null }),
+      }),
+    );
   });
 
   it('rejects an oversize photo at the multer layer and stores nothing', async () => {
