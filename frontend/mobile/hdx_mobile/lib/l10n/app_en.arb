@@ -853,5 +853,53 @@
   "questResumePromptTitle": "Saved draft found",
   "questResumePromptBody": "Do you want to continue your saved draft? It is only loaded once you confirm.",
   "questResumeConfirm": "Continue draft",
-  "questResumeBack": "Back to the list"
+  "questResumeBack": "Back to the list",
+  "testResultsLoadMore": "Load more",
+  "testResultsLoadMoreError": "Could not load more results.",
+  "testResultsEndOfList": "All results loaded",
+  "testUploadProgress": "Uploading… {percent}%",
+  "@testUploadProgress": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "testUploadCancelAction": "Cancel upload",
+  "testUploadRetryAction": "Retry upload",
+  "testUploadCancelled": "Upload cancelled.",
+  "testUploadTooLarge": "The file is too large (maximum {maxMb} MB).",
+  "@testUploadTooLarge": {
+    "placeholders": {
+      "maxMb": {
+        "type": "int"
+      }
+    }
+  },
+  "testUploadUnsupportedType": "This file format is not supported. Allowed: {formats}.",
+  "@testUploadUnsupportedType": {
+    "placeholders": {
+      "formats": {
+        "type": "String"
+      }
+    }
+  },
+  "testUploadReadFailed": "The file could not be read. Please select it again.",
+  "testUploadNetworkError": "Upload failed: no connection to the server. Please check your connection and try again.",
+  "testUploadFailed": "Upload failed. Please try again.",
+  "testUploadWaitBeforeSubmit": "Please wait until the upload has finished.",
+  "testUploadStatusUnknown": "Status unclear – please check again",
+  "testUploadRecheckAction": "Check status again",
+  "testUploadChecking": "Checking status…",
+  "testUploadCheckBeforeSubmit": "Please check the status of all uploads first.",
+  "testSubmitFailed": "The test could not be completed. Please check your connection and try again.",
+  "testUploadFinishing": "Finishing upload…",
+  "testUploadRetained": "Still stored: {name}",
+  "@testUploadRetained": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  }
 }

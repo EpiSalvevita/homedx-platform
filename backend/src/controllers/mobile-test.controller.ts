@@ -20,9 +20,12 @@ import { Public } from '../auth/public.decorator';
 import {
   AddTestDto,
   FinalizeTestDto,
+  GetTestHistoryDto,
+  GetTestMediaStatusDto,
   IdentificationPhotoUploadDto,
   RapidTestMediaUploadDto,
   SubmitCubeDataDto,
+  TEST_HISTORY_DEFAULT_LIMIT,
 } from '../dto/mobile/test.dto';
 import { sanitizeMobileError } from '../utils/mobile-error.util';
 import {
@@ -31,6 +34,8 @@ import {
   MediaResponse,
   MOBILE_API_PATH,
   SubmitCubeDataResponse,
+  TestHistoryResponse,
+  TestMediaStatusResponse,
   TestListResponse,
   TestResultResponse,
 } from './mobile.types';
@@ -111,21 +116,87 @@ export class MobileTestController {
         const bTime = (b.testDate ?? b.createdAt).getTime();
         return bTime - aTime;
       });
-      const lastTests = sorted.map((test) => {
-        const { testTypeId, resultData } = this.cubeService.parseCubeMetadata(test);
-        return {
-          id: test.id,
-          testTypeId,
-          result: test.result ?? null,
-          status: test.status,
-          testDate: (test.testDate ?? test.createdAt).getTime(),
-          resultData,
-        };
-      });
+      const lastTests = sorted.map((test) => this.toResultItem(test));
       return { success: true, lastTests };
     } catch (error) {
       return sanitizeMobileError(error, 'Failed to get test results');
     }
+  }
+
+  /**
+   * Paginated history of the caller's own tests, newest first by
+   * (COALESCE(testDate, createdAt), id), the get-last-test order. Items have
+   * exactly the get-last-test shape.
+   */
+  @Post('get-test-history')
+  @UseGuards(JwtAuthGuard)
+  async getTestHistory(
+    @Request() req: { user?: { sub: string } },
+    @Body() body: GetTestHistoryDto,
+  ): Promise<TestHistoryResponse> {
+    try {
+      const userId = req.user?.sub;
+      if (!userId) {
+        return { success: false, error: 'Invalid token' };
+      }
+      const { rows, nextCursor } = await this.mobileTestService.getTestHistoryPage(
+        userId,
+        body.limit ?? TEST_HISTORY_DEFAULT_LIMIT,
+        body.cursor,
+      );
+      return {
+        success: true,
+        tests: rows.map((test) => this.toResultItem(test)),
+        nextCursor,
+      };
+    } catch (error) {
+      return sanitizeMobileError(error, 'Failed to get test results');
+    }
+  }
+
+  /**
+   * Which media the server holds for one of the caller's tests (object names
+   * only). The app re-reads this after an upload ended ambiguously (late
+   * cancel, timeout, network error) so it shows the server's actual state.
+   */
+  @Post('get-test-media-status')
+  @UseGuards(JwtAuthGuard)
+  async getTestMediaStatus(
+    @Request() req: { user?: { sub: string } },
+    @Body() body: GetTestMediaStatusDto,
+  ): Promise<TestMediaStatusResponse> {
+    try {
+      const userId = req.user?.sub;
+      if (!userId) {
+        return { success: false, error: 'Invalid token' };
+      }
+      const media = await this.mobileTestService.getMediaStatus(userId, body.rapidTestId);
+      return { success: true, media };
+    } catch (error) {
+      return sanitizeMobileError(error, 'Failed to get media status');
+    }
+  }
+
+  /** Result item shared by get-last-test and get-test-history. */
+  private toResultItem(test: {
+    id: string;
+    testTypeId?: string | null;
+    notes?: string | null;
+    cubeResultData?: unknown;
+    result?: string | null;
+    status: string;
+    testDate: Date | null;
+    createdAt: Date;
+  }) {
+    const { testTypeId, resultData } = this.cubeService.parseCubeMetadata(test);
+    return {
+      id: test.id,
+      testTypeId,
+      result: test.result ?? null,
+      status: test.status,
+      testDate: (test.testDate ?? test.createdAt).getTime(),
+      resultData,
+    };
   }
 
   @Post('add-rapid-test-photo')

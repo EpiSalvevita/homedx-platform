@@ -141,59 +141,145 @@ class ApiService {
     }
   }
 
+  /// Multipart upload of [bytes] (web) or a [stream] of [length] bytes (mobile,
+  /// read from disk). Optional [onProgress] reports request-body bytes handed
+  /// to the HTTP client (sent, total); on web the browser client buffers the
+  /// body first, so progress can jump to 100% before the server answers.
+  /// Completing [abortTrigger] cancels the request and throws
+  /// [UploadCancelledException]. The multipart fields and file part are the
+  /// same as before; only progress, cancel and the longer upload timeout are new.
   Future<Map<String, dynamic>> uploadFile(
     String endpoint, {
-    required Uint8List bytes,
+    Uint8List? bytes,
+    Stream<List<int>>? stream,
+    int? length,
     required String filename,
     String fieldName = 'media',
     Map<String, String>? additionalFields,
     bool includeAuth = true,
+    void Function(int sent, int total)? onProgress,
+    Future<void>? abortTrigger,
   }) async {
+    final abort = Completer<void>();
+    var timedOut = false;
+    var cancelled = false;
+    abortTrigger?.then((_) {
+      cancelled = true;
+      if (!abort.isCompleted) abort.complete();
+    });
+    final timer = Timer(AppConstants.uploadTimeout, () {
+      timedOut = true;
+      if (!abort.isCompleted) abort.complete();
+    });
     try {
       final uri = _apiUri(endpoint);
-      final request = http.MultipartRequest('POST', uri);
-      
-      // Add headers
-      final headers = _buildHeaders(includeAuth: includeAuth);
-      request.headers.addAll(headers);
-      
-      // Remove Content-Type from headers for multipart request
-      request.headers.remove('Content-Type');
-      
+      final multipart = http.MultipartRequest('POST', uri);
+
       // Add file
       final fileExtension = filename.split('.').last;
       final contentType = _getContentType(fileExtension);
-      request.files.add(
-        http.MultipartFile.fromBytes(
-          fieldName,
-          bytes,
-          filename: filename,
-          contentType: contentType,
-        ),
-      );
-      
+      if (bytes != null) {
+        multipart.files.add(
+          http.MultipartFile.fromBytes(
+            fieldName,
+            bytes,
+            filename: filename,
+            contentType: contentType,
+          ),
+        );
+      } else if (stream != null && length != null) {
+        // Streamed from disk (mobile): the file is never held in memory.
+        multipart.files.add(
+          http.MultipartFile(
+            fieldName,
+            stream,
+            length,
+            filename: filename,
+            contentType: contentType,
+          ),
+        );
+      } else {
+        throw ArgumentError('uploadFile needs bytes, or a stream with its length');
+      }
+
       // Add additional fields
       if (additionalFields != null) {
-        request.fields.addAll(additionalFields);
+        multipart.fields.addAll(additionalFields);
       }
-      
-      final streamedResponse = await request.send().timeout(AppConstants.apiTimeout);
+
+      final total = multipart.contentLength;
+      final body = multipart.finalize();
+
+      final request = http.AbortableStreamedRequest(
+        'POST',
+        uri,
+        abortTrigger: abort.future,
+      );
+      // Same headers as before; Content-Type is the multipart boundary header.
+      final headers = _buildHeaders(includeAuth: includeAuth)..remove('Content-Type');
+      request.headers.addAll(headers);
+      request.headers['content-type'] = multipart.headers['content-type']!;
+      request.contentLength = total;
+      unawaited(
+        request.sink
+            .addStream(_countedChunks(body, total, onProgress, () => abort.isCompleted))
+            .whenComplete(request.sink.close)
+            .catchError((Object _) {}),
+      );
+
+      final streamedResponse = await _client.send(request);
       final response = await http.Response.fromStream(streamedResponse);
-      
+
       return _handleResponse(response);
+    } on http.RequestAbortedException {
+      if (cancelled) throw UploadCancelledException();
+      if (timedOut) throw _uploadTimeoutException();
+      throw ApiException('Network error: upload aborted', 0);
     } on TimeoutException {
-      throw ApiException(
+      throw _uploadTimeoutException();
+    } on http.ClientException catch (e) {
+      if (cancelled) throw UploadCancelledException();
+      throw ApiException('Network error: ${e.message}. Check your connection and server URL: $baseUrl', 0);
+    } on FormatException catch (e) {
+      throw ApiException('Invalid response format: ${e.message}', 0);
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      if (cancelled) throw UploadCancelledException();
+      throw ApiException('Unexpected error: $e', 0);
+    } finally {
+      timer.cancel();
+    }
+  }
+
+  ApiException _uploadTimeoutException() => ApiException(
         'Connection timeout: Unable to reach the server at $baseUrl. '
         'Please check if the backend is running and accessible. '
         'If using WSL2, ensure port forwarding is set up from Windows to WSL2.',
         0,
       );
-    } on http.ClientException catch (e) {
-      throw ApiException('Network error: ${e.message}. Check your connection and server URL: $baseUrl', 0);
-    } on FormatException catch (e) {
-      throw ApiException('Invalid response format: ${e.message}', 0);
-    } catch (e) {
-      throw ApiException('Unexpected error: $e', 0);
+
+  static const int _uploadChunkBytes = 64 * 1024;
+
+  /// Re-chunks the multipart body so progress can be reported while it is
+  /// consumed (MultipartFile.fromBytes emits the file as one chunk).
+  static Stream<List<int>> _countedChunks(
+    Stream<List<int>> source,
+    int total,
+    void Function(int sent, int total)? onProgress,
+    bool Function() isAborted,
+  ) async* {
+    var sent = 0;
+    await for (final data in source) {
+      for (var i = 0; i < data.length; i += _uploadChunkBytes) {
+        if (isAborted()) return;
+        final end = i + _uploadChunkBytes < data.length ? i + _uploadChunkBytes : data.length;
+        // Report before yielding: once the final chunk is handed on, the
+        // caller must already treat the body as sent (cancel disabled).
+        sent += end - i;
+        onProgress?.call(sent, total);
+        yield data is Uint8List ? Uint8List.sublistView(data, i, end) : data.sublist(i, end);
+      }
     }
   }
 
@@ -321,6 +407,11 @@ class ApiException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// Thrown by [ApiService.uploadFile] when the caller cancels the upload.
+class UploadCancelledException extends ApiException {
+  UploadCancelledException() : super('Upload cancelled', 0);
 }
 
 class UnauthorizedException extends ApiException {

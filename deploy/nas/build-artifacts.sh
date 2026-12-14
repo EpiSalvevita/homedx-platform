@@ -55,7 +55,14 @@ flutter pub get
 
 # Web: call the API on the same host nginx serves (IP, fritz.box, or homedx.de).
 write_flutter_env "same-origin"
-flutter build web --release
+# Synthetic sample results in the Ergebnisse list are off by default (real
+# users must never see invented results). Set HDX_RESULTS_DEMO=true only for
+# a pure demo build without real users.
+if [ "${HDX_RESULTS_DEMO:-false}" = "true" ]; then
+  flutter build web --release --dart-define=HDX_RESULTS_DEMO=true
+else
+  flutter build web --release
+fi
 
 # APK: native apps have no reverse proxy; bake the LAN API URL.
 write_flutter_env "http://${NAS_IP}:${BACKEND_PORT}"

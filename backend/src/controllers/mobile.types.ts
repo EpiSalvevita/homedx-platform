@@ -23,6 +23,22 @@ export interface TestResultResponse extends MobileResponse {
   lastTests?: object[];
 }
 
+export interface TestHistoryResponse extends MobileResponse {
+  tests?: object[];
+  /** Opaque; pass back as `cursor` for the next page. null on the last page. */
+  nextCursor?: string | null;
+}
+
+export interface TestMediaStatusResponse extends MobileResponse {
+  /** Stored object name per slot, or null when nothing is attached. */
+  media?: {
+    photo: string | null;
+    video: string | null;
+    idFront: string | null;
+    idBack: string | null;
+  };
+}
+
 export interface BackendStatusResponse extends MobileResponse {
   online?: boolean;
 }

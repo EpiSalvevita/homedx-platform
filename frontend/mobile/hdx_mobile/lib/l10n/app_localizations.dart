@@ -3475,6 +3475,126 @@ abstract class AppLocalizations {
   /// In de, this message translates to:
   /// **'Zurück zur Liste'**
   String get questResumeBack;
+
+  /// No description provided for @testResultsLoadMore.
+  ///
+  /// In de, this message translates to:
+  /// **'Weitere laden'**
+  String get testResultsLoadMore;
+
+  /// No description provided for @testResultsLoadMoreError.
+  ///
+  /// In de, this message translates to:
+  /// **'Weitere Ergebnisse konnten nicht geladen werden.'**
+  String get testResultsLoadMoreError;
+
+  /// No description provided for @testResultsEndOfList.
+  ///
+  /// In de, this message translates to:
+  /// **'Alle Ergebnisse geladen'**
+  String get testResultsEndOfList;
+
+  /// No description provided for @testUploadProgress.
+  ///
+  /// In de, this message translates to:
+  /// **'Wird hochgeladen … {percent} %'**
+  String testUploadProgress(int percent);
+
+  /// No description provided for @testUploadCancelAction.
+  ///
+  /// In de, this message translates to:
+  /// **'Upload abbrechen'**
+  String get testUploadCancelAction;
+
+  /// No description provided for @testUploadRetryAction.
+  ///
+  /// In de, this message translates to:
+  /// **'Upload erneut versuchen'**
+  String get testUploadRetryAction;
+
+  /// No description provided for @testUploadCancelled.
+  ///
+  /// In de, this message translates to:
+  /// **'Upload abgebrochen.'**
+  String get testUploadCancelled;
+
+  /// No description provided for @testUploadTooLarge.
+  ///
+  /// In de, this message translates to:
+  /// **'Die Datei ist zu groß (maximal {maxMb} MB).'**
+  String testUploadTooLarge(int maxMb);
+
+  /// No description provided for @testUploadUnsupportedType.
+  ///
+  /// In de, this message translates to:
+  /// **'Dieses Dateiformat wird nicht unterstützt. Erlaubt: {formats}.'**
+  String testUploadUnsupportedType(String formats);
+
+  /// No description provided for @testUploadReadFailed.
+  ///
+  /// In de, this message translates to:
+  /// **'Die Datei konnte nicht gelesen werden. Bitte wählen Sie sie erneut aus.'**
+  String get testUploadReadFailed;
+
+  /// No description provided for @testUploadNetworkError.
+  ///
+  /// In de, this message translates to:
+  /// **'Upload fehlgeschlagen: keine Verbindung zum Server. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.'**
+  String get testUploadNetworkError;
+
+  /// No description provided for @testUploadFailed.
+  ///
+  /// In de, this message translates to:
+  /// **'Upload fehlgeschlagen. Bitte versuchen Sie es erneut.'**
+  String get testUploadFailed;
+
+  /// No description provided for @testUploadWaitBeforeSubmit.
+  ///
+  /// In de, this message translates to:
+  /// **'Bitte warten Sie, bis der Upload abgeschlossen ist.'**
+  String get testUploadWaitBeforeSubmit;
+
+  /// No description provided for @testUploadStatusUnknown.
+  ///
+  /// In de, this message translates to:
+  /// **'Status unklar – bitte erneut prüfen'**
+  String get testUploadStatusUnknown;
+
+  /// No description provided for @testUploadRecheckAction.
+  ///
+  /// In de, this message translates to:
+  /// **'Status erneut prüfen'**
+  String get testUploadRecheckAction;
+
+  /// No description provided for @testUploadChecking.
+  ///
+  /// In de, this message translates to:
+  /// **'Status wird geprüft …'**
+  String get testUploadChecking;
+
+  /// No description provided for @testUploadCheckBeforeSubmit.
+  ///
+  /// In de, this message translates to:
+  /// **'Bitte prüfen Sie zuerst den Status aller Uploads.'**
+  String get testUploadCheckBeforeSubmit;
+
+  /// No description provided for @testSubmitFailed.
+  ///
+  /// In de, this message translates to:
+  /// **'Der Test konnte nicht abgeschlossen werden. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.'**
+  String get testSubmitFailed;
+
+  /// No description provided for @testUploadFinishing.
+  ///
+  /// In de, this message translates to:
+  /// **'Upload wird abgeschlossen …'**
+  String get testUploadFinishing;
+
+  /// No description provided for @testUploadRetained.
+  ///
+  /// In de, this message translates to:
+  /// **'Weiterhin gespeichert: {name}'**
+  String testUploadRetained(String name);
 }
 
 class _AppLocalizationsDelegate

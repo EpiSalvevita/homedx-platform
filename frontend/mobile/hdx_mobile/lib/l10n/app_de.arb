@@ -853,5 +853,53 @@
   "questResumePromptTitle": "Gespeicherter Entwurf vorhanden",
   "questResumePromptBody": "Möchten Sie an Ihrem gespeicherten Entwurf weiterarbeiten? Er wird erst geladen, wenn Sie das bestätigen.",
   "questResumeConfirm": "Entwurf fortsetzen",
-  "questResumeBack": "Zurück zur Liste"
+  "questResumeBack": "Zurück zur Liste",
+  "testResultsLoadMore": "Weitere laden",
+  "testResultsLoadMoreError": "Weitere Ergebnisse konnten nicht geladen werden.",
+  "testResultsEndOfList": "Alle Ergebnisse geladen",
+  "testUploadProgress": "Wird hochgeladen … {percent} %",
+  "@testUploadProgress": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "testUploadCancelAction": "Upload abbrechen",
+  "testUploadRetryAction": "Upload erneut versuchen",
+  "testUploadCancelled": "Upload abgebrochen.",
+  "testUploadTooLarge": "Die Datei ist zu groß (maximal {maxMb} MB).",
+  "@testUploadTooLarge": {
+    "placeholders": {
+      "maxMb": {
+        "type": "int"
+      }
+    }
+  },
+  "testUploadUnsupportedType": "Dieses Dateiformat wird nicht unterstützt. Erlaubt: {formats}.",
+  "@testUploadUnsupportedType": {
+    "placeholders": {
+      "formats": {
+        "type": "String"
+      }
+    }
+  },
+  "testUploadReadFailed": "Die Datei konnte nicht gelesen werden. Bitte wählen Sie sie erneut aus.",
+  "testUploadNetworkError": "Upload fehlgeschlagen: keine Verbindung zum Server. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+  "testUploadFailed": "Upload fehlgeschlagen. Bitte versuchen Sie es erneut.",
+  "testUploadWaitBeforeSubmit": "Bitte warten Sie, bis der Upload abgeschlossen ist.",
+  "testUploadStatusUnknown": "Status unklar – bitte erneut prüfen",
+  "testUploadRecheckAction": "Status erneut prüfen",
+  "testUploadChecking": "Status wird geprüft …",
+  "testUploadCheckBeforeSubmit": "Bitte prüfen Sie zuerst den Status aller Uploads.",
+  "testSubmitFailed": "Der Test konnte nicht abgeschlossen werden. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+  "testUploadFinishing": "Upload wird abgeschlossen …",
+  "testUploadRetained": "Weiterhin gespeichert: {name}",
+  "@testUploadRetained": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  }
 }

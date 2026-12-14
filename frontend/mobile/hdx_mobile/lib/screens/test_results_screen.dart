@@ -19,46 +19,156 @@ class TestResultsScreen extends StatefulWidget {
 }
 
 class _TestResultsScreenState extends State<TestResultsScreen> {
+  /// Start loading the next page when this close to the end of the list.
+  static const double _loadMoreThreshold = 400;
+
+  final ScrollController _scrollController = ScrollController();
   bool _isLoading = true;
-  String? _error;
+  bool _isLoadingMore = false;
+  /// Error flags only: the UI shows localized text, never the exception
+  /// message (which can contain the server URL).
+  bool _error = false;
+  bool _loadMoreError = false;
+  String? _nextCursor;
   List<UserTestResult> _results = const [];
+
+  /// Bumped on every full reload so a late page from an older load is dropped.
+  int _generation = 0;
 
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     _loadResults();
   }
 
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  TestService get _testService =>
+      TestService(Provider.of<ApiService>(context, listen: false));
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    if (_scrollController.position.extentAfter < _loadMoreThreshold) {
+      _loadMore();
+    }
+  }
+
+  /// Loads the first page (initial load and pull-to-refresh).
   Future<void> _loadResults() async {
     if (!mounted) return;
+    final generation = ++_generation;
     setState(() {
       _isLoading = true;
-      _error = null;
+      _isLoadingMore = false;
+      _error = false;
+      _loadMoreError = false;
     });
 
     try {
-      final apiService = Provider.of<ApiService>(context, listen: false);
-      final testService = TestService(apiService);
-      final results = await testService.getUserTestResults();
-      if (!mounted) return;
+      final page = await _testService.getTestHistoryPage();
+      if (!mounted || generation != _generation) return;
       setState(() {
-        _results = results;
+        _results = page.items;
+        _nextCursor = page.nextCursor;
         _isLoading = false;
       });
-    } catch (e) {
-      if (!mounted) return;
+    } catch (_) {
+      if (!mounted || generation != _generation) return;
       setState(() {
-        _error = e.toString().replaceAll('Exception: ', '');
+        _error = true;
         _results = const [];
+        _nextCursor = null;
         _isLoading = false;
       });
     }
+  }
+
+  /// Appends the next page; no-op while loading or on the last page.
+  Future<void> _loadMore() async {
+    final cursor = _nextCursor;
+    if (cursor == null || _isLoading || _isLoadingMore || _loadMoreError) return;
+    final generation = _generation;
+    setState(() => _isLoadingMore = true);
+    try {
+      final page = await _testService.getTestHistoryPage(cursor: cursor);
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        // De-duplicate by id: a row must never be listed twice.
+        final seen = {for (final r in _results) r.id};
+        _results = [..._results, ...page.items.where((r) => seen.add(r.id))];
+        _nextCursor = page.nextCursor;
+        _isLoadingMore = false;
+      });
+    } catch (_) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _loadMoreError = true;
+        _isLoadingMore = false;
+      });
+    }
+  }
+
+  void _retryLoadMore() {
+    setState(() => _loadMoreError = false);
+    _loadMore();
   }
 
   void _openResultDetail(UserTestResult item) {
     context.push(
       '/results/detail',
       extra: item,
+    );
+  }
+
+  Widget _buildFooter(BuildContext context) {
+    if (_isLoadingMore) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(16),
+          child: CircularProgressIndicator(key: Key('results-load-more-progress')),
+        ),
+      );
+    }
+    if (_loadMoreError) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Column(
+          children: [
+            Text(
+              context.l10n.testResultsLoadMoreError,
+              textAlign: TextAlign.center,
+              style: FigmaUi.rubik(fontSize: 15, color: AppTheme.textColorSecondary),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: _retryLoadMore,
+              child: Text(context.l10n.retry),
+            ),
+          ],
+        ),
+      );
+    }
+    if (_nextCursor != null) {
+      // Fallback when the list is too short to scroll, and for assistive tech.
+      return Center(
+        child: TextButton(
+          onPressed: _loadMore,
+          child: Text(context.l10n.testResultsLoadMore),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      child: Text(
+        context.l10n.testResultsEndOfList,
+        textAlign: TextAlign.center,
+        style: FigmaUi.rubik(fontSize: 14, color: AppTheme.textColorSecondary),
+      ),
     );
   }
 
@@ -72,6 +182,7 @@ class _TestResultsScreenState extends State<TestResultsScreen> {
       body: RefreshIndicator(
         onRefresh: _loadResults,
         child: ListView(
+          controller: _scrollController,
           padding: EdgeInsets.fromLTRB(
             kIsWeb ? 32 : AppTheme.screenHorizontalPadding,
             kIsWeb ? 24 : AppTheme.screenHorizontalPadding,
@@ -102,7 +213,7 @@ class _TestResultsScreenState extends State<TestResultsScreen> {
                           child: CircularProgressIndicator(),
                         ),
                       )
-                    else if (_error != null)
+                    else if (_error)
                       FigmaEmptyState(
                         icon: Icons.error_outline,
                         title: context.l10n.testResultsLoadError,
@@ -118,7 +229,7 @@ class _TestResultsScreenState extends State<TestResultsScreen> {
                             ? context.l10n.testResultsWebHint
                             : context.l10n.testStartToSeeResults,
                       )
-                    else
+                    else ...[
                       ..._results.map(
                         (item) => Padding(
                           padding: const EdgeInsets.only(bottom: AppTheme.testResultCardSpacing),
@@ -128,6 +239,8 @@ class _TestResultsScreenState extends State<TestResultsScreen> {
                           ),
                         ),
                       ),
+                      _buildFooter(context),
+                    ],
                   ],
                 ),
               ),

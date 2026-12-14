@@ -1874,4 +1874,79 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get questResumeBack => 'Zurück zur Liste';
+
+  @override
+  String get testResultsLoadMore => 'Weitere laden';
+
+  @override
+  String get testResultsLoadMoreError =>
+      'Weitere Ergebnisse konnten nicht geladen werden.';
+
+  @override
+  String get testResultsEndOfList => 'Alle Ergebnisse geladen';
+
+  @override
+  String testUploadProgress(int percent) {
+    return 'Wird hochgeladen … $percent %';
+  }
+
+  @override
+  String get testUploadCancelAction => 'Upload abbrechen';
+
+  @override
+  String get testUploadRetryAction => 'Upload erneut versuchen';
+
+  @override
+  String get testUploadCancelled => 'Upload abgebrochen.';
+
+  @override
+  String testUploadTooLarge(int maxMb) {
+    return 'Die Datei ist zu groß (maximal $maxMb MB).';
+  }
+
+  @override
+  String testUploadUnsupportedType(String formats) {
+    return 'Dieses Dateiformat wird nicht unterstützt. Erlaubt: $formats.';
+  }
+
+  @override
+  String get testUploadReadFailed =>
+      'Die Datei konnte nicht gelesen werden. Bitte wählen Sie sie erneut aus.';
+
+  @override
+  String get testUploadNetworkError =>
+      'Upload fehlgeschlagen: keine Verbindung zum Server. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.';
+
+  @override
+  String get testUploadFailed =>
+      'Upload fehlgeschlagen. Bitte versuchen Sie es erneut.';
+
+  @override
+  String get testUploadWaitBeforeSubmit =>
+      'Bitte warten Sie, bis der Upload abgeschlossen ist.';
+
+  @override
+  String get testUploadStatusUnknown => 'Status unklar – bitte erneut prüfen';
+
+  @override
+  String get testUploadRecheckAction => 'Status erneut prüfen';
+
+  @override
+  String get testUploadChecking => 'Status wird geprüft …';
+
+  @override
+  String get testUploadCheckBeforeSubmit =>
+      'Bitte prüfen Sie zuerst den Status aller Uploads.';
+
+  @override
+  String get testSubmitFailed =>
+      'Der Test konnte nicht abgeschlossen werden. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut.';
+
+  @override
+  String get testUploadFinishing => 'Upload wird abgeschlossen …';
+
+  @override
+  String testUploadRetained(String name) {
+    return 'Weiterhin gespeichert: $name';
+  }
 }

@@ -2,12 +2,22 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../models/test_type.dart';
 import '../models/user_test_result.dart';
-import '../core/api_service.dart' show ApiService, ApiException;
+import '../core/api_service.dart' show ApiService, ApiException, UnauthorizedException;
+import '../utils/media_upload_validation.dart' show PickedMedia;
+
+/// Web demo builds only (`--dart-define=HDX_RESULTS_DEMO=true`): show
+/// synthetic sample results when the history is empty or fails to load.
+const bool kResultsDemoBuild = bool.fromEnvironment('HDX_RESULTS_DEMO');
 
 class TestService {
   final ApiService _apiService;
 
-  TestService(this._apiService);
+  /// Whether synthetic samples may replace an empty or failed first page.
+  /// Only web demo builds; overridable in tests.
+  final bool _demoSamples;
+
+  TestService(this._apiService, {@visibleForTesting bool? demoSamples})
+      : _demoSamples = demoSamples ?? (kIsWeb && kResultsDemoBuild);
 
   /// Get list of available test types from backend
   Future<List<TestType>> getTestTypes() async {
@@ -81,12 +91,19 @@ class TestService {
     ];
   }
 
-  /// Fetch the logged-in user's completed rapid tests (newest first).
-  Future<List<UserTestResult>> getUserTestResults() async {
+  /// Default page size for [getTestHistoryPage] (backend allows 1-50).
+  static const int historyPageSize = 20;
+
+  /// One page of the logged-in user's tests from `get-test-history`, newest
+  /// first. Pass the previous page's [TestHistoryPage.nextCursor] to continue.
+  /// Items are parsed with [UserTestResult.fromJson], exactly as for
+  /// `get-last-test`.
+  Future<TestHistoryPage> getTestHistoryPage({String? cursor, int limit = historyPageSize}) async {
+    final isFirstPage = cursor == null;
     try {
       final response = await _apiService.post(
-        '/get-last-test',
-        body: {},
+        '/get-test-history',
+        body: {'limit': limit, 'cursor': ?cursor},
         includeAuth: true,
       );
 
@@ -97,9 +114,12 @@ class TestService {
         );
       }
 
-      final raw = response['lastTests'];
+      final raw = response['tests'];
+      final next = response['nextCursor'];
+      final nextCursor = next is String && next.isNotEmpty ? next : null;
       if (raw is! List) {
-        return kIsWeb ? mockUserTestResults() : const [];
+        if (_demoSamples && isFirstPage) return TestHistoryPage(mockUserTestResults(), null);
+        return const TestHistoryPage([], null);
       }
 
       final results = raw
@@ -107,15 +127,23 @@ class TestService {
           .map((item) => UserTestResult.fromJson(Map<String, dynamic>.from(item)))
           .toList();
 
-      if (results.isEmpty && kIsWeb) return mockUserTestResults();
-      return results;
+      // Sample data only in an explicit web demo build; a real user's empty
+      // first page shows the empty state.
+      if (results.isEmpty && _demoSamples && isFirstPage) {
+        return TestHistoryPage(mockUserTestResults(), null);
+      }
+      return TestHistoryPage(results, nextCursor);
+    } on UnauthorizedException {
+      // Never mask an auth failure with samples (the 401 handler logs out).
+      rethrow;
     } on ApiException {
-      if (kIsWeb) return mockUserTestResults();
+      if (_demoSamples && isFirstPage) return TestHistoryPage(mockUserTestResults(), null);
       rethrow;
     }
   }
 
-  /// Sample results for web UI development and empty API responses.
+  /// Synthetic sample results, shown only in web demo builds
+  /// (`--dart-define=HDX_RESULTS_DEMO=true`), never for a real user.
   static List<UserTestResult> mockUserTestResults() {
     final now = DateTime.now();
     return [
@@ -182,48 +210,83 @@ class TestService {
     }
   }
 
-  Future<String> uploadTestPhoto(String rapidTestId, Uint8List bytes, String filename) async {
+  /// Uploads [media] for [rapidTestId] to [endpoint]. Returns the stored
+  /// object name. Throws [UploadRejectedException] when the server answered
+  /// and refused the file (nothing stored), other exceptions otherwise.
+  Future<String> _uploadMedia(
+    String endpoint,
+    String rapidTestId,
+    PickedMedia media,
+    Map<String, String> extraFields,
+    void Function(int sent, int total)? onProgress,
+    Future<void>? abortTrigger,
+  ) async {
+    final bytes = media.bytes;
     final response = await _apiService.uploadFile(
-      'add-rapid-test-photo',
+      endpoint,
       bytes: bytes,
-      filename: filename,
-      additionalFields: {'rapidTestId': rapidTestId},
+      stream: bytes == null ? media.openRead() : null,
+      length: bytes == null ? media.size : null,
+      filename: media.name,
+      additionalFields: {'rapidTestId': rapidTestId, ...extraFields},
+      onProgress: onProgress,
+      abortTrigger: abortTrigger,
     );
     if (response['success'] != true) {
-      throw ApiException(response['error']?.toString() ?? 'Photo upload failed', 0);
+      throw UploadRejectedException(response['error']?.toString() ?? 'Upload failed');
     }
     return response['objectName'] as String? ?? '';
   }
 
-  Future<String> uploadTestVideo(String rapidTestId, Uint8List bytes, String filename) async {
-    final response = await _apiService.uploadFile(
-      'add-rapid-test-video',
-      bytes: bytes,
-      filename: filename,
-      additionalFields: {'rapidTestId': rapidTestId},
-    );
-    if (response['success'] != true) {
-      throw ApiException(response['error']?.toString() ?? 'Video upload failed', 0);
-    }
-    return response['objectName'] as String? ?? '';
-  }
+  Future<String> uploadTestPhoto(
+    String rapidTestId,
+    PickedMedia media, {
+    void Function(int sent, int total)? onProgress,
+    Future<void>? abortTrigger,
+  }) =>
+      _uploadMedia('add-rapid-test-photo', rapidTestId, media, const {}, onProgress, abortTrigger);
+
+  Future<String> uploadTestVideo(
+    String rapidTestId,
+    PickedMedia media, {
+    void Function(int sent, int total)? onProgress,
+    Future<void>? abortTrigger,
+  }) =>
+      _uploadMedia('add-rapid-test-video', rapidTestId, media, const {}, onProgress, abortTrigger);
 
   Future<String> uploadIdPhoto(
     String rapidTestId,
-    Uint8List bytes,
-    String filename, {
+    PickedMedia media, {
     required String type,
-  }) async {
-    final response = await _apiService.uploadFile(
-      'add-identification-photo',
-      bytes: bytes,
-      filename: filename,
-      additionalFields: {'rapidTestId': rapidTestId, 'type': type},
+    void Function(int sent, int total)? onProgress,
+    Future<void>? abortTrigger,
+  }) =>
+      _uploadMedia('add-identification-photo', rapidTestId, media, {'type': type}, onProgress,
+          abortTrigger);
+
+  /// Media the server currently holds for the caller's test (object names,
+  /// null per slot when nothing is attached). Throws on any failure.
+  Future<TestMediaStatus> getMediaStatus(String rapidTestId) async {
+    final response = await _apiService.post(
+      'get-test-media-status',
+      body: {'rapidTestId': rapidTestId},
+      includeAuth: true,
     );
-    if (response['success'] != true) {
-      throw ApiException(response['error']?.toString() ?? 'ID upload failed', 0);
+    final media = response['media'];
+    if (response['success'] != true || media is! Map) {
+      throw ApiException(response['error']?.toString() ?? 'Media status failed', 0);
     }
-    return response['objectName'] as String? ?? '';
+    String? name(String key) {
+      final v = media[key];
+      return v is String && v.isNotEmpty ? v : null;
+    }
+
+    return TestMediaStatus(
+      photo: name('photo'),
+      video: name('video'),
+      idFront: name('idFront'),
+      idBack: name('idBack'),
+    );
   }
 
   Future<void> finalizeSubmission(String rapidTestId, {required bool agreementGiven}) async {
@@ -241,3 +304,30 @@ class TestService {
   }
 }
 
+
+/// One page of test history.
+class TestHistoryPage {
+  final List<UserTestResult> items;
+
+  /// Opaque cursor for the next page; null when this is the last page.
+  final String? nextCursor;
+
+  const TestHistoryPage(this.items, this.nextCursor);
+
+  bool get hasMore => nextCursor != null;
+}
+
+/// The server answered an upload and refused the file; nothing was stored.
+class UploadRejectedException extends ApiException {
+  UploadRejectedException(String message) : super(message, 0);
+}
+
+/// Stored object name per media slot (null = nothing attached).
+class TestMediaStatus {
+  final String? photo;
+  final String? video;
+  final String? idFront;
+  final String? idBack;
+
+  const TestMediaStatus({this.photo, this.video, this.idFront, this.idBack});
+}

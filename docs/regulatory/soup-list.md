@@ -55,7 +55,7 @@
 |---|---|---|
 | `provider` | ^6.1.2 | State management |
 | `go_router` | ^14.2.7 | Navigation |
-| `http` | ^1.2.2 | REST client to backend |
+| `http` | ^1.5.0 (resolved 1.7.0, 2026-12-14) | REST client to backend (1.5+ for `AbortableStreamedRequest`, used for upload cancel). Advisory check 2026-12-14 (GitHub Advisory Database, ecosystem PUB): only GHSA-4rgh-jx4f-qfcq (header injection, < 0.13.3), which does not affect 1.7.0. `pubspec.lock` is not committed, so CI resolves the newest 1.x; re-check on bump |
 | `flutter_secure_storage` | ^9.2.4 | Encrypted JWT/PII storage |
 | `flutter_dotenv` | ^6.0.1 | Runtime config (`.env`) |
 | `shared_preferences` | ^2.2.3 | Non-sensitive local prefs (locale) |
