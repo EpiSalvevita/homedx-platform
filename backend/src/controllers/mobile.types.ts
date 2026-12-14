@@ -91,6 +91,8 @@ export interface RefundPaymentResponse extends MobileResponse {
   refund?: object;
   payment?: object;
   replayed?: boolean;
+  /** Set with error REFUND_PENDING_RECONCILIATION: pass it to reconcile-refund. */
+  refundId?: string;
 }
 
 export interface StripeIntentResponse extends MobileResponse {

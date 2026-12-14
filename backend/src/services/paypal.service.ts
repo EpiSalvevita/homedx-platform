@@ -10,6 +10,15 @@ import {
   OrderApplicationContextLandingPage,
 } from '@paypal/paypal-server-sdk';
 
+export interface PayPalCaptureInfo {
+  id?: string;
+  status?: string;
+  orderId?: string;
+  amountCents?: number;
+  currency?: string;
+  customId?: string;
+}
+
 @Injectable()
 export class PayPalService {
   private ordersController: OrdersController | null = null;
@@ -208,13 +217,49 @@ export class PayPalService {
     return { id: response.result?.id, status: response.result?.status };
   }
 
-  /** Order id a capture belongs to (for payments captured before paypalCaptureId existed). */
-  async getCaptureOrderId(captureId: string): Promise<string | undefined> {
+  /**
+   * Capture details: status (COMPLETED, PARTIALLY_REFUNDED, REFUNDED, ...),
+   * the order it belongs to, amount in cents, currency and custom_id.
+   */
+  async getCapture(captureId: string): Promise<PayPalCaptureInfo> {
     if (!this.paymentsController) {
       throw new Error('PayPal is not configured.');
     }
     const response = await this.paymentsController.getCapturedPayment({ captureId });
-    return response.result?.supplementaryData?.relatedIds?.orderId;
+    const r = response.result;
+    const value = parseFloat(r?.amount?.value ?? '');
+    return {
+      id: r?.id ?? captureId,
+      status: r?.status,
+      orderId: r?.supplementaryData?.relatedIds?.orderId,
+      amountCents: Number.isFinite(value) ? Math.round(value * 100) : undefined,
+      currency: r?.amount?.currencyCode,
+      customId: r?.customId,
+    };
+  }
+
+  /** Capture id from a refund/reversal resource's rel "up" link. */
+  static captureIdFromLinks(links: unknown): string | undefined {
+    if (!Array.isArray(links)) return undefined;
+    const up = links.find((l) => l && typeof l === 'object' && (l as { rel?: string }).rel === 'up') as
+      | { href?: string }
+      | undefined;
+    return up?.href?.match(/\/captures\/([^/?#]+)/)?.[1];
+  }
+
+  /** Parses a PAYMENT.CAPTURE.* webhook resource (snake_case REST payload). */
+  static captureFromResource(resource: Record<string, unknown>): PayPalCaptureInfo {
+    const amount = resource.amount as { value?: string; currency_code?: string } | undefined;
+    const value = parseFloat(amount?.value ?? '');
+    const supplementary = resource.supplementary_data as { related_ids?: { order_id?: string } } | undefined;
+    return {
+      id: typeof resource.id === 'string' ? resource.id : undefined,
+      status: typeof resource.status === 'string' ? resource.status : undefined,
+      orderId: supplementary?.related_ids?.order_id,
+      amountCents: Number.isFinite(value) ? Math.round(value * 100) : undefined,
+      currency: amount?.currency_code,
+      customId: typeof resource.custom_id === 'string' ? resource.custom_id : undefined,
+    };
   }
 
   /**

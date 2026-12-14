@@ -118,6 +118,14 @@ export class StripeService {
     );
   }
 
+  /** A charge (amount_refunded, disputed) for completion checks. */
+  async getCharge(chargeId: string): Promise<Stripe.Charge> {
+    if (!this.stripe) {
+      throw new Error('Stripe is not configured.');
+    }
+    return await this.stripe.charges.retrieve(chargeId);
+  }
+
   /** Current state of a refund (reconciliation, webhook re-fetch). */
   async retrieveRefund(refundId: string): Promise<Stripe.Refund> {
     if (!this.stripe) {

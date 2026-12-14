@@ -5,11 +5,31 @@ import { PayPalService } from './paypal.service';
 import { PrismaService } from './prisma.service';
 import { MobileNotificationService } from './mobile-notification.service';
 import { ProductService } from './product.service';
+import { describeProviderError } from '../utils/provider-error.util';
 import {
+  lockPayment,
+  paypalCaptureFieldsMismatch,
   paypalCaptureMismatch,
+  recomputeRefundState,
   SETTLED_PAYMENT_STATUSES,
   stripeIntentMismatch,
 } from './payment-guards';
+
+/** Redirect targets accepted for PayPal orders when PAYPAL_REDIRECT_URL_ALLOWLIST is unset. */
+const DEFAULT_PAYPAL_REDIRECT_ALLOWLIST = ['https://homedx.app/paypal/'];
+
+/** Outcome of a completion attempt. BLOCKED: refunded or disputed at the provider, left unsettled. */
+type CompletionOutcome = 'COMPLETED' | 'ALREADY_SETTLED' | 'BLOCKED';
+
+/** Stripe intent fields read on completion (subset of Stripe.PaymentIntent). */
+interface StripeIntentLike {
+  id: string;
+  status?: string | null;
+  amount_received?: number | null;
+  currency?: string | null;
+  metadata?: Record<string, string> | null;
+  latest_charge?: string | { id: string; amount_refunded?: number | null; disputed?: boolean | null } | null;
+}
 
 export interface MobilePaymentLineItem {
   productId: string;
@@ -159,13 +179,27 @@ export class MobilePaymentService {
       throw new BadRequestException('PAYMENT_NOT_PENDING');
     }
 
+    // The payment now points at the new intent; the previous one must not be
+    // payable any more. If it already succeeded, cancel fails and its
+    // payment_intent.succeeded webhook still completes the payment (matched by
+    // metadata.paymentId).
+    const previous = payment.stripePaymentIntentId;
+    if (previous && previous !== paymentIntentId) {
+      try {
+        await this.stripeService.cancelPaymentIntent(previous);
+      } catch (error) {
+        this.logger.warn(`Previous Stripe intent ${previous} of payment ${payment.id} not cancelled: ${describeProviderError(error)}`);
+      }
+    }
+
     return { clientSecret, paymentIntentId };
   }
 
   /**
    * Creates a PayPal order bound to a payment (custom_id = payment id). Without
-   * paymentId a rapid-test-fee payment is created first, so no order is ever
-   * unbound.
+   * paymentId the user's latest unbound rapid-test-fee PayPal payment is reused,
+   * or a new one is created (and deleted again if PayPal rejects the order), so
+   * no order is ever unbound and failed attempts leave no PENDING orphans.
    */
   async createPayPalOrder(
     userId: string,
@@ -175,30 +209,92 @@ export class MobilePaymentService {
       cancelUrl?: string;
     },
   ): Promise<{ orderId: string; approvalUrl: string; paymentId: string }> {
-    const payment = body.paymentId
-      ? await this.assertPaymentOwner(body.paymentId, userId)
-      : await this.prisma.payment.findUniqueOrThrow({
-          where: { id: (await this.createPayment(userId, { paymentMethod: 'PAYPAL' })).id },
-        });
+    this.assertRedirectUrl(body.returnUrl);
+    this.assertRedirectUrl(body.cancelUrl);
+
+    let createdHere = false;
+    let payment = body.paymentId ? await this.assertPaymentOwner(body.paymentId, userId) : null;
+    if (!payment) {
+      payment = await this.findReusableFeePayment(userId);
+      if (!payment) {
+        const created = await this.createPayment(userId, { paymentMethod: 'PAYPAL' });
+        payment = await this.prisma.payment.findUniqueOrThrow({ where: { id: created.id } });
+        createdHere = true;
+      }
+    }
     this.assertPending(payment.status);
 
-    const order = await this.paypalService.createOrder(
-      payment.amount,
-      payment.currency,
-      body.returnUrl,
-      body.cancelUrl,
-      { paymentId: payment.id },
-    );
+    let order: { orderId: string; approvalUrl: string };
+    try {
+      order = await this.paypalService.createOrder(
+        payment.amount,
+        payment.currency,
+        body.returnUrl,
+        body.cancelUrl,
+        { paymentId: payment.id },
+      );
+    } catch (error) {
+      if (createdHere) {
+        await this.prisma.payment.deleteMany({
+          where: { id: payment.id, status: 'PENDING', paypalOrderId: null, stripePaymentIntentId: null },
+        });
+      }
+      throw error;
+    }
 
     const bound = await this.prisma.payment.updateMany({
       where: { id: payment.id, status: 'PENDING' },
-      data: { paypalOrderId: order.orderId },
+      // createOrder always sets custom_id = payment id, so captures must carry it.
+      data: { paypalOrderId: order.orderId, paypalCustomIdSet: true },
     });
     if (bound.count !== 1) {
       throw new BadRequestException('PAYMENT_NOT_PENDING');
     }
 
     return { ...order, paymentId: payment.id };
+  }
+
+  /** Latest PENDING rapid-test-fee PayPal payment of the user that has no provider id yet. */
+  private async findReusableFeePayment(userId: string) {
+    const { amount, currency } = await this.getServerCharge();
+    const candidates = await this.prisma.payment.findMany({
+      where: {
+        userId,
+        status: 'PENDING',
+        method: 'PAYPAL',
+        rapidTestId: null,
+        paypalOrderId: null,
+        stripePaymentIntentId: null,
+        amount,
+        currency,
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+    });
+    return candidates.find((p) => !p.lineItems) ?? null;
+  }
+
+  /**
+   * returnUrl / cancelUrl must match PAYPAL_REDIRECT_URL_ALLOWLIST (comma
+   * separated; an entry ending in "/" is a prefix, otherwise an exact URL).
+   * Stops the API from being used to send payers to arbitrary sites.
+   */
+  private assertRedirectUrl(url: string | undefined): void {
+    if (url === undefined) return;
+    const configured = (process.env.PAYPAL_REDIRECT_URL_ALLOWLIST ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const allowlist = configured.length ? configured : DEFAULT_PAYPAL_REDIRECT_ALLOWLIST;
+    let href: string;
+    try {
+      href = new URL(url).href;
+    } catch {
+      throw new BadRequestException('REDIRECT_URL_NOT_ALLOWED');
+    }
+    if (!allowlist.some((entry) => href === entry || (entry.endsWith('/') && href.startsWith(entry)))) {
+      throw new BadRequestException('REDIRECT_URL_NOT_ALLOWED');
+    }
   }
 
   /**
@@ -245,7 +341,11 @@ export class MobilePaymentService {
       throw new BadRequestException('PAYMENT_VERIFICATION_FAILED');
     }
 
-    await this.markPaymentCompleted(payment.id, intentId);
+    const charge = await this.stripeChargeState(intent);
+    const outcome = await this.markPaymentCompleted(payment.id, intentId, undefined, charge);
+    if (outcome === 'BLOCKED') {
+      throw new BadRequestException('PAYMENT_VERIFICATION_FAILED');
+    }
     const updated = await this.prisma.payment.findUnique({ where: { id: paymentId } });
     return this.toMobilePayment(updated!);
   }
@@ -270,16 +370,12 @@ export class MobilePaymentService {
       throw new BadRequestException('PayPal order does not match this payment');
     }
 
-    const captured = await this.paypalService.captureOrder(orderId);
-    const mismatch = paypalCaptureMismatch(captured, payment);
-    if (mismatch) {
-      await this.flagVerificationFailure(payment.id, `PayPal order ${orderId}`, mismatch);
+    const order = await this.captureOrFetchOrder(orderId);
+    const outcome = await this.applyPayPalOrder(payment, orderId, order);
+    if (outcome === 'MISMATCH' || outcome === 'BLOCKED') {
       throw new BadRequestException('PAYMENT_VERIFICATION_FAILED');
     }
-
-    await this.markPaymentCompleted(payment.id, orderId, {
-      paypalCaptureId: PayPalService.extractCapture(captured)?.id,
-    });
+    // CAPTURE_PENDING: the payment stays PENDING until PAYMENT.CAPTURE.COMPLETED.
 
     const updated = await this.prisma.payment.findUnique({ where: { id: paymentId } });
     return this.toMobilePayment(updated!);
@@ -296,19 +392,20 @@ export class MobilePaymentService {
    * payment no longer references (a newer intent was created before this one
    * was paid). Amount, currency and metadata must match the payment.
    */
-  async markPaymentCompletedFromStripeIntent(intent: {
-    id: string;
-    status?: string | null;
-    amount_received?: number | null;
-    currency?: string | null;
-    metadata?: Record<string, string> | null;
-  }): Promise<void> {
+  async markPaymentCompletedFromStripeIntent(intent: StripeIntentLike): Promise<void> {
     const payment =
       (await this.prisma.payment.findUnique({ where: { stripePaymentIntentId: intent.id } })) ??
       (intent.metadata?.paymentId
         ? await this.prisma.payment.findUnique({ where: { id: intent.metadata.paymentId } })
         : null);
-    if (!payment || SETTLED_PAYMENT_STATUSES.includes(payment.status)) {
+    if (!payment) {
+      return;
+    }
+    if (SETTLED_PAYMENT_STATUSES.includes(payment.status)) {
+      if (intent.status === 'succeeded' && payment.transactionId && payment.transactionId !== intent.id) {
+        // Two intents of one payment both succeeded: the payer was charged twice.
+        await this.recordProviderAlert(payment.id, `DUPLICATE_CAPTURE:${intent.id}`);
+      }
       return;
     }
 
@@ -318,7 +415,8 @@ export class MobilePaymentService {
       return;
     }
 
-    await this.markPaymentCompleted(payment.id, intent.id, { stripePaymentIntentId: intent.id });
+    const charge = await this.stripeChargeState(intent);
+    await this.markPaymentCompleted(payment.id, intent.id, { stripePaymentIntentId: intent.id }, charge);
   }
 
   /** PayPal CHECKOUT.ORDER.APPROVED (signature-verified). */
@@ -329,50 +427,196 @@ export class MobilePaymentService {
     if (!payment || SETTLED_PAYMENT_STATUSES.includes(payment.status)) {
       return;
     }
-
-    let order: unknown;
-    try {
-      order = await this.paypalService.captureOrder(orderId);
-    } catch (error) {
-      order = await this.paypalService.getOrder(orderId);
-      if (PayPalService.extractCapture(order)?.status !== 'COMPLETED') {
-        throw error;
-      }
-    }
-
-    const mismatch = paypalCaptureMismatch(order, payment);
-    if (mismatch) {
-      await this.flagVerificationFailure(payment.id, `PayPal order ${orderId}`, mismatch);
-      return;
-    }
-
-    await this.markPaymentCompleted(payment.id, orderId, {
-      paypalCaptureId: PayPalService.extractCapture(order)?.id,
-    });
+    const order = await this.captureOrFetchOrder(orderId);
+    await this.applyPayPalOrder(payment, orderId, order);
   }
 
   /**
-   * Conditional transition to COMPLETED: only from a non-settled status, so a
-   * late or duplicate success event never resets a refunded payment and the
-   * user is notified once.
+   * PayPal PAYMENT.CAPTURE.COMPLETED (signature-verified; resource is the
+   * capture). Completes a payment whose capture was PENDING at capture time.
+   * The capture must belong to the payment's stored order and carry its
+   * custom_id, amount and currency.
+   */
+  async completeFromPayPalCapture(resource: Record<string, unknown>): Promise<void> {
+    let capture = PayPalService.captureFromResource(resource);
+    if (!capture.id) return;
+    if (!capture.orderId) {
+      // No order link in the payload: read the capture from PayPal (trusted).
+      capture = await this.paypalService.getCapture(capture.id);
+    }
+    const payment =
+      (await this.prisma.payment.findUnique({ where: { paypalCaptureId: capture.id! } })) ??
+      (capture.orderId ? await this.prisma.payment.findUnique({ where: { paypalOrderId: capture.orderId } }) : null);
+    if (!payment) {
+      this.logger.warn(`PayPal capture ${capture.id}: no payment`);
+      return;
+    }
+    if (SETTLED_PAYMENT_STATUSES.includes(payment.status)) return;
+
+    const source = `PayPal capture ${capture.id}`;
+    if (!payment.paypalOrderId || payment.paypalOrderId !== capture.orderId) {
+      await this.flagVerificationFailure(payment.id, source, 'ORDER_MISMATCH');
+      return;
+    }
+    if (payment.paypalCaptureId && payment.paypalCaptureId !== capture.id) {
+      await this.flagVerificationFailure(payment.id, source, 'CAPTURE_MISMATCH');
+      return;
+    }
+    const mismatch = paypalCaptureFieldsMismatch(capture, payment);
+    if (mismatch) {
+      await this.flagVerificationFailure(payment.id, source, mismatch);
+      return;
+    }
+    await this.markPaymentCompleted(payment.id, payment.paypalOrderId, { paypalCaptureId: capture.id });
+  }
+
+  /**
+   * PayPal PAYMENT.CAPTURE.DENIED (resource: capture) and
+   * PAYMENT.CAPTURE.REVERSED (resource: the reversal, linked to the capture).
+   * Record and alert only: the payment status is not changed automatically;
+   * finance decides (see PAYMENT_INTEGRATION.md).
+   */
+  async flagPayPalCaptureEvent(resource: Record<string, unknown>, event: 'DENIED' | 'REVERSED'): Promise<void> {
+    const parsed = PayPalService.captureFromResource(resource);
+    const captureId = event === 'REVERSED' ? (PayPalService.captureIdFromLinks(resource.links) ?? parsed.id) : parsed.id;
+    const payment =
+      (captureId ? await this.prisma.payment.findUnique({ where: { paypalCaptureId: captureId } }) : null) ??
+      (parsed.orderId ? await this.prisma.payment.findUnique({ where: { paypalOrderId: parsed.orderId } }) : null);
+    if (!payment) {
+      this.logger.warn(`PayPal capture ${captureId ?? 'unknown'} ${event}: no payment`);
+      return;
+    }
+    await this.recordProviderAlert(payment.id, `PAYPAL_CAPTURE_${event}`);
+  }
+
+  /**
+   * Stripe charge.dispute.created / charge.dispute.closed. Record and alert
+   * only (providerAlert = STRIPE_DISPUTE_<status>); no automatic status change.
+   */
+  async recordStripeDispute(dispute: {
+    id: string;
+    status?: string | null;
+    payment_intent?: string | { id: string } | null;
+  }): Promise<void> {
+    const intentId = typeof dispute.payment_intent === 'string' ? dispute.payment_intent : dispute.payment_intent?.id;
+    const payment = intentId
+      ? await this.prisma.payment.findUnique({ where: { stripePaymentIntentId: intentId } })
+      : null;
+    if (!payment) {
+      this.logger.warn(`Stripe dispute ${dispute.id}: no payment`);
+      return;
+    }
+    const status = (dispute.status ?? 'unknown').replace(/[^a-z_]/gi, '').toUpperCase();
+    await this.recordProviderAlert(payment.id, `STRIPE_DISPUTE_${status}`);
+  }
+
+  /**
+   * Captures the stored order. If that fails (e.g. 422 ORDER_ALREADY_CAPTURED
+   * because the webhook or a second tap captured it first), the order is read
+   * back and used when it carries a capture.
+   */
+  private async captureOrFetchOrder(orderId: string): Promise<unknown> {
+    try {
+      return await this.paypalService.captureOrder(orderId);
+    } catch (error) {
+      const order = await this.paypalService.getOrder(orderId);
+      if (!PayPalService.extractCapture(order)) {
+        throw error;
+      }
+      return order;
+    }
+  }
+
+  /**
+   * Applies a captured or fetched PayPal order to the payment. A PENDING
+   * capture (e.g. eCheck, review) keeps the payment PENDING and stores the
+   * capture id so PAYMENT.CAPTURE.COMPLETED can complete it later.
+   */
+  private async applyPayPalOrder(
+    payment: { id: string; amount: number; currency: string; paypalCustomIdSet?: boolean },
+    orderId: string,
+    order: unknown,
+  ): Promise<CompletionOutcome | 'CAPTURE_PENDING' | 'MISMATCH'> {
+    const capture = PayPalService.extractCapture(order);
+    if (capture?.status === 'PENDING') {
+      if (capture.id) {
+        await this.prisma.payment.updateMany({
+          where: { id: payment.id, paypalCaptureId: null, status: { notIn: SETTLED_PAYMENT_STATUSES } },
+          data: { paypalCaptureId: capture.id },
+        });
+      }
+      this.logger.log(`PayPal order ${orderId}: capture pending; payment ${payment.id} stays PENDING`);
+      return 'CAPTURE_PENDING';
+    }
+    const mismatch = paypalCaptureMismatch(order, payment);
+    if (mismatch) {
+      await this.flagVerificationFailure(payment.id, `PayPal order ${orderId}`, mismatch);
+      return 'MISMATCH';
+    }
+    return this.markPaymentCompleted(payment.id, orderId, { paypalCaptureId: capture?.id });
+  }
+
+  /** amount_refunded / disputed of the intent's latest charge (fetched when not expanded). */
+  private async stripeChargeState(intent: StripeIntentLike): Promise<{ refundedCents: number; disputed: boolean }> {
+    const latest = intent.latest_charge;
+    if (!latest) return { refundedCents: 0, disputed: false };
+    const charge = typeof latest === 'string' ? await this.stripeService.getCharge(latest) : latest;
+    return { refundedCents: charge.amount_refunded ?? 0, disputed: !!charge.disputed };
+  }
+
+  /**
+   * Transition to COMPLETED under the payment row lock, only from a
+   * non-settled status, so a late or duplicate success event never resets a
+   * refunded payment and the user is notified once.
+   *
+   * Completion is refused (payment left unsettled, failureReason set, alert
+   * logged) when the payment was refunded before its success event arrived:
+   * a PENDING or SUCCEEDED Refund row exists, or the Stripe charge reports
+   * amount_refunded > 0. Stripe keeps intent.status and amount_received
+   * unchanged after a refund, so the intent alone cannot show this.
    */
   private async markPaymentCompleted(
     paymentId: string,
     transactionId: string,
     extra?: { paypalCaptureId?: string; stripePaymentIntentId?: string },
-  ): Promise<void> {
-    const result = await this.prisma.payment.updateMany({
-      where: { id: paymentId, status: { notIn: SETTLED_PAYMENT_STATUSES } },
-      data: {
-        status: 'COMPLETED',
-        transactionId,
-        completedAt: new Date(),
-        failureReason: null,
-        ...(extra?.paypalCaptureId ? { paypalCaptureId: extra.paypalCaptureId } : {}),
-        ...(extra?.stripePaymentIntentId ? { stripePaymentIntentId: extra.stripePaymentIntentId } : {}),
-      },
+    provider?: { refundedCents: number; disputed: boolean },
+  ): Promise<CompletionOutcome> {
+    const outcome = await this.prisma.$transaction(async (tx): Promise<CompletionOutcome> => {
+      await lockPayment(tx, paymentId);
+      const current = await tx.payment.findUniqueOrThrow({ where: { id: paymentId } });
+      if (SETTLED_PAYMENT_STATUSES.includes(current.status)) return 'ALREADY_SETTLED';
+
+      const refunds = await tx.refund.count({
+        where: { paymentId, status: { in: ['PENDING', 'SUCCEEDED'] } },
+      });
+      const blocked =
+        refunds > 0 || (provider?.refundedCents ?? 0) > 0
+          ? 'REFUNDED_WHILE_PENDING'
+          : provider?.disputed
+            ? 'DISPUTED'
+            : null;
+      if (blocked) {
+        this.logger.error(`Payment ${paymentId}: ${blocked} at the provider; not completed`);
+        await tx.payment.update({ where: { id: paymentId }, data: { failureReason: `PROVIDER_${blocked}` } });
+        return 'BLOCKED';
+      }
+
+      await tx.payment.update({
+        where: { id: paymentId },
+        data: {
+          status: 'COMPLETED',
+          transactionId,
+          completedAt: new Date(),
+          providerVerifiedAt: new Date(),
+          failureReason: null,
+          ...(extra?.paypalCaptureId ? { paypalCaptureId: extra.paypalCaptureId } : {}),
+          ...(extra?.stripePaymentIntentId ? { stripePaymentIntentId: extra.stripePaymentIntentId } : {}),
+        },
+      });
+      await recomputeRefundState(tx, paymentId, this.logger);
+      return 'COMPLETED';
     });
-    if (result.count !== 1) return;
+    if (outcome !== 'COMPLETED') return outcome;
 
     const payment = await this.prisma.payment.findUniqueOrThrow({ where: { id: paymentId } });
     await this.mobileNotificationService.notifyUser(payment.userId, {
@@ -381,6 +625,13 @@ export class MobilePaymentService {
       message: `Ihre Zahlung über ${payment.amount} ${payment.currency} wurde bestätigt.`,
       data: { paymentId: payment.id },
     });
+    return outcome;
+  }
+
+  /** Stores a provider alert for finance review and logs ids only. Never changes the status. */
+  private async recordProviderAlert(paymentId: string, alert: string): Promise<void> {
+    this.logger.error(`Payment ${paymentId}: provider alert ${alert}; finance review required`);
+    await this.prisma.payment.update({ where: { id: paymentId }, data: { providerAlert: alert } });
   }
 
   /** Leaves the payment PENDING, records why, and logs ids only (escalate to finance). */

@@ -74,15 +74,6 @@ CREATE UNIQUE INDEX "Product_sku_key" ON "Product"("sku");
 -- CreateIndex
 CREATE INDEX "Product_active_listedInShop_sortOrder_idx" ON "Product"("active", "listedInShop", "sortOrder");
 
--- CreateIndex
-CREATE INDEX "Payment_stripePaymentIntentId_idx" ON "Payment"("stripePaymentIntentId");
-
--- CreateIndex
-CREATE INDEX "Payment_paypalOrderId_idx" ON "Payment"("paypalOrderId");
-
--- CreateIndex
-CREATE INDEX "Payment_paypalCaptureId_idx" ON "Payment"("paypalCaptureId");
-
 -- AddForeignKey
 ALTER TABLE "Refund" ADD CONSTRAINT "Refund_paymentId_fkey" FOREIGN KEY ("paymentId") REFERENCES "Payment"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 

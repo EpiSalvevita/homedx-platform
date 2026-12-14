@@ -1,6 +1,6 @@
 import { Body, Controller, Post, Request, UseGuards } from '@nestjs/common';
 import { MobilePaymentService } from '../services/mobile-payment.service';
-import { RefundService } from '../services/refund.service';
+import { RefundPendingReconciliation, RefundService } from '../services/refund.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
@@ -191,6 +191,9 @@ export class MobilePaymentController {
       const result = await this.refundService.refundPayment(userId, body);
       return { success: true, ...result };
     } catch (error) {
+      if (error instanceof RefundPendingReconciliation) {
+        return { success: false, error: 'REFUND_PENDING_RECONCILIATION', refundId: error.refundId };
+      }
       return sanitizeMobileError(error, 'Failed to refund payment');
     }
   }

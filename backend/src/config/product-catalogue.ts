@@ -8,7 +8,7 @@ import { PrismaClient, Prisma, ProductCategory, ProductType } from '@prisma/clie
  * Prices are the ones the app showed before the catalogue moved to the backend
  * (formerly hard-coded in frontend/mobile/hdx_mobile/lib/services/shop_service.dart
  * and MobilePaymentService.getPaymentAmount). The migration
- * 20261214120000_add_products_and_refunds inserts the same rows once, so a fresh
+ * 20261214120300_add_products_and_refunds inserts the same rows once, so a fresh
  * deploy can take payments before the seed runs. Change prices here (and run
  * the seed), never in the app.
  */

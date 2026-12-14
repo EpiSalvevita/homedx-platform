@@ -144,6 +144,12 @@ model Payment {
   paypalCaptureId       String?       @unique
   /// Sum of SUCCEEDED refunds in cents. Derived from Refund rows by the server only.
   refundedAmountCents   Int           @default(0)
+  /// Set when completion was verified against the provider (amount, currency, binding). NULL = legacy.
+  providerVerifiedAt    DateTime?
+  /// true when the PayPal order was created with custom_id = payment id.
+  paypalCustomIdSet     Boolean       @default(false)
+  /// Last provider alert needing finance review (dispute, capture denied/reversed, duplicate capture). Record and alert only.
+  providerAlert         String?
   user                  User          @relation(fields: [userId], references: [id])
   rapidTest             RapidTest?    @relation(fields: [rapidTestId], references: [id])
   refunds               Refund[]
