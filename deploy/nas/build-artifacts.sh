@@ -59,7 +59,9 @@ flutter build web --release
 
 # APK: native apps have no reverse proxy; bake the LAN API URL.
 write_flutter_env "http://${NAS_IP}:${BACKEND_PORT}"
-flutter build apk --release
+# LAN preview only: ALWAYS debug-signed (even if android/key.properties exists, so the upload
+# key never ends up in a preview APK), versionName gets "-debugsigned". NOT store-distributable.
+HDX_CI_DEBUG_SIGN=1 HDX_PREVIEW_DEBUG_SIGN=1 flutter build apk --release
 
 rm -rf "$NAS_DIR/web"/*
 cp -a build/web/. "$NAS_DIR/web/"
