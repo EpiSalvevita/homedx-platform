@@ -12,6 +12,7 @@ homeDX is a **software accessory** to the Cube rapid-test reader. The phone conn
 - `frontend/mobile/hdx_mobile/` — Flutter app (Android, iOS, web). Provider, **GoRouter only** (no `Navigator.push`). HTTP goes through `lib/core/api_service.dart`. Cube integration: `lib/features/cube/`.
 - `docs/IOS_SETUP.md` — Mac setup for the iOS build (Cube SDK is local and gitignored, in `frontend/mobile/hdx_mobile/ios/CubeSDK/`).
 - `deploy/nas/` — LAN preview deploy (Docker, nginx). See `docs/NAS_DEPLOY.md`.
+- `deploy/svstage/` — shared staging server (WireGuard only, test data). Push to the `staging` branch deploys it; changes are tested there before they are merged to `main`. See `deploy/svstage/README.md`.
 - `docs/` — setup and component docs. `docs/regulatory/` — MDR/IVDR material.
 - `work/` — non-code project work (strategy, roadmap, brand). See the work rules below.
 - `vendor/` — Cube reference material (gitignored). `flutter/` — local Flutter SDK checkout, **do not edit**.

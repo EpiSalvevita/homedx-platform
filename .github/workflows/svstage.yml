@@ -1,0 +1,111 @@
+# Staging on svstage (https://homedx.stage.intern.salvevita.de), see deploy/svstage/README.md
+# Push to "staging": build the API and web images in GitHub Actions, push them to GHCR, then pull and start them on svstage.
+# "main" triggers nothing here on purpose: changes are tested on staging first, then merged to main.
+# The deploy job runs on the self-hosted runner on svstage (label "svstage", user deploy).
+name: Staging (svstage)
+
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+
+# One run at a time; a new push waits for the previous one
+concurrency:
+  group: staging-homedx
+  cancel-in-progress: false
+
+env:
+  IMAGE_API: ghcr.io/episalvevita/homedx-platform-api
+  IMAGE_WEB: ghcr.io/episalvevita/homedx-platform-web
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: API image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          push: true
+          tags: |
+            ${{ env.IMAGE_API }}:staging
+            ${{ env.IMAGE_API }}:sha-${{ github.sha }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Same pin as ci.yml
+          flutter-version: 3.35.6
+          cache: true
+      - name: Flutter web build (API on the same origin)
+        working-directory: frontend/mobile/hdx_mobile
+        run: |
+          printf 'API_BASE_URL=same-origin\nCUBE_VERBOSE=false\nCUBE_USE_TIMER=true\n' > .env
+          flutter pub get
+          flutter build web --release
+          cp -a build/web "$GITHUB_WORKSPACE/deploy/svstage/web"
+          printf '{"commit":"%s"}\n' "$GITHUB_SHA" > "$GITHUB_WORKSPACE/deploy/svstage/web/version.json"
+      - name: Web image
+        uses: docker/build-push-action@v6
+        with:
+          context: deploy/svstage
+          file: deploy/svstage/Dockerfile.web
+          push: true
+          tags: |
+            ${{ env.IMAGE_WEB }}:staging
+            ${{ env.IMAGE_WEB }}:sha-${{ github.sha }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+  deploy:
+    needs: build
+    runs-on: [self-hosted, svstage]
+    permissions:
+      contents: read
+      packages: read
+    env:
+      ZIEL: /srv/staging/homedx
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            deploy/svstage/docker-compose.yml
+          sparse-checkout-cone-mode: false
+      - name: Pull and start
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+          SOLL: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          install -m 644 deploy/svstage/docker-compose.yml "$ZIEL/"
+          # GHCR login for this run only; no token stays on the server
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+          cd "$ZIEL"
+          export STAGING_TAG="sha-$SOLL"
+          # One deploy at a time on the whole server (all apps); it has only 8 GB
+          exec 9>/srv/staging/.deploy.lock
+          flock 9
+          docker compose pull
+          docker compose up -d --no-build --remove-orphans
+          for i in $(seq 1 60); do
+            if docker compose exec -T homedx-web wget -qO- http://127.0.0.1/version.json 2>/dev/null | grep -q "$SOLL" \
+               && docker compose exec -T homedx-web wget -qO- --post-data='' http://homedx-api:4000/gg-homedx-json/gg-api/v1/get-be-status-flags >/dev/null 2>&1; then
+              echo "homeDX ready ($SOLL)"; break
+            fi
+            [ "$i" -lt 60 ] || { echo "::error::homeDX is not healthy after 3 minutes"; docker compose ps; docker compose logs --tail 60 homedx-api; exit 1; }
+            sleep 3
+          done
+          docker image prune -f >/dev/null

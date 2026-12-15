@@ -1,0 +1,64 @@
+# homeDX on the staging server svstage (https://homedx.stage.intern.salvevita.de). Test data only.
+# GitHub Actions (.github/workflows/svstage.yml) builds both images and pushes them to GHCR; svstage only pulls and starts.
+# No host ports: access only through svstage's edge proxy (Docker network "edge", WireGuard only). The alias must be unique there.
+# Secrets come from /srv/staging/homedx/.env on the server (POSTGRES_PASSWORD, JWT_SECRET, SEED_DOCTOR_PASSWORD), never from git.
+# No SMTP, payment, video or push credentials: those features stay off here.
+name: homedx
+
+services:
+  homedx-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      POSTGRES_USER: homedx
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: homedx
+    volumes:
+      - homedx_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U homedx -d homedx"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  homedx-api:
+    image: ghcr.io/episalvevita/homedx-platform-api:${STAGING_TAG:-staging}
+    restart: unless-stopped
+    mem_limit: 768m
+    depends_on:
+      homedx-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://homedx:${POSTGRES_PASSWORD}@homedx-db:5432/homedx?schema=public
+      PORT: "4000"
+      NODE_ENV: production
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      CORS_ORIGINS: https://homedx.stage.intern.salvevita.de
+      APP_URL: https://homedx.stage.intern.salvevita.de
+      WEB_APP_URL: https://homedx.stage.intern.salvevita.de
+      # Demo doctors (*@homedx.local) with the shared test password from .env
+      HOMEDX_SEED_DOCTORS: "true"
+      SEED_DOCTOR_PASSWORD: ${SEED_DOCTOR_PASSWORD:?set SEED_DOCTOR_PASSWORD in .env}
+    volumes:
+      - homedx_uploads:/app/uploads
+
+  homedx-web:
+    image: ghcr.io/episalvevita/homedx-platform-web:${STAGING_TAG:-staging}
+    restart: unless-stopped
+    mem_limit: 128m
+    depends_on:
+      - homedx-api
+    networks:
+      default:
+      edge:
+        aliases:
+          - homedx-web
+
+volumes:
+  homedx_pgdata:
+  homedx_uploads:
+
+networks:
+  edge:
+    external: true
