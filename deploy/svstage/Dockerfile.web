@@ -1,0 +1,5 @@
+# Web image for svstage: the Flutter web build plus nginx, which also proxies the API (same origin).
+# Build context is deploy/svstage/; the workflow copies the Flutter build to ./web first.
+FROM nginx:1.27-alpine
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY web /usr/share/nginx/html
